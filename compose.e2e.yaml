@@ -170,9 +170,9 @@ services:
       - "127.0.0.1:58001:8001"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
       interval: 2s
-      timeout: 3s
+      timeout: 5s
       retries: 15
 
   payments-outbox-e2e:
@@ -196,6 +196,12 @@ services:
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
   orders-migrations-e2e:
     build:
@@ -301,9 +307,9 @@ services:
           - users
     command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8002"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health/ready', timeout=3)"]
       interval: 2s
-      timeout: 3s
+      timeout: 5s
       retries: 15
 
   catalog-e2e:
@@ -344,9 +350,9 @@ services:
           - catalog
     command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8003"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health/ready', timeout=3)"]
       interval: 2s
-      timeout: 3s
+      timeout: 5s
       retries: 15
 
   catalog-user-consumer-e2e:
@@ -372,6 +378,12 @@ services:
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
     command: sh -c "python scripts/consume_user_events.py --daemon"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
   cart-e2e:
     build:
@@ -411,9 +423,9 @@ services:
           - cart
     command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8004"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health/ready', timeout=3)"]
       interval: 2s
-      timeout: 3s
+      timeout: 5s
       retries: 15
 
   gateway-e2e:
@@ -477,9 +489,9 @@ services:
       - "127.0.0.1:58005:8000"
     command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 2s
-      timeout: 3s
+      timeout: 5s
       retries: 15
 
   orders-outbox-e2e:
@@ -507,6 +519,12 @@ services:
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
   orders-payment-consumer-e2e:
     build:
@@ -539,6 +557,12 @@ services:
     volumes:
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     command: sh -c "python scripts/consume_payment_events.py --daemon"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
   notifications-e2e:
     build:
@@ -571,6 +595,12 @@ services:
       DELIVERY_LEASE_SECONDS: "30"
       WORKER_POLL_INTERVAL_SECONDS: "0.25"
     command: ["python", "-m", "app.main"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/notifications_consumer_heartbeat', 120) and is_heartbeat_fresh('/tmp/notifications_worker_heartbeat', 120) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
   users-outbox-e2e:
     build:
@@ -595,6 +625,12 @@ services:
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
 
 volumes:
   postgres_e2e_data:

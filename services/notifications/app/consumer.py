@@ -72,6 +72,7 @@ class RabbitMQEventConsumer:
         email_max_attempts: int | None = None,
         sms_max_attempts: int | None = None,
         before_ack_hook: BeforeAckHook | None = None,
+        heartbeat_path: str | None = None,
     ) -> None:
         self._session_factory = session_factory
         self.host = host or settings.rabbitmq_host
@@ -100,6 +101,7 @@ class RabbitMQEventConsumer:
             else settings.sms_max_attempts
         )
         self._before_ack_hook = before_ack_hook
+        self.heartbeat_path = heartbeat_path
 
     def _build_connection_parameters(self) -> pika.ConnectionParameters:
         credentials = pika.PlainCredentials(self.user, self.password)
@@ -147,13 +149,19 @@ class RabbitMQEventConsumer:
                 routing_key=routing_key,
             )
 
+    def _touch_heartbeat(self) -> None:
+        if self.heartbeat_path:
+            from app.heartbeat import write_heartbeat
+
+            write_heartbeat(self.heartbeat_path)
+
     def _handle_message(
         self,
         channel: Any,
         method: Any,
         _properties: Any,
         body: bytes,
-    ) -> None:
+    ) -> bool:
         """Обработва единично AMQP съобщение: валидира -> DB commit -> basic_ack."""
         # 1. Стриктна валидация на контракта и версията; невалидните -> DLQ без повторение
         # Важно: не извеждаме в лога сурови event_id, event_type или event_version от невалидно съобщение
@@ -166,7 +174,7 @@ class RabbitMQEventConsumer:
                 exc.reason,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         # 2. Запис в една PostgreSQL транзакция на inbox_events и notification_deliveries
         try:
@@ -188,7 +196,7 @@ class RabbitMQEventConsumer:
                 _sanitize_error(exc),
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
                 "Temporary DB failure while ingesting event_id=%s event_type=%s order_id=%s shipment_id=%s error=%s",
@@ -199,7 +207,7 @@ class RabbitMQEventConsumer:
                 _sanitize_error(exc),
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
-            return
+            return False
 
         logger.info(
             "Ingested event event_id=%s event_type=%s order_id=%s shipment_id=%s redelivered=%s inserted=%s created_channels=%s",
@@ -226,6 +234,7 @@ class RabbitMQEventConsumer:
             self._before_ack_hook(event, channel, method)
 
         channel.basic_ack(delivery_tag=method.delivery_tag)
+        return True
 
     def consume_available(
         self,
@@ -294,6 +303,7 @@ class RabbitMQEventConsumer:
                     self.events_queue,
                     self.exchange,
                 )
+                self._touch_heartbeat()
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -303,8 +313,10 @@ class RabbitMQEventConsumer:
                     if stop_event is not None and stop_event.is_set():
                         break
                     if method is None:
+                        self._touch_heartbeat()
                         continue
-                    self._handle_message(channel, method, properties, body)
+                    if self._handle_message(channel, method, properties, body):
+                        self._touch_heartbeat()
 
                 if channel is not None and channel.is_open:
                     channel.cancel()

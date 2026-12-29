@@ -66,6 +66,7 @@ class RabbitMQPaymentEventConsumer:
         dlq_routing_key: str | None = None,
         prefetch_count: int | None = None,
         before_ack_hook: BeforeAckHook | None = None,
+        heartbeat_path: str | None = None,
     ) -> None:
         self._session_factory = session_factory
         self.host = host or settings.rabbitmq_host
@@ -86,6 +87,7 @@ class RabbitMQPaymentEventConsumer:
             else settings.rabbitmq_prefetch_count
         )
         self._before_ack_hook = before_ack_hook
+        self.heartbeat_path = heartbeat_path
 
     def _build_connection_parameters(self) -> pika.ConnectionParameters:
         credentials = pika.PlainCredentials(self.user, self.password)
@@ -139,13 +141,19 @@ class RabbitMQPaymentEventConsumer:
                 routing_key=routing_key,
             )
 
+    def _touch_heartbeat(self) -> None:
+        if self.heartbeat_path:
+            from app.heartbeat import write_heartbeat
+
+            write_heartbeat(self.heartbeat_path)
+
     def _handle_message(
         self,
         channel: Any,
         method: Any,
         _properties: Any,
         body: bytes,
-    ) -> None:
+    ) -> bool:
         try:
             event = parse_and_validate_payment_event(body)
         except PaymentContractError as exc:
@@ -155,7 +163,7 @@ class RabbitMQPaymentEventConsumer:
                 exc.reason,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         try:
             with self._session_factory() as session:
@@ -175,7 +183,7 @@ class RabbitMQPaymentEventConsumer:
                 type(exc).__name__,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
                 "Temporary DB failure consuming payment event_id=%s event_type=%s order_id=%s error=%s",
@@ -185,7 +193,7 @@ class RabbitMQPaymentEventConsumer:
                 f"{type(exc).__name__}: {exc}"[:300],
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
-            return
+            return False
 
         logger.info(
             "Applied payment event event_id=%s event_type=%s order_id=%s payment_attempt_id=%s outcome=%s",
@@ -200,6 +208,7 @@ class RabbitMQPaymentEventConsumer:
             self._before_ack_hook(event, channel, method)
 
         channel.basic_ack(delivery_tag=method.delivery_tag)
+        return True
 
     def consume_available(
         self,
@@ -266,6 +275,7 @@ class RabbitMQPaymentEventConsumer:
                     self.events_queue,
                     self.exchange,
                 )
+                self._touch_heartbeat()
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -275,8 +285,10 @@ class RabbitMQPaymentEventConsumer:
                     if stop_event is not None and stop_event.is_set():
                         break
                     if method is None:
+                        self._touch_heartbeat()
                         continue
-                    self._handle_message(channel, method, properties, body)
+                    if self._handle_message(channel, method, properties, body):
+                        self._touch_heartbeat()
 
                 if channel is not None and channel.is_open:
                     channel.cancel()

@@ -1,12 +1,16 @@
+import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import db
+from app.dependencies import DbSession
 from app.modules.orders.api import router as orders_router
 from app.modules.orders.api import seller_shipments_router
 
@@ -52,6 +56,27 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health_check() -> dict[str, str]:
         return {"status": "ok", "service": "orders"}
+
+    @app.get("/health/live")
+    def health_live() -> dict[str, str]:
+        """Liveness проверка без външни зависимости."""
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    def health_ready(session: DbSession) -> dict[str, str]:
+        """Readiness проверка с кратка заявка SELECT 1 към PostgreSQL."""
+        try:
+            session.execute(text("SET LOCAL statement_timeout = '2000'"))
+            session.execute(text("SELECT 1"))
+            session.rollback()
+            return {"status": "ok", "database": "ok"}
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            with contextlib.suppress(SQLAlchemyError):
+                session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"status": "unavailable", "database": "unavailable"},
+            ) from exc
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

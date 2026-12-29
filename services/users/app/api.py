@@ -1,5 +1,7 @@
 """HTTP обработчици (FastAPI Routers) за Users: регистрация, вход, профил, пароли и модерация."""
 
+import contextlib
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -61,6 +63,29 @@ def health_check(session: DbSession) -> HealthResponse:
                 "code": "DATABASE_UNAVAILABLE",
                 "message": f"Database check failed: {exc}",
             },
+        ) from exc
+
+
+@router.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Liveness проверка без външни зависимости."""
+    return {"status": "ok"}
+
+
+@router.get("/health/ready", response_model=HealthResponse)
+def health_ready(session: DbSession) -> HealthResponse:
+    """Readiness проверка с кратка заявка SELECT 1 към PostgreSQL."""
+    try:
+        session.execute(text("SET LOCAL statement_timeout = '2000'"))
+        session.execute(text("SELECT 1"))
+        session.rollback()
+        return HealthResponse(status="ok", database="ok")
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+        with contextlib.suppress(SQLAlchemyError):
+            session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "unavailable", "database": "unavailable"},
         ) from exc
 
 

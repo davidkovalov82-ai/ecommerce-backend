@@ -1,11 +1,16 @@
 """HTTP обработчици за Catalog (публични и вътрешни)."""
 
+import contextlib
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.dependencies import (
     AdminUserDep,
     CatalogServiceDep,
     CurrentUserDep,
+    DbSession,
     verify_internal_auth,
 )
 from app.schemas import (
@@ -50,6 +55,29 @@ health_router = APIRouter(tags=["health"])
 def health() -> dict[str, str]:
     """Проверка за работоспособност на Catalog сервиса."""
     return {"status": "ok"}
+
+
+@health_router.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Liveness проверка без външни зависимости."""
+    return {"status": "ok"}
+
+
+@health_router.get("/health/ready")
+def health_ready(session: DbSession) -> dict[str, str]:
+    """Readiness проверка с кратка заявка SELECT 1 към PostgreSQL."""
+    try:
+        session.execute(text("SET LOCAL statement_timeout = '2000'"))
+        session.execute(text("SELECT 1"))
+        session.rollback()
+        return {"status": "ok", "database": "ok"}
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+        with contextlib.suppress(SQLAlchemyError):
+            session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "unavailable", "database": "unavailable"},
+        ) from exc
 
 
 # --- Публични категории ---

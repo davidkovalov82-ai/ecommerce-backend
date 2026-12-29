@@ -277,8 +277,11 @@ class DeliveryWorker:
         *,
         poll_interval_seconds: float | None = None,
         batch_size: int = 20,
+        heartbeat_path: str | None = None,
     ) -> None:
         """Непрекъснат цикъл на worker-а за Email и SMS доставки."""
+        from app.heartbeat import write_heartbeat
+
         interval = (
             poll_interval_seconds
             if poll_interval_seconds is not None
@@ -287,6 +290,8 @@ class DeliveryWorker:
         while not stop_event.is_set():
             try:
                 stats = self.process_once(limit=batch_size)
+                if heartbeat_path:
+                    write_heartbeat(heartbeat_path)
                 if stats["claimed"] > 0:
                     continue
             except Exception as exc:  # noqa: BLE001

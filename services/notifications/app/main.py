@@ -2,12 +2,17 @@
 
 import argparse
 import logging
+import os
 import signal
 import threading
 
 from app.config import settings
 from app.consumer import RabbitMQEventConsumer
 from app.db import db
+from app.heartbeat import (
+    DEFAULT_CONSUMER_HEARTBEAT_PATH,
+    DEFAULT_WORKER_HEARTBEAT_PATH,
+)
 from app.worker import DeliveryWorker
 
 logging.basicConfig(
@@ -24,7 +29,14 @@ def run_service(
     once: bool = False,
 ) -> None:
     """Стартира AMQP консуматора и независимия worker за Email/SMS."""
-    consumer = RabbitMQEventConsumer(session_factory=db.session)
+    consumer_hb = os.environ.get(
+        "CONSUMER_HEARTBEAT_PATH", DEFAULT_CONSUMER_HEARTBEAT_PATH
+    )
+    worker_hb = os.environ.get("WORKER_HEARTBEAT_PATH", DEFAULT_WORKER_HEARTBEAT_PATH)
+    consumer = RabbitMQEventConsumer(
+        session_factory=db.session,
+        heartbeat_path=consumer_hb,
+    )
     worker = DeliveryWorker(session_factory=db.session)
 
     if once:
@@ -48,7 +60,10 @@ def run_service(
         worker_thread = threading.Thread(
             target=worker.run_loop,
             args=(stop_event,),
-            kwargs={"poll_interval_seconds": settings.worker_poll_interval_seconds},
+            kwargs={
+                "poll_interval_seconds": settings.worker_poll_interval_seconds,
+                "heartbeat_path": worker_hb,
+            },
             daemon=True,
             name="notifications-delivery-worker",
         )
@@ -59,6 +74,7 @@ def run_service(
             worker.run_loop(
                 stop_event,
                 poll_interval_seconds=settings.worker_poll_interval_seconds,
+                heartbeat_path=worker_hb,
             )
         else:
             consumer.run(stop_event=stop_event)

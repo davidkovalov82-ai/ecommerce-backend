@@ -1,12 +1,15 @@
 """HTTP маршрути на Payments сервиса (/internal/payments/*, /webhooks/stripe, /health)."""
 
+import contextlib
 from typing import Any
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.dependencies import PaymentServiceDep, require_internal_auth
+from app.dependencies import DbSession, PaymentServiceDep, require_internal_auth
 from app.schemas import (
     InternalCancelPaymentRequest,
     InternalCancelPaymentResponse,
@@ -35,6 +38,29 @@ webhook_router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 def health() -> dict[str, str]:
     """Liveness проверка за Docker Compose и оркестрация."""
     return {"status": "ok"}
+
+
+@health_router.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Liveness проверка без външни зависимости."""
+    return {"status": "ok"}
+
+
+@health_router.get("/health/ready")
+def health_ready(session: DbSession) -> dict[str, str]:
+    """Readiness проверка с кратка заявка SELECT 1 към PostgreSQL."""
+    try:
+        session.execute(text("SET LOCAL statement_timeout = '2000'"))
+        session.execute(text("SELECT 1"))
+        session.rollback()
+        return {"status": "ok", "database": "ok"}
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+        with contextlib.suppress(SQLAlchemyError):
+            session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "unavailable", "database": "unavailable"},
+        ) from exc
 
 
 @internal_router.post(

@@ -56,9 +56,11 @@ class RabbitMQUserEventConsumer:
         events_queue: str | None = None,
         prefetch_count: int | None = None,
         retry_delay: float = 1.0,
+        heartbeat_path: str | None = None,
     ) -> None:
         self._session_factory = session_factory
         self.retry_delay = retry_delay
+        self.heartbeat_path = heartbeat_path
         self.host = host or settings.rabbitmq_host
         self.port = port or settings.rabbitmq_port
         self.user = user or settings.rabbitmq_user
@@ -102,23 +104,29 @@ class RabbitMQUserEventConsumer:
             routing_key="user.*",
         )
 
+    def _touch_heartbeat(self) -> None:
+        if self.heartbeat_path:
+            from app.heartbeat import write_heartbeat
+
+            write_heartbeat(self.heartbeat_path)
+
     def _handle_message(
         self, channel: Any, method: Any, properties: Any, body: bytes
-    ) -> None:
+    ) -> bool:
         """Обработва събитие за потребител идемпотентно и защитено от стари събития."""
         try:
             payload = json.loads(body.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.warning("Unparseable user event body: %s; dead-lettering", exc)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         if not isinstance(payload, dict):
             logger.warning(
                 "User event payload is not a JSON object: %s; dropping", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         event_id = payload.get("event_id")
         event_type = payload.get("event_type", "user.status_changed")
@@ -131,7 +139,7 @@ class RabbitMQUserEventConsumer:
                 "Missing or invalid event_id in payload: %s; dropping", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         try:
             seller_id = int(user_id)  # type: ignore[arg-type]
@@ -142,7 +150,7 @@ class RabbitMQUserEventConsumer:
                 "Invalid user_id in user event: %s (%s); dropping", user_id, exc
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         if (
             not status
@@ -151,14 +159,14 @@ class RabbitMQUserEventConsumer:
         ):
             logger.warning("Invalid status in user event: %s; dropping", status)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         if not occurred_at_raw:
             logger.warning(
                 "Missing occurred_at in user event payload: %s; dead-lettering", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         try:
             event_time = datetime.datetime.fromisoformat(str(occurred_at_raw))
@@ -171,7 +179,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-            return
+            return True
 
         try:
             with self._session_factory() as session:
@@ -190,7 +198,7 @@ class RabbitMQUserEventConsumer:
                     )
                     session.commit()
                     channel.basic_ack(delivery_tag=method.delivery_tag)
-                    return
+                    return True
 
                 # 2. Обновяване на статус със защита от по-стари събития
                 repo.upsert_status(
@@ -201,6 +209,7 @@ class RabbitMQUserEventConsumer:
                 session.commit()
 
             channel.basic_ack(delivery_tag=method.delivery_tag)
+            return True
         except DataError as exc:
             logger.warning(
                 "Dead-lettering user event DataError event_id=%s seller_id=%s error=%s",
@@ -209,6 +218,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
                 "Temporary DB failure processing user event %s: %s; requeuing with delay",
@@ -218,6 +228,7 @@ class RabbitMQUserEventConsumer:
             if self.retry_delay > 0:
                 time.sleep(self.retry_delay)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            return False
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "Unexpected non-retryable error processing user event %s: %s; dropping",
@@ -225,6 +236,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            return True
 
     def consume_available(self, max_messages: int = 100) -> int:
         """Извлича наличните събития еднократно (за тестове)."""
@@ -279,6 +291,7 @@ class RabbitMQUserEventConsumer:
                     self.events_queue,
                     self.exchange,
                 )
+                self._touch_heartbeat()
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -288,8 +301,10 @@ class RabbitMQUserEventConsumer:
                     if stop_event is not None and stop_event.is_set():
                         break
                     if method is None:
+                        self._touch_heartbeat()
                         continue
-                    self._handle_message(channel, method, properties, body)
+                    if self._handle_message(channel, method, properties, body):
+                        self._touch_heartbeat()
             except (
                 pika.exceptions.AMQPConnectionError,
                 pika.exceptions.AMQPChannelError,

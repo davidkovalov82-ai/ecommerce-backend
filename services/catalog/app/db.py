@@ -18,6 +18,7 @@ class Database:
     """Управлява жизнения цикъл на връзката със собствената база данни на Catalog."""
 
     def __init__(self, database_url: str, **engine_kwargs: Any) -> None:
+        engine_kwargs.setdefault("connect_args", {"connect_timeout": 2})
         self._engine: Engine = create_engine(database_url, **engine_kwargs)
         self._sessionmaker: sessionmaker[Session] = sessionmaker(
             bind=self._engine,
