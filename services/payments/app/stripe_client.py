@@ -85,7 +85,7 @@ class StripeClient:
         webhook_secret = (
             secret if secret is not None else settings.stripe_webhook_secret
         )
-        if not webhook_secret:
+        if not webhook_secret or not webhook_secret.strip():
             raise StripeNotConfigured("STRIPE_WEBHOOK_SECRET не е конфигуриран")
         if not sig_header:
             raise ValueError("Липсва Stripe-Signature хедър")

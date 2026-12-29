@@ -1,0 +1,22 @@
+# Отладочный override для compose.yaml с публикацией внутренних портов только на 127.0.0.1.
+# Использование: docker compose -f compose.yaml -f compose.debug.yaml up -d
+services:
+  payments:
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  users:
+    ports:
+      - "127.0.0.1:8002:8002"
+
+  catalog:
+    ports:
+      - "127.0.0.1:8003:8003"
+
+  cart:
+    ports:
+      - "127.0.0.1:8004:8004"
+
+  orders:
+    ports:
+      - "127.0.0.1:8005:8000"

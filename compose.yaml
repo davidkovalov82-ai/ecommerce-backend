@@ -86,7 +86,7 @@ services:
       retries: 5
 
   gateway:
-    image: nginx:1.27-alpine
+    image: nginx:1.27.5-alpine
     container_name: commerce-gateway
     restart: unless-stopped
     ports:
@@ -101,6 +101,8 @@ services:
       cart:
         condition: service_healthy
       orders:
+        condition: service_healthy
+      payments:
         condition: service_healthy
 
   users-migrate:
@@ -239,8 +241,6 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
     volumes:
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
-    ports:
-      - "8005:8000"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
@@ -338,8 +338,6 @@ services:
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
       RABBITMQ_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
-    ports:
-      - "8001:8001"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
@@ -442,8 +440,6 @@ services:
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
       RABBITMQ_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
-    ports:
-      - "8002:8002"
     volumes:
       - ./services/users/jwt_private.pem:/app/jwt_private.pem:ro
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
@@ -482,8 +478,6 @@ services:
       RABBITMQ_PORT: ${RABBITMQ_PORT:-5672}
       RABBITMQ_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
-    ports:
-      - "8003:8003"
     volumes:
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
     healthcheck:
@@ -583,8 +577,6 @@ services:
       USERS_INTERNAL_AUTH_TOKEN: ${USERS_INTERNAL_AUTH_TOKEN:-ecommerce-users-internal-secret}
       CATALOG_BASE_URL: ${CATALOG_BASE_URL:-http://catalog:8003}
       CATALOG_INTERNAL_AUTH_TOKEN: ${CATALOG_INTERNAL_AUTH_TOKEN:-ecommerce-catalog-internal-secret}
-    ports:
-      - "8004:8004"
     volumes:
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
     healthcheck:

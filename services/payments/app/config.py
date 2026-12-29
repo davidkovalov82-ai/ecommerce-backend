@@ -85,13 +85,13 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "In live mode, STRIPE_API_BASE override is not allowed"
                 )
-            if self.stripe_secret_key is not None and (
-                not self.stripe_secret_key.startswith("sk_live_")
-            ):
+            if not self.stripe_secret_key:
+                raise ValueError("In live mode, STRIPE_SECRET_KEY must be set")
+            if not self.stripe_secret_key.startswith("sk_live_"):
                 raise ValueError(
                     "In live mode, STRIPE_SECRET_KEY must start with 'sk_live_'"
                 )
-            if not self.stripe_webhook_secret:
+            if not self.stripe_webhook_secret or not self.stripe_webhook_secret.strip():
                 raise ValueError("In live mode, STRIPE_WEBHOOK_SECRET must be set")
             if not self.stripe_success_url.startswith("https://"):
                 raise ValueError(

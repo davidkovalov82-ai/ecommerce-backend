@@ -429,7 +429,7 @@ services:
       retries: 15
 
   gateway-e2e:
-    image: nginx:1.27-alpine
+    image: nginx:1.27.5-alpine
     container_name: commerce-gateway-e2e
     restart: unless-stopped
     ports:
@@ -444,6 +444,8 @@ services:
       cart-e2e:
         condition: service_healthy
       orders-api-e2e:
+        condition: service_healthy
+      payments-e2e:
         condition: service_healthy
 
   orders-api-e2e:
