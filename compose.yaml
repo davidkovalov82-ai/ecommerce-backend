@@ -103,6 +103,102 @@ services:
       orders:
         condition: service_healthy
 
+  users-migrate:
+    build:
+      context: ./services/users
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${USERS_DB_USER:-users}
+      DB_PASSWORD: ${USERS_DB_PASSWORD:-users}
+      DB_NAME: users
+    command: ["alembic", "upgrade", "head"]
+
+  catalog-migrate:
+    build:
+      context: ./services/catalog
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${CATALOG_DB_USER:-catalog}
+      DB_PASSWORD: ${CATALOG_DB_PASSWORD:-catalog}
+      DB_NAME: catalog
+    command: ["alembic", "upgrade", "head"]
+
+  cart-migrate:
+    build:
+      context: ./services/cart
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${CART_DB_USER:-cart}
+      DB_PASSWORD: ${CART_DB_PASSWORD:-cart}
+      DB_NAME: cart
+    command: ["alembic", "upgrade", "head"]
+
+  orders-migrate:
+    build:
+      context: ./services/orders
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${ORDERS_DB_USER:-${COMMERCE_DB_USER:-commerce_app}}
+      DB_PASSWORD: ${ORDERS_DB_PASSWORD:-${COMMERCE_DB_PASSWORD:-commerce_app}}
+      DB_NAME: ${ORDERS_DB_NAME:-${COMMERCE_DB_NAME:-commerce}}
+    command: ["alembic", "upgrade", "head"]
+
+  payments-migrate:
+    build:
+      context: ./services/payments
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${PAYMENTS_DB_USER:-payments}
+      DB_PASSWORD: ${PAYMENTS_DB_PASSWORD:-payments}
+      DB_NAME: payments
+    command: ["alembic", "upgrade", "head"]
+
+  notifications-migrate:
+    build:
+      context: ./services/notifications
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${NOTIFICATIONS_DB_USER:-notifications}
+      DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-notifications}
+      DB_NAME: notifications
+    command: ["alembic", "upgrade", "head"]
+
   orders:
     build:
       context: ./services/orders
@@ -110,7 +206,7 @@ services:
     container_name: orders-api
     restart: unless-stopped
     depends_on:
-      db-init:
+      orders-migrate:
         condition: service_completed_successfully
       users:
         condition: service_healthy
@@ -145,7 +241,7 @@ services:
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
     ports:
       - "8005:8000"
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/health\")' || exit 1"]
       interval: 5s
@@ -159,7 +255,7 @@ services:
     container_name: orders-outbox
     restart: unless-stopped
     depends_on:
-      db-init:
+      orders-migrate:
         condition: service_completed_successfully
       orders:
         condition: service_started
@@ -186,7 +282,7 @@ services:
     container_name: orders-payment-consumer
     restart: unless-stopped
     depends_on:
-      db-init:
+      orders-migrate:
         condition: service_completed_successfully
       orders:
         condition: service_started
@@ -212,7 +308,7 @@ services:
     container_name: payments-api
     restart: unless-stopped
     depends_on:
-      db-init:
+      payments-migrate:
         condition: service_completed_successfully
     environment:
       DB_HOST: db
@@ -232,7 +328,7 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
     ports:
       - "8001:8001"
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8001"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
 
   payments-outbox:
     build:
@@ -241,7 +337,7 @@ services:
     container_name: payments-outbox
     restart: unless-stopped
     depends_on:
-      db-init:
+      payments-migrate:
         condition: service_completed_successfully
       payments:
         condition: service_started
@@ -265,7 +361,7 @@ services:
     container_name: notifications-worker
     restart: unless-stopped
     depends_on:
-      db-init:
+      notifications-migrate:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
@@ -284,7 +380,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-noreply@example.com}
       SMS_MODE: ${SMS_MODE:-test}
       SMS_API_BASE_URL: ${SMS_API_BASE_URL:-}
-    command: sh -c "alembic upgrade head && python -m app.main"
+    command: ["python", "-m", "app.main"]
 
   users:
     build:
@@ -293,7 +389,7 @@ services:
     container_name: users-api
     restart: unless-stopped
     depends_on:
-      db-init:
+      users-migrate:
         condition: service_completed_successfully
     environment:
       DB_HOST: db
@@ -327,7 +423,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8002"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
 
   catalog:
     build:
@@ -336,7 +432,7 @@ services:
     container_name: catalog-api
     restart: unless-stopped
     depends_on:
-      db-init:
+      catalog-migrate:
         condition: service_completed_successfully
       users:
         condition: service_healthy
@@ -366,7 +462,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8003"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
 
   catalog-user-consumer:
     build:
@@ -375,7 +471,7 @@ services:
     container_name: catalog-user-consumer
     restart: unless-stopped
     depends_on:
-      db-init:
+      catalog-migrate:
         condition: service_completed_successfully
       catalog:
         condition: service_healthy
@@ -400,7 +496,7 @@ services:
     container_name: users-outbox
     restart: unless-stopped
     depends_on:
-      db-init:
+      users-migrate:
         condition: service_completed_successfully
       users:
         condition: service_started
@@ -425,7 +521,7 @@ services:
     container_name: cart-api
     restart: unless-stopped
     depends_on:
-      db-init:
+      cart-migrate:
         condition: service_completed_successfully
       users:
         condition: service_healthy
@@ -455,7 +551,7 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8004"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8004"]
 
 volumes:
   postgres_data:
