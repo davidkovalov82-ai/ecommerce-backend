@@ -359,6 +359,12 @@ def verify_rate_limit_and_xff_spoof() -> None:
             assert_security_headers(r_other, f"rate-limit-429-{path}")
 
         # Общий API-лимит (api_limit) не затронут исчерпанием auth_limit
+        # (ждём обновления DNS-кэша prod-контейнера после рестарта catalog-e2e в GW-6)
+        wait_until(
+            "catalog-e2e reachable over prod gateway",
+            lambda: client.get(f"{GATEWAY_PROD_URL}/products").status_code == 200,
+            timeout=15.0,
+        )
         r_products = client.get(f"{GATEWAY_PROD_URL}/products")
         assert r_products.status_code == 200, (
             f"Expected /products to remain 200, got {r_products.status_code}: {r_products.text}"
