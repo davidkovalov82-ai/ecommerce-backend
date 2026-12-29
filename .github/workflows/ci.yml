@@ -25,7 +25,9 @@ jobs:
       DB_USER: commerce
       DB_PASSWORD: commerce_ci
       DB_NAME: commerce
-      JWT_SECRET: "ci-test-jwt-secret-key-at-least-32-bytes-long!"
+      USERS_INTERNAL_AUTH_TOKEN: "ci-test-internal-users-token-32b!"
+      CATALOG_INTERNAL_AUTH_TOKEN: "ci-test-internal-catalog-token-32b!"
+      CART_INTERNAL_AUTH_TOKEN: "ci-test-internal-cart-token-32b!"
       PAYMENTS_INTERNAL_AUTH_TOKEN: "ci-test-internal-payments-token-32b!"
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: "1025"
@@ -119,6 +121,7 @@ jobs:
       DB_ADMIN_PASSWORD: commerce_ci
       DB_ADMIN_NAME: commerce
       INTERNAL_AUTH_TOKEN: "ci-test-internal-catalog-token-32b!"
+      USERS_INTERNAL_AUTH_TOKEN: "ci-test-internal-users-token-32b!"
       RABBITMQ_HOST: 127.0.0.1
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: guest
@@ -199,6 +202,8 @@ jobs:
       DB_ADMIN_PASSWORD: commerce_ci
       DB_ADMIN_NAME: commerce
       INTERNAL_AUTH_TOKEN: "ci-test-internal-cart-token-32b!"
+      USERS_INTERNAL_AUTH_TOKEN: "ci-test-internal-users-token-32b!"
+      CATALOG_INTERNAL_AUTH_TOKEN: "ci-test-internal-catalog-token-32b!"
 
     services:
       postgres:
@@ -263,6 +268,7 @@ jobs:
       DB_ADMIN_USER: commerce
       DB_ADMIN_PASSWORD: commerce_ci
       DB_ADMIN_NAME: commerce
+      INTERNAL_AUTH_TOKEN: "ci-test-internal-users-token-32b!"
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: "1025"
       SMTP_FROM: "noreply@example.com"
@@ -425,6 +431,7 @@ jobs:
       DB_ADMIN_USER: commerce
       DB_ADMIN_PASSWORD: commerce_ci
       DB_ADMIN_NAME: commerce
+      INTERNAL_AUTH_TOKEN: "ci-test-internal-users-token-32b!"
       SMTP_HOST: 127.0.0.1
       SMTP_PORT: "1025"
       SMTP_FROM: "noreply@example.com"
@@ -575,3 +582,51 @@ jobs:
 
       - name: Run isolated Orders E2E suite from repository root
         run: make test-orders-e2e
+
+  catalog-e2e-checks:
+    name: catalog-e2e-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.6"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install locked orders dependencies for Catalog E2E runner
+        working-directory: services/orders
+        run: uv sync --locked --dev --python 3.13
+
+      - name: Run isolated Catalog E2E suite from repository root
+        run: make test-catalog-e2e
+
+  cart-e2e-checks:
+    name: cart-e2e-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.6"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install locked orders dependencies for Cart E2E runner
+        working-directory: services/orders
+        run: uv sync --locked --dev --python 3.13
+
+      - name: Run isolated Cart E2E suite from repository root
+        run: make test-cart-e2e

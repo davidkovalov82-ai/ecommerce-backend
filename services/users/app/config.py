@@ -1,36 +1,91 @@
-"""Конфигурация на услугата Users чрез Pydantic Settings."""
+"""Конфигурация на услугата Users чрез Pydantic Settings (разделена по роли)."""
 
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    """Настройки на услугата Users."""
-
+class _BaseServiceSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    # Изолирана PostgreSQL база и роля на Users
+
+class DatabaseSettings(_BaseServiceSettings):
+    """Минимални настройки за миграции и достъп до БД."""
+
     db_host: str = "localhost"
     db_port: int = 5432
     db_user: str = "users"
-    db_password: str = "users"
+    db_password: str
     db_name: str = "users"
 
-    # Администраторски данни за създаване на изолирани тестови бази в pytest
-    db_admin_user: str = "commerce"
-    db_admin_password: str = "commerce"
-    db_admin_name: str = "commerce"
+    # Администраторски данни само за изолирани тестови бази в pytest
+    db_admin_user: str | None = None
+    db_admin_password: str | None = None
+    db_admin_name: str | None = None
 
-    # Порт на услугата
+    @field_validator("db_password")
+    @classmethod
+    def validate_db_password(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("DB_PASSWORD must not be empty")
+        return v
+
+    @property
+    def database_url(self) -> str:
+        """Синхронен PostgreSQL URL с psycopg драйвер."""
+        return (
+            f"postgresql+psycopg://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+    @property
+    def admin_database_url(self) -> str:
+        """Администраторски URL за подготовка на тестовата база."""
+        if not self.db_admin_user or not self.db_admin_password:
+            raise ValueError(
+                "DB_ADMIN_USER and DB_ADMIN_PASSWORD must be configured for admin DB operations"
+            )
+        admin_name = self.db_admin_name or self.db_admin_user
+        return (
+            f"postgresql+psycopg://{self.db_admin_user}:{self.db_admin_password}"
+            f"@{self.db_host}:{self.db_port}/{admin_name}"
+        )
+
+
+class WorkerSettings(DatabaseSettings):
+    """Настройки за фоновия users-outbox worker (БД + RabbitMQ)."""
+
+    rabbitmq_host: str = "localhost"
+    rabbitmq_port: int = 5672
+    rabbitmq_user: str
+    rabbitmq_password: str
+    rabbitmq_vhost: str = "/"
+    rabbitmq_exchange: str = "users.events"
+    rabbitmq_user_events_queue: str = "commerce.user_events"
+    rabbitmq_socket_timeout_seconds: float = 5.0
+
+    @field_validator("rabbitmq_user", "rabbitmq_password")
+    @classmethod
+    def validate_rabbitmq_credentials(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("RABBITMQ_USER and RABBITMQ_PASSWORD must not be empty")
+        return v
+
+
+class ApiSettings(DatabaseSettings):
+    """Настройки за HTTP API процеса на Users (без RabbitMQ)."""
+
     app_port: int = 8002
 
-    # Споделен таен токен за междусервизен вътрешен достъп (/internal/users/*)
-    internal_auth_token: str = "ecommerce-users-internal-secret"
+    # Задължителен таен токен за междусервизен вътрешен достъп (/internal/users/*)
+    internal_auth_token: str
 
     # JWT настройки
     jwt_algorithm: str = "RS256"
@@ -53,31 +108,12 @@ class Settings(BaseSettings):
     password_reset_expire_minutes: int = 15
     password_reset_base_url: str = "http://localhost:8002/auth/password-reset/confirm"
 
-    # RabbitMQ настройки за домейнови събития
-    rabbitmq_host: str = "localhost"
-    rabbitmq_port: int = 5672
-    rabbitmq_user: str = "guest"
-    rabbitmq_password: str = "guest"
-    rabbitmq_vhost: str = "/"
-    rabbitmq_exchange: str = "users.events"
-    rabbitmq_user_events_queue: str = "commerce.user_events"
-    rabbitmq_socket_timeout_seconds: float = 5.0
-
-    @property
-    def database_url(self) -> str:
-        """Синхронен PostgreSQL URL с psycopg драйвер."""
-        return (
-            f"postgresql+psycopg://{self.db_user}:{self.db_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}"
-        )
-
-    @property
-    def admin_database_url(self) -> str:
-        """Администраторски URL за подготовка на тестовата база."""
-        return (
-            f"postgresql+psycopg://{self.db_admin_user}:{self.db_admin_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_admin_name}"
-        )
+    @field_validator("internal_auth_token")
+    @classmethod
+    def validate_internal_auth_token(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("INTERNAL_AUTH_TOKEN must not be empty")
+        return v.strip()
 
     def get_private_key(self) -> str:
         """Извлича частния ключ за подписване на JWT токени."""
@@ -104,4 +140,39 @@ class Settings(BaseSettings):
         )
 
 
-settings = Settings()
+Settings = ApiSettings
+
+
+@lru_cache(maxsize=1)
+def get_db_settings() -> DatabaseSettings:
+    return DatabaseSettings()
+
+
+@lru_cache(maxsize=1)
+def get_worker_settings() -> WorkerSettings:
+    return WorkerSettings()
+
+
+@lru_cache(maxsize=1)
+def get_api_settings() -> ApiSettings:
+    return ApiSettings()
+
+
+class _LazySettingsProxy:
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_api_settings(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(get_api_settings(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        target = get_api_settings()
+        if name in type(target).model_fields:
+            field = type(target).model_fields[name]
+            if not field.is_required():
+                setattr(target, name, field.default)
+                return
+        delattr(target, name)
+
+
+settings: Any = _LazySettingsProxy()

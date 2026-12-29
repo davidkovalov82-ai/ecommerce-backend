@@ -38,6 +38,15 @@ os.environ["JWT_PUBLIC_KEY"] = _test_public_pem
 os.environ["JWT_ALGORITHM"] = "RS256"
 os.environ["JWT_ISSUER"] = "ecommerce-users"
 os.environ["JWT_AUDIENCE"] = "ecommerce"
+os.environ.setdefault("DB_USER", "cart")
+os.environ.setdefault("DB_PASSWORD", "cart")
+os.environ.setdefault("DB_NAME", "cart")
+os.environ.setdefault("DB_ADMIN_USER", "commerce")
+os.environ.setdefault("DB_ADMIN_PASSWORD", "commerce")
+os.environ.setdefault("DB_ADMIN_NAME", "commerce")
+os.environ.setdefault("INTERNAL_AUTH_TOKEN", "test-cart-internal-secret")
+os.environ.setdefault("USERS_INTERNAL_AUTH_TOKEN", "test-users-internal-secret")
+os.environ.setdefault("CATALOG_INTERNAL_AUTH_TOKEN", "test-catalog-internal-secret")
 
 from app.catalog_client import CatalogClient
 from app.config import settings

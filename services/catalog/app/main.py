@@ -15,6 +15,7 @@ from app.api import (
     products_router,
     seller_router,
 )
+from app.config import get_api_settings
 from app.db import db
 
 
@@ -34,6 +35,7 @@ def _sanitize_error_input(value: Any) -> Any:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Управление на жизнения цикъл на Catalog приложението."""
+    get_api_settings()
     try:
         yield
     finally:

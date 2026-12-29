@@ -162,10 +162,6 @@ services:
       STRIPE_TIMEOUT_SECONDS: "2.0"
       STRIPE_SUCCESS_URL: http://127.0.0.1:58000/orders/{order_id}?payment=success
       STRIPE_CANCEL_URL: http://127.0.0.1:58000/orders/{order_id}?payment=cancelled
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
     ports:
       - "127.0.0.1:58001:8001"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
@@ -190,7 +186,6 @@ services:
       DB_USER: payments_app
       DB_PASSWORD: payments_app
       DB_NAME: payments
-      PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
       RABBITMQ_HOST: rabbitmq-e2e
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: guest
@@ -292,10 +287,6 @@ services:
       SMTP_HOST: mailpit-e2e
       SMTP_PORT: "1025"
       SMTP_FROM: noreply@example.com
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
     ports:
       - "127.0.0.1:58002:8002"
     volumes:
@@ -336,10 +327,6 @@ services:
       INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
       USERS_BASE_URL: http://users-e2e:8002
       USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
     ports:
       - "127.0.0.1:58003:8003"
     volumes:
@@ -468,7 +455,6 @@ services:
       DB_USER: commerce_app
       DB_PASSWORD: commerce_app
       DB_NAME: commerce
-      JWT_SECRET: k4-e2e-test-jwt-secret-key-at-least-32-bytes-long!
       USERS_BASE_URL: http://users-e2e:8002
       USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
       CATALOG_BASE_URL: http://catalog-e2e:8003
@@ -478,13 +464,6 @@ services:
       JWT_PUBLIC_KEY_PATH: jwt_public.pem
       PAYMENTS_BASE_URL: http://payments-e2e:8001
       PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
-      SMTP_HOST: mailpit-e2e
-      SMTP_PORT: "1025"
-      SMTP_FROM: noreply@example.com
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
     volumes:
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     ports:
@@ -512,10 +491,10 @@ services:
       DB_USER: commerce_app
       DB_PASSWORD: commerce_app
       DB_NAME: commerce
-      JWT_SECRET: k4-e2e-test-jwt-secret-key-at-least-32-bytes-long!
-      PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
       CART_BASE_URL: http://cart-e2e:8004
       CART_INTERNAL_AUTH_TOKEN: ecommerce-cart-internal-secret
+      CATALOG_BASE_URL: http://catalog-e2e:8003
+      CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
       RABBITMQ_HOST: rabbitmq-e2e
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: guest
@@ -544,20 +523,12 @@ services:
       DB_USER: commerce_app
       DB_PASSWORD: commerce_app
       DB_NAME: commerce
-      JWT_SECRET: k4-e2e-test-jwt-secret-key-at-least-32-bytes-long!
-      USERS_BASE_URL: http://users-e2e:8002
-      USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
       CATALOG_BASE_URL: http://catalog-e2e:8003
       CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-      JWT_PUBLIC_KEY_PATH: jwt_public.pem
-      PAYMENTS_BASE_URL: http://payments-e2e:8001
-      PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
       RABBITMQ_HOST: rabbitmq-e2e
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: guest
       RABBITMQ_PASSWORD: guest
-    volumes:
-      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     command: sh -c "python scripts/consume_payment_events.py --daemon"
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]

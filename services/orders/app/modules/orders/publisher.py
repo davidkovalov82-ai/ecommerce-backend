@@ -8,7 +8,7 @@ from typing import Any, Protocol
 import pika
 import pika.exceptions
 
-from app.config import settings
+from app.config import get_outbox_settings
 
 
 class EventPublishError(Exception):
@@ -57,6 +57,7 @@ class RabbitMQEventPublisher:
         socket_timeout: float | None = None,
         auto_declare_topology: bool = True,
     ) -> None:
+        settings = get_outbox_settings()
         self.host = host or settings.rabbitmq_host
         self.port = port or settings.rabbitmq_port
         self.user = user or settings.rabbitmq_user

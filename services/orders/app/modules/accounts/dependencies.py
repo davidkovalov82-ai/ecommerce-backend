@@ -30,11 +30,14 @@ class AuthenticatedUser:
     display_name: str | None = None
 
 
-_users_client = UsersClient()
+_users_client: UsersClient | None = None
 
 
 def get_users_client() -> UsersClient:
     """Фабрика за HTTP клиент към микросервиса Users."""
+    global _users_client
+    if _users_client is None:
+        _users_client = UsersClient()
     return _users_client
 
 

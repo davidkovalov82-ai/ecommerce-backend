@@ -3,9 +3,17 @@
 import os
 from collections.abc import Generator
 
+os.environ.setdefault("DB_USER", "payments")
+os.environ.setdefault("DB_PASSWORD", "payments")
+os.environ.setdefault("DB_NAME", "payments")
+os.environ.setdefault("DB_ADMIN_USER", "commerce")
+os.environ.setdefault("DB_ADMIN_PASSWORD", "commerce")
+os.environ.setdefault("DB_ADMIN_NAME", "commerce")
 os.environ.setdefault(
     "PAYMENTS_INTERNAL_AUTH_TOKEN", "test-internal-payments-token-32b!"
 )
+os.environ.setdefault("RABBITMQ_USER", "guest")
+os.environ.setdefault("RABBITMQ_PASSWORD", "guest")
 
 import pytest
 from alembic import command

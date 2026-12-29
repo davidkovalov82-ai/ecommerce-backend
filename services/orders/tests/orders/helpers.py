@@ -3,7 +3,6 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.modules.accounts.tokens import create_access_token
 from app.modules.orders.models import Order, OrderItem
 from tests.mock_models import CartItem, Product, User
@@ -39,7 +38,6 @@ def _create_user_and_token(
         user_id=user.id,
         role=role,
         email=email,
-        secret=settings.jwt_secret,
         private_key=os.environ.get("JWT_PRIVATE_KEY"),
     )
     return user, token

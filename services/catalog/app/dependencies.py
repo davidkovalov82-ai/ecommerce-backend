@@ -25,11 +25,14 @@ from app.users_client import (
 )
 
 oauth2_scheme = HTTPBearer(auto_error=False)
-_users_client = UsersClient()
+_users_client: UsersClient | None = None
 
 
 def get_users_client() -> UsersClient:
     """Връща клиент към Users сервиса."""
+    global _users_client
+    if _users_client is None:
+        _users_client = UsersClient()
     return _users_client
 
 

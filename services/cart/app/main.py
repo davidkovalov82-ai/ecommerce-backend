@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api import cart_router, health_router, internal_router
+from app.config import get_api_settings
 from app.db import db
 
 
@@ -28,6 +29,7 @@ def _sanitize_error_input(value: Any) -> Any:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Управление на жизнения цикъл на Cart приложението."""
+    get_api_settings()
     try:
         yield
     finally:

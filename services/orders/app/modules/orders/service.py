@@ -132,15 +132,37 @@ class OrderService:
     ) -> None:
         self._order_repository = order_repository
         self._session = session
-        self._payments_client = payments_client or HttpPaymentsClient()
-        self._users_client = resolve_users_client(users_client)
-        self._catalog_client = resolve_catalog_client(catalog_client)
+        self._payments_client_instance = payments_client
+        self._users_client_instance = users_client
+        self._catalog_client_instance = catalog_client
         if isinstance(cart_repository, CartClient):
-            self._cart_client = cart_repository
-        elif cart_client is not None:
-            self._cart_client = cart_client
+            self._cart_client_instance: CartClient | None = cart_repository
         else:
-            self._cart_client = resolve_cart_client()
+            self._cart_client_instance = cart_client
+
+    @property
+    def _payments_client(self) -> PaymentsClient:
+        if self._payments_client_instance is None:
+            self._payments_client_instance = HttpPaymentsClient()
+        return self._payments_client_instance
+
+    @property
+    def _users_client(self) -> UsersClient:
+        if self._users_client_instance is None:
+            self._users_client_instance = resolve_users_client()
+        return self._users_client_instance
+
+    @property
+    def _catalog_client(self) -> CatalogClient:
+        if self._catalog_client_instance is None:
+            self._catalog_client_instance = resolve_catalog_client()
+        return self._catalog_client_instance
+
+    @property
+    def _cart_client(self) -> CartClient:
+        if self._cart_client_instance is None:
+            self._cart_client_instance = resolve_cart_client()
+        return self._cart_client_instance
 
     def create_order(
         self,

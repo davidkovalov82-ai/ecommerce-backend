@@ -6,11 +6,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api import health_router, internal_router, webhook_router
+from app.config import get_api_settings
 from app.db import db
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    get_api_settings()
     try:
         yield
     finally:

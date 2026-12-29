@@ -1,53 +1,41 @@
-"""Конфигурация на услугата Cart чрез Pydantic Settings."""
+"""Конфигурация на услугата Cart чрез Pydantic Settings (разделена по роли)."""
 
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
-    """Настройки на услугата Cart."""
-
+class _BaseServiceSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    # Изолирана PostgreSQL база и роля на Cart
+
+class DatabaseSettings(_BaseServiceSettings):
+    """Минимални настройки за миграции и достъп до БД."""
+
     db_host: str = "localhost"
     db_port: int = 5432
     db_user: str = "cart"
-    db_password: str = "cart"
+    db_password: str
     db_name: str = "cart"
 
-    # Администраторски данни за създаване на изолирани тестови бази в pytest
-    db_admin_user: str = "commerce"
-    db_admin_password: str = "commerce"
-    db_admin_name: str = "commerce"
+    # Администраторски данни само за изолирани тестови бази в pytest
+    db_admin_user: str | None = None
+    db_admin_password: str | None = None
+    db_admin_name: str | None = None
 
-    # Порт на услугата
-    app_port: int = 8004
-
-    # Споделен таен токен за междусервизен вътрешен достъп (/internal/*)
-    internal_auth_token: str = "ecommerce-cart-internal-secret"
-
-    # Връзка с Users за проверка на статус и права на потребител
-    users_base_url: str = "http://localhost:8002"
-    users_internal_auth_token: str = "ecommerce-users-internal-secret"
-    users_timeout_seconds: float = 5.0
-
-    # Връзка с Catalog за проверка на наличност и извличане на актуални цени
-    catalog_base_url: str = "http://localhost:8003"
-    catalog_internal_auth_token: str = "ecommerce-catalog-internal-secret"
-    catalog_timeout_seconds: float = 5.0
-
-    # JWT настройки за верификация на токени, издадени от Users
-    jwt_algorithm: str = "RS256"
-    jwt_issuer: str = "ecommerce-users"
-    jwt_audience: str = "ecommerce"
-    jwt_public_key: str = ""
-    jwt_public_key_path: str = ""
+    @field_validator("db_password")
+    @classmethod
+    def validate_db_password(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("DB_PASSWORD must not be empty")
+        return v
 
     @property
     def database_url(self) -> str:
@@ -60,10 +48,52 @@ class Settings(BaseSettings):
     @property
     def admin_database_url(self) -> str:
         """Администраторски URL адрес за подготовка на тестовата база в pytest."""
+        if not self.db_admin_user or not self.db_admin_password:
+            raise ValueError(
+                "DB_ADMIN_USER and DB_ADMIN_PASSWORD must be configured for admin DB operations"
+            )
+        admin_name = self.db_admin_name or self.db_admin_user
         return (
             f"postgresql+psycopg://{self.db_admin_user}:{self.db_admin_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_admin_name}"
+            f"@{self.db_host}:{self.db_port}/{admin_name}"
         )
+
+
+class ApiSettings(DatabaseSettings):
+    """Настройки за HTTP API процеса на Cart."""
+
+    app_port: int = 8004
+
+    # Задължителен таен токен за междусервизен вътрешен достъп (/internal/*)
+    internal_auth_token: str
+
+    # Връзка с Users за проверка на статус и права на потребител
+    users_base_url: str = "http://localhost:8002"
+    users_internal_auth_token: str
+    users_timeout_seconds: float = 5.0
+
+    # Връзка с Catalog за проверка на наличност и извличане на актуални цени
+    catalog_base_url: str = "http://localhost:8003"
+    catalog_internal_auth_token: str
+    catalog_timeout_seconds: float = 5.0
+
+    # JWT настройки за верификация на токени, издадени от Users
+    jwt_algorithm: str = "RS256"
+    jwt_issuer: str = "ecommerce-users"
+    jwt_audience: str = "ecommerce"
+    jwt_public_key: str = ""
+    jwt_public_key_path: str = ""
+
+    @field_validator(
+        "internal_auth_token",
+        "users_internal_auth_token",
+        "catalog_internal_auth_token",
+    )
+    @classmethod
+    def validate_tokens(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("Internal auth tokens must not be empty")
+        return v.strip()
 
     def get_public_key_pem(self) -> str:
         """Извлича публичния RSA ключ като PEM низ (от променлива или файл)."""
@@ -93,4 +123,34 @@ class Settings(BaseSettings):
         return ""
 
 
-settings = Settings()
+Settings = ApiSettings
+
+
+@lru_cache(maxsize=1)
+def get_db_settings() -> DatabaseSettings:
+    return DatabaseSettings()
+
+
+@lru_cache(maxsize=1)
+def get_api_settings() -> ApiSettings:
+    return ApiSettings()
+
+
+class _LazySettingsProxy:
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_api_settings(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(get_api_settings(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        target = get_api_settings()
+        if name in type(target).model_fields:
+            field = type(target).model_fields[name]
+            if not field.is_required():
+                setattr(target, name, field.default)
+                return
+        delattr(target, name)
+
+
+settings: Any = _LazySettingsProxy()

@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from app.config import settings
+from app.config import get_cart_client_settings
 
 
 class CartServiceUnavailableError(Exception):
@@ -48,6 +48,7 @@ class CartClient:
         timeout_seconds: float | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        settings = get_cart_client_settings()
         self.base_url = (base_url or settings.cart_base_url).rstrip("/")
         self.internal_token = (
             internal_token

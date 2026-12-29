@@ -102,3 +102,31 @@ def test_twilio_sms_test_mode_avoids_paid_calls_and_live_mode_validates_config()
 
     with pytest.raises(ValueError, match="https://"):
         Settings(sms_mode="live", sms_api_base_url="http://insecure.example.com")
+
+    with pytest.raises(ValueError, match="SMS_FROM_NUMBER"):
+        Settings(
+            sms_mode="live",
+            sms_api_base_url="https://api.twilio.com",
+            sms_account_sid="AC_TEST_LIVE_ACCOUNT_SID",
+            sms_auth_token="real-secret-token",
+            sms_from_number="",
+        )
+
+    with pytest.raises(ValueError, match="SMS_FROM_NUMBER"):
+        Settings(
+            sms_mode="live",
+            sms_api_base_url="https://api.twilio.com",
+            sms_account_sid="AC_TEST_LIVE_ACCOUNT_SID",
+            sms_auth_token="real-secret-token",
+            sms_from_number="+359888000000",
+        )
+
+    live_ok = Settings(
+        sms_mode="live",
+        sms_api_base_url="https://api.twilio.com",
+        sms_account_sid="AC_TEST_LIVE_ACCOUNT_SID",
+        sms_auth_token="real-secret-token",
+        sms_from_number="+359888123456",
+    )
+    assert live_ok.sms_mode == "live"
+    assert live_ok.sms_from_number == "+359888123456"

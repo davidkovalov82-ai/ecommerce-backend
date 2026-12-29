@@ -34,12 +34,17 @@ else:
 os.environ["JWT_ALGORITHM"] = "RS256"
 os.environ["JWT_ISSUER"] = "ecommerce-users"
 os.environ["JWT_AUDIENCE"] = "ecommerce"
-os.environ.setdefault(
-    "JWT_SECRET", "ci-and-test-jwt-secret-key-at-least-32-bytes-long!"
-)
+os.environ.setdefault("DB_USER", "commerce")
+os.environ.setdefault("DB_PASSWORD", "commerce")
+os.environ.setdefault("DB_NAME", "commerce")
+os.environ.setdefault("USERS_INTERNAL_AUTH_TOKEN", "test-users-internal-secret")
+os.environ.setdefault("CATALOG_INTERNAL_AUTH_TOKEN", "test-catalog-internal-secret")
+os.environ.setdefault("CART_INTERNAL_AUTH_TOKEN", "test-cart-internal-secret")
 os.environ.setdefault(
     "PAYMENTS_INTERNAL_AUTH_TOKEN", "test-internal-payments-token-32b!"
 )
+os.environ.setdefault("RABBITMQ_USER", "guest")
+os.environ.setdefault("RABBITMQ_PASSWORD", "guest")
 
 import pytest
 from alembic import command

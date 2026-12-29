@@ -20,8 +20,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.modules.cart.client import CartClient
+from app.config import get_payment_consumer_settings
 from app.modules.catalog.client import CatalogClient
 from app.modules.orders.payment_contracts import (
     PaymentContractError,
@@ -68,6 +67,7 @@ class RabbitMQPaymentEventConsumer:
         before_ack_hook: BeforeAckHook | None = None,
         heartbeat_path: str | None = None,
     ) -> None:
+        settings = get_payment_consumer_settings()
         self._session_factory = session_factory
         self.host = host or settings.rabbitmq_host
         self.port = port or settings.rabbitmq_port
@@ -169,7 +169,6 @@ class RabbitMQPaymentEventConsumer:
             with self._session_factory() as session:
                 service = OrderService(
                     order_repository=OrderRepository(session),
-                    cart_client=CartClient(),
                     catalog_client=CatalogClient(),
                     session=session,
                 )

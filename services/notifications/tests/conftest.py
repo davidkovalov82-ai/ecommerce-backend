@@ -9,6 +9,8 @@ os.environ.setdefault("DB_NAME", "notifications")
 os.environ.setdefault("DB_ADMIN_USER", "commerce")
 os.environ.setdefault("DB_ADMIN_PASSWORD", "commerce")
 os.environ.setdefault("DB_ADMIN_NAME", "commerce")
+os.environ.setdefault("RABBITMQ_USER", "guest")
+os.environ.setdefault("RABBITMQ_PASSWORD", "guest")
 
 import pytest
 from alembic import command

@@ -6,12 +6,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api import auth_router, internal_router, router
+from app.config import get_api_settings
 from app.db import db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Управление на ресурсите при стартиране и спиране на Users."""
+    get_api_settings()
     yield
     db.close()
 

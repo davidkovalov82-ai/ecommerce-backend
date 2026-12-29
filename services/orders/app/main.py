@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.config import get_api_settings
 from app.db import db
 from app.dependencies import DbSession
 from app.modules.orders.api import router as orders_router
@@ -37,6 +38,7 @@ def _sanitize_error_input(value: Any, is_sensitive_path: bool) -> Any:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Управление на жизнения цикъл на приложението."""
+    get_api_settings()
     try:
         yield
     finally:

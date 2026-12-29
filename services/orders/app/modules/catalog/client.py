@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from app.config import settings
+from app.config import get_catalog_client_settings
 
 
 class CatalogServiceUnavailableError(Exception):
@@ -57,6 +57,7 @@ class CatalogClient:
         timeout_seconds: float | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        settings = get_catalog_client_settings()
         self.base_url = (base_url or settings.catalog_base_url).rstrip("/")
         self.internal_token = (
             internal_token

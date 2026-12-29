@@ -2,11 +2,12 @@
 
 from sqlalchemy import create_engine, text
 
-from app.config import settings
+from app.config import get_db_settings
 
 
 def init_db() -> None:
     """Проверява и създава потребителската роля и база данни на Cart."""
+    settings = get_db_settings()
     admin_engine = create_engine(
         settings.admin_database_url,
         isolation_level="AUTOCOMMIT",

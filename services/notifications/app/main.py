@@ -6,7 +6,7 @@ import os
 import signal
 import threading
 
-from app.config import settings
+from app.config import get_worker_settings
 from app.consumer import RabbitMQEventConsumer
 from app.db import db
 from app.heartbeat import (
@@ -29,6 +29,7 @@ def run_service(
     once: bool = False,
 ) -> None:
     """Стартира AMQP консуматора и независимия worker за Email/SMS."""
+    settings = get_worker_settings()
     consumer_hb = os.environ.get(
         "CONSUMER_HEARTBEAT_PATH", DEFAULT_CONSUMER_HEARTBEAT_PATH
     )

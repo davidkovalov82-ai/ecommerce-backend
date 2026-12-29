@@ -23,7 +23,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.config import get_worker_settings
 from app.repository import SellerStatusRepository
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ class RabbitMQUserEventConsumer:
         retry_delay: float = 1.0,
         heartbeat_path: str | None = None,
     ) -> None:
+        settings = get_worker_settings()
         self._session_factory = session_factory
         self.retry_delay = retry_delay
         self.heartbeat_path = heartbeat_path

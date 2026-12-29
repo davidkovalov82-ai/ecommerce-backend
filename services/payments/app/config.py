@@ -1,35 +1,100 @@
-"""Конфигурация на независимия Payments сервис чрез Pydantic Settings."""
+"""Конфигурация на независимия Payments сервис чрез Pydantic Settings (разделена по роли)."""
 
-from typing import Literal
+from functools import lru_cache
+from typing import Any, Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # По подразбиране Stripe съхранява idempotency ключовете 24 часа; пазим минимум 1 час запас.
 MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS = 23 * 3600
 
 
-class Settings(BaseSettings):
+class _BaseServiceSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
-    # Изолирана PostgreSQL база и роля на payments
+
+class DatabaseSettings(_BaseServiceSettings):
+    """Минимални настройки за миграции и достъп до БД."""
+
     db_host: str = "localhost"
     db_port: int = 5432
     db_user: str = "payments"
-    db_password: str = "payments"
+    db_password: str
     db_name: str = "payments"
 
     # Админ данни само за автоматично създаване на изолирана тестова БД в pytest
-    db_admin_user: str = "commerce"
-    db_admin_password: str = "commerce"
-    db_admin_name: str = "commerce"
+    db_admin_user: str | None = None
+    db_admin_password: str | None = None
+    db_admin_name: str | None = None
 
-    # Вътрешен споделен токен за защита на /internal/payments/*
-    internal_auth_token: str = ""
+    @field_validator("db_password")
+    @classmethod
+    def validate_db_password(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("DB_PASSWORD must not be empty")
+        return v
+
+    @property
+    def database_url(self) -> str:
+        """Синхронен PostgreSQL URL за собствената база данни на payments."""
+        return (
+            f"postgresql+psycopg://{self.db_user}:{self.db_password}"
+            f"@{self.db_host}:{self.db_port}/{self.db_name}"
+        )
+
+    @property
+    def admin_database_url(self) -> str:
+        """Административен URL само за инициализация на изолираната тестова БД."""
+        if not self.db_admin_user or not self.db_admin_password:
+            raise ValueError(
+                "DB_ADMIN_USER and DB_ADMIN_PASSWORD must be configured for admin DB operations"
+            )
+        admin_name = self.db_admin_name or self.db_admin_user
+        return (
+            f"postgresql+psycopg://{self.db_admin_user}:{self.db_admin_password}"
+            f"@{self.db_host}:{self.db_port}/{admin_name}"
+        )
+
+
+class WorkerSettings(DatabaseSettings):
+    """Настройки за payments-outbox worker (БД + RabbitMQ, без Stripe/API токен)."""
+
+    rabbitmq_host: str = "localhost"
+    rabbitmq_port: int = 5672
+    rabbitmq_user: str
+    rabbitmq_password: str
+    rabbitmq_vhost: str = "/"
+    rabbitmq_exchange: str = "payments.events"
+    rabbitmq_commerce_queue: str = "commerce.payment_events"
+    rabbitmq_dlx_exchange: str = "commerce.payments.dlx"
+    rabbitmq_dlq_queue: str = "commerce.payment_events.dlq"
+    rabbitmq_dlq_routing_key: str = "commerce.payment_events.dead"
+    rabbitmq_socket_timeout_seconds: float = 5.0
+
+    @field_validator("rabbitmq_user", "rabbitmq_password")
+    @classmethod
+    def validate_rabbitmq_credentials(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("RABBITMQ_USER and RABBITMQ_PASSWORD must not be empty")
+        return v
+
+
+class ApiSettings(DatabaseSettings):
+    """Настройки за HTTP API процеса на Payments (без RabbitMQ)."""
+
+    # Задължителен вътрешен споделен токен за защита на /internal/payments/*
+    internal_auth_token: str = Field(
+        validation_alias=AliasChoices(
+            "PAYMENTS_INTERNAL_AUTH_TOKEN",
+            "INTERNAL_AUTH_TOKEN",
+            "internal_auth_token",
+        )
+    )
 
     # Stripe настройки (изолирани единствено в payments)
     stripe_mode: Literal["test", "live"] = "test"
@@ -41,32 +106,15 @@ class Settings(BaseSettings):
     stripe_timeout_seconds: float = 10.0
     stripe_idempotency_window_seconds: int = MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
 
-    # RabbitMQ брокер за изпращане на платежни резултати към Commerce
-    rabbitmq_host: str = "localhost"
-    rabbitmq_port: int = 5672
-    rabbitmq_user: str = "guest"
-    rabbitmq_password: str = "guest"
-    rabbitmq_vhost: str = "/"
-    rabbitmq_exchange: str = "payments.events"
-    rabbitmq_commerce_queue: str = "commerce.payment_events"
-    rabbitmq_dlx_exchange: str = "commerce.payments.dlx"
-    rabbitmq_dlq_queue: str = "commerce.payment_events.dlq"
-    rabbitmq_dlq_routing_key: str = "commerce.payment_events.dead"
-    rabbitmq_socket_timeout_seconds: float = 5.0
-
-    @field_validator("internal_auth_token", mode="before")
+    @field_validator("internal_auth_token")
     @classmethod
-    def resolve_internal_token_env_alias(cls, v: object) -> str:
-        """Поддържа PAYMENTS_INTERNAL_AUTH_TOKEN или internal_auth_token."""
-        import os
-
-        if isinstance(v, str) and v.strip():
-            return v.strip()
-        env_val = os.environ.get("PAYMENTS_INTERNAL_AUTH_TOKEN", "").strip()
-        return env_val
+    def validate_internal_token(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("PAYMENTS_INTERNAL_AUTH_TOKEN must not be empty")
+        return v.strip()
 
     @model_validator(mode="after")
-    def validate_stripe_configuration(self) -> "Settings":
+    def validate_stripe_configuration(self) -> "ApiSettings":
         """Валидира конфигурацията на Stripe спрямо избрания режим (test vs live)."""
         if self.stripe_timeout_seconds <= 0:
             raise ValueError("STRIPE_TIMEOUT_SECONDS must be positive")
@@ -110,21 +158,40 @@ class Settings(BaseSettings):
             )
         return self
 
-    @property
-    def database_url(self) -> str:
-        """Синхронен PostgreSQL URL за собствената база данни на payments."""
-        return (
-            f"postgresql+psycopg://{self.db_user}:{self.db_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_name}"
-        )
 
-    @property
-    def admin_database_url(self) -> str:
-        """Административен URL само за инициализация на изолираната тестова БД."""
-        return (
-            f"postgresql+psycopg://{self.db_admin_user}:{self.db_admin_password}"
-            f"@{self.db_host}:{self.db_port}/{self.db_admin_name}"
-        )
+Settings = ApiSettings
 
 
-settings = Settings()
+@lru_cache(maxsize=1)
+def get_db_settings() -> DatabaseSettings:
+    return DatabaseSettings()
+
+
+@lru_cache(maxsize=1)
+def get_worker_settings() -> WorkerSettings:
+    return WorkerSettings()
+
+
+@lru_cache(maxsize=1)
+def get_api_settings() -> ApiSettings:
+    return ApiSettings()
+
+
+class _LazySettingsProxy:
+    def __getattr__(self, name: str) -> Any:
+        return getattr(get_api_settings(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(get_api_settings(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        target = get_api_settings()
+        if name in type(target).model_fields:
+            field = type(target).model_fields[name]
+            if not field.is_required():
+                setattr(target, name, field.default)
+                return
+        delattr(target, name)
+
+
+settings: Any = _LazySettingsProxy()

@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import settings
+from app.config import get_db_settings
 
 
 class Database:
@@ -45,7 +45,7 @@ class Database:
 
 
 # Глобална инстанция за приложението
-db = Database(settings.database_url, pool_pre_ping=True)
+db = Database(get_db_settings().database_url, pool_pre_ping=True)
 
 # За съвместимост с модулни импорти
 engine = db.engine
