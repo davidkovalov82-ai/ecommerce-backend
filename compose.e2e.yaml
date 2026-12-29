@@ -421,6 +421,7 @@ services:
       - "127.0.0.1:58000:80"
     volumes:
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
+      - ./gateway/conf:/etc/nginx/gateway:ro
     depends_on:
       users-e2e:
         condition: service_healthy
