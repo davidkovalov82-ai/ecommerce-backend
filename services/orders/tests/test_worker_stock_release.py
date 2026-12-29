@@ -3,8 +3,11 @@
 import datetime
 from unittest.mock import MagicMock
 
+import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.modules.orders.models import OrderOutboxEvent
 from app.modules.orders.outbox_processor import OutboxProcessor
 from app.modules.orders.repository import OrderRepository
 from app.modules.orders.service import OrderService
@@ -97,6 +100,101 @@ def test_payment_failed_on_expired_order_releases_stock_and_outbox_retries(
 
     db_session.refresh(outbox_ev)
     assert outbox_ev.status == "published"
+
+
+def test_payment_cancelled_crash_before_immediate_release_releases_stock_once_via_outbox(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """При сбое после commit статуса cancelled (до _publish_stock_release_immediate) outbox снимает резерв ровно один раз."""
+    user, _ = _create_user_and_token(db_session, email="crash-cancel@example.com")
+    product = _create_product(
+        db_session, title="Item Crash Cancel", price_minor=1800, stock=8
+    )
+    order = _create_order(db_session, user.id, product, quantity=3)
+
+    catalog_client = MagicMock()
+    service = OrderService(
+        order_repository=OrderRepository(db_session),
+        catalog_client=catalog_client,
+        session=db_session,
+    )
+
+    def _crash(_order_id: int) -> None:
+        raise RuntimeError("simulated crash after commit")
+
+    monkeypatch.setattr(service, "_publish_stock_release_immediate", _crash)
+
+    event = make_payment_event(
+        event_type="payment.cancelled",
+        order_id=order.id,
+        payment_attempt_id=None,
+    )
+    with pytest.raises(RuntimeError, match="simulated crash after commit"):
+        service.apply_payment_event(event)
+
+    db_session.refresh(order)
+    assert order.status == "cancelled"
+    catalog_client.release_stock.assert_not_called()
+
+    rows = (
+        db_session.execute(
+            select(OrderOutboxEvent).where(
+                OrderOutboxEvent.order_id == order.id,
+                OrderOutboxEvent.event_type == "order.stock_release",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    outbox_ev = rows[0]
+    assert outbox_ev.status == "pending"
+    assert outbox_ev.payload == {"order_id": order.id}
+
+    # Повторная доставка того же payment.cancelled из RabbitMQ не создаёт дубль и не вызывает Catalog повторно
+    redelivery_catalog = MagicMock()
+    redelivery_service = OrderService(
+        order_repository=OrderRepository(db_session),
+        catalog_client=redelivery_catalog,
+        session=db_session,
+    )
+    assert redelivery_service.apply_payment_event(event) == "already_processed"
+    redelivery_catalog.release_stock.assert_not_called()
+
+    rows_after_redelivery = (
+        db_session.execute(
+            select(OrderOutboxEvent).where(
+                OrderOutboxEvent.order_id == order.id,
+                OrderOutboxEvent.event_type == "order.stock_release",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows_after_redelivery) == 1
+
+    # OutboxProcessor гарантированно снимает резерв ровно один раз
+    outbox_catalog = MagicMock()
+    publisher = MagicMock()
+    processor = OutboxProcessor(
+        session_factory=lambda: _NonClosingSession(db_session),
+        publisher=publisher,
+        catalog_client=outbox_catalog,
+    )
+    stats = processor.process_pending_events(limit=10)
+    assert stats["published"] == 1
+    assert stats["failed"] == 0
+    outbox_catalog.release_stock.assert_called_once_with(order_id=order.id)
+
+    db_session.refresh(outbox_ev)
+    assert outbox_ev.status == "published"
+
+    # Повторный запуск outbox-воркера ничего не вызывает повторно
+    stats_repeat = processor.process_pending_events(limit=10)
+    assert stats_repeat["processed"] == 0
+    assert stats_repeat["published"] == 0
+    assert outbox_catalog.release_stock.call_count == 1
 
 
 class _NonClosingSession:
