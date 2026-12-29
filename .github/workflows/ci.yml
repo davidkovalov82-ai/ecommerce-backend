@@ -630,3 +630,27 @@ jobs:
 
       - name: Run isolated Cart E2E suite from repository root
         run: make test-cart-e2e
+
+  gateway-e2e-checks:
+    name: gateway-e2e-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.6"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install locked orders dependencies for Gateway E2E runner
+        working-directory: services/orders
+        run: uv sync --locked --dev --python 3.13
+
+      - name: Run isolated Gateway E2E suite from repository root
+        run: make test-gateway-e2e

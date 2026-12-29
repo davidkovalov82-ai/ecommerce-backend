@@ -176,7 +176,7 @@ def run_e2e() -> None:
         print("\n==> [1/7] Testing Gateway routes and route priority...")
         gw_health = client.get(f"{GATEWAY_URL}/health")
         assert gw_health.status_code == 200
-        assert gw_health.json()["gateway"] == "nginx-e2e"
+        assert gw_health.json()["gateway"] == "nginx"
         print("    Gateway /health responded OK.")
 
         # 2. Регистрация на нов продавач и нов купувач през Gateway

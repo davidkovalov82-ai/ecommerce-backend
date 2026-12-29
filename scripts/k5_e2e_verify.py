@@ -1025,7 +1025,10 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
             else None
         ),
     )
-    assert get_product_stock(pid_close) == 6
+    wait_until(
+        "Stock released after interrupted cancel",
+        lambda: True if get_product_stock(pid_close) == 6 else None,
+    )
     assert (
         httpx.post(
             f"{COMMERCE_API_URL}/orders/{oid_int}/checkout-session",

@@ -164,6 +164,10 @@ services:
       STRIPE_CANCEL_URL: http://127.0.0.1:58000/orders/{order_id}?payment=cancelled
     ports:
       - "127.0.0.1:58001:8001"
+    networks:
+      default:
+        aliases:
+          - payments
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
@@ -474,6 +478,10 @@ services:
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     ports:
       - "127.0.0.1:58005:8000"
+    networks:
+      default:
+        aliases:
+          - orders
     command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
