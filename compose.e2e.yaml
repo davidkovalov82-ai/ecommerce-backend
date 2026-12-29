@@ -425,6 +425,11 @@ services:
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
       - ./gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/gateway/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
     depends_on:
       users-e2e:
         condition: service_healthy

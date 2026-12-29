@@ -92,6 +92,11 @@ services:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
       - ./gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/gateway/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     depends_on:
       users:
         condition: service_healthy
