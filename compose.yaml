@@ -3,7 +3,6 @@ name: commerce
 services:
   db:
     image: postgres:17-alpine
-    container_name: commerce-db
     restart: unless-stopped
     environment:
       # В существующем volume стартовая (bootstrap) роль администратора может быть 'commerce' (удаление volume не требуется)
@@ -22,7 +21,6 @@ services:
 
   db-init:
     image: postgres:17-alpine
-    container_name: commerce-db-init
     depends_on:
       db:
         condition: service_healthy
@@ -56,7 +54,6 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
-    container_name: commerce-rabbitmq
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Set RABBITMQ_USER in .env}
@@ -74,7 +71,6 @@ services:
 
   mailpit:
     image: axllent/mailpit:latest
-    container_name: commerce-mailpit
     restart: unless-stopped
     ports:
       - "127.0.0.1:1025:1025"
@@ -87,7 +83,6 @@ services:
 
   gateway:
     image: nginx:1.27.5-alpine
-    container_name: commerce-gateway
     restart: unless-stopped
     ports:
       - "8000:80"
@@ -205,7 +200,6 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-api
     restart: unless-stopped
     depends_on:
       orders-migrate:
@@ -247,13 +241,14 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-outbox
     restart: unless-stopped
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
       orders:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     environment:
       DB_HOST: db
       DB_PORT: "5432"
@@ -280,13 +275,14 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-payment-consumer
     restart: unless-stopped
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
       orders:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     environment:
       DB_HOST: db
       DB_PORT: "5432"
@@ -311,7 +307,6 @@ services:
     build:
       context: ./services/payments
       dockerfile: Dockerfile
-    container_name: payments-api
     restart: unless-stopped
     depends_on:
       payments-migrate:
@@ -339,13 +334,14 @@ services:
     build:
       context: ./services/payments
       dockerfile: Dockerfile
-    container_name: payments-outbox
     restart: unless-stopped
     depends_on:
       payments-migrate:
         condition: service_completed_successfully
       payments:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     environment:
       DB_HOST: db
       DB_PORT: "5432"
@@ -368,7 +364,6 @@ services:
     build:
       context: ./services/notifications
       dockerfile: Dockerfile
-    container_name: notifications-worker
     restart: unless-stopped
     depends_on:
       notifications-migrate:
@@ -405,7 +400,6 @@ services:
     build:
       context: ./services/users
       dockerfile: Dockerfile
-    container_name: users-api
     restart: unless-stopped
     depends_on:
       users-migrate:
@@ -442,7 +436,6 @@ services:
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
-    container_name: catalog-api
     restart: unless-stopped
     depends_on:
       catalog-migrate:
@@ -475,7 +468,6 @@ services:
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
-    container_name: catalog-user-consumer
     restart: unless-stopped
     depends_on:
       catalog-migrate:
@@ -506,7 +498,6 @@ services:
     build:
       context: ./services/users
       dockerfile: Dockerfile
-    container_name: users-outbox
     restart: unless-stopped
     depends_on:
       users-migrate:
@@ -537,7 +528,6 @@ services:
     build:
       context: ./services/cart
       dockerfile: Dockerfile
-    container_name: cart-api
     restart: unless-stopped
     depends_on:
       cart-migrate:

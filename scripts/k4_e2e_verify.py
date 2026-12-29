@@ -409,11 +409,31 @@ def verify_scenario_2(seller_token: str) -> None:
 
     # Спираме orders-outbox-e2e, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
     compose_cmd("stop", "orders-outbox-e2e")
+    outbox_cid = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "-p",
+            COMPOSE_PROJECT,
+            "-f",
+            COMPOSE_FILE,
+            "ps",
+            "-a",
+            "-q",
+            "orders-outbox-e2e",
+        ],
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert outbox_cid, "orders-outbox-e2e container not found"
     try:
         order_id, _ = create_order_and_pay_via_stripe_webhook(buyer_token, phone=phone)
         compose_cmd("stop", "rabbitmq-e2e")
     finally:
-        compose_cmd("start", "orders-outbox-e2e")
+        # Стартираме само контейнера без depends_on, за да остане RabbitMQ спрян
+        subprocess.run(["docker", "start", outbox_cid], check=True)
 
     # Изчакваме outbox daemon-ът да направи поне 1 неуспешен опит при спрян брокер
     row_pending = wait_until(

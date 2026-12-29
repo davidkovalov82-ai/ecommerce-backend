@@ -51,8 +51,10 @@ if [ -n "${TEST_USER_EMAIL}" ]; then
 
   # 3. Изчакваме готовността на users-e2e
   echo "    Waiting for Users service to become healthy after restart..."
-  until [ "$(docker inspect --format='{{json .State.Health.Status}}' users-api-e2e 2>/dev/null)" = '"healthy"' ]; do
+  USERS_CID=$(docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" ps -q users-e2e)
+  until [ -n "${USERS_CID}" ] && [ "$(docker inspect --format='{{json .State.Health.Status}}' "${USERS_CID}" 2>/dev/null)" = '"healthy"' ]; do
     sleep 1
+    USERS_CID=$(docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" ps -q users-e2e)
   done
 
   # 4. Проверяваме, че промяната в профила е запазена

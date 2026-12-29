@@ -180,6 +180,8 @@ services:
         condition: service_completed_successfully
       payments-e2e:
         condition: service_healthy
+      rabbitmq-e2e:
+        condition: service_healthy
     environment:
       DB_HOST: db-e2e
       DB_PORT: "5432"
@@ -266,7 +268,6 @@ services:
     build:
       context: ./services/users
       dockerfile: Dockerfile
-    container_name: users-api-e2e
     restart: unless-stopped
     depends_on:
       users-migrations-e2e:
@@ -307,7 +308,6 @@ services:
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
-    container_name: catalog-api-e2e
     restart: unless-stopped
     depends_on:
       catalog-migrations-e2e:
@@ -376,7 +376,6 @@ services:
     build:
       context: ./services/cart
       dockerfile: Dockerfile
-    container_name: cart-api-e2e
     restart: unless-stopped
     depends_on:
       cart-migrations-e2e:
@@ -417,7 +416,6 @@ services:
 
   gateway-e2e:
     image: nginx:1.27.5-alpine
-    container_name: commerce-gateway-e2e
     restart: unless-stopped
     ports:
       - "127.0.0.1:58000:80"
@@ -439,7 +437,6 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-api-e2e
     depends_on:
       orders-migrations-e2e:
         condition: service_completed_successfully
@@ -479,11 +476,12 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-outbox-e2e
     depends_on:
       orders-migrations-e2e:
         condition: service_completed_successfully
       orders-api-e2e:
+        condition: service_healthy
+      rabbitmq-e2e:
         condition: service_healthy
     environment:
       DB_HOST: db-e2e
@@ -511,11 +509,12 @@ services:
     build:
       context: ./services/orders
       dockerfile: Dockerfile
-    container_name: orders-payment-consumer-e2e
     depends_on:
       orders-migrations-e2e:
         condition: service_completed_successfully
       orders-api-e2e:
+        condition: service_healthy
+      rabbitmq-e2e:
         condition: service_healthy
     environment:
       DB_HOST: db-e2e

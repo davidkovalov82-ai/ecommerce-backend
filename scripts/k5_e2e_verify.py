@@ -338,11 +338,23 @@ def verify_boundaries_and_isolation() -> None:
             f"Commerce service {svc} leaked STRIPE env: {stripe_vars}"
         )
 
-    # 3. Commerce no longer exposes /webhooks/stripe
+    # 3. Orders no longer exposes /webhooks/stripe; Gateway proxies it to Payments and blocks /internal/*
     r_old_wh = httpx.post(
-        f"{COMMERCE_API_URL}/webhooks/stripe", content=b"{}", timeout=5.0
+        "http://127.0.0.1:58005/webhooks/stripe", content=b"{}", timeout=5.0
     )
     assert r_old_wh.status_code == 404
+    r_gw_wh = httpx.post(
+        f"{COMMERCE_API_URL}/webhooks/stripe", content=b"{}", timeout=5.0
+    )
+    assert r_gw_wh.status_code == 400, (
+        f"Expected gateway /webhooks/stripe to reach Payments and reject missing signature with 400, got {r_gw_wh.status_code}: {r_gw_wh.text}"
+    )
+    r_gw_internal = httpx.post(
+        f"{COMMERCE_API_URL}/internal/payments/checkout-sessions",
+        content=b"{}",
+        timeout=5.0,
+    )
+    assert r_gw_internal.status_code == 404
 
     # 4. Payments internal endpoints reject unauthenticated / wrong token calls
     for url, body in (

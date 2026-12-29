@@ -63,7 +63,12 @@ def wait_for_services(timeout_seconds: float = 30.0) -> None:
         try:
             r_c = httpx.get(f"{COMMERCE_API_URL}/health", timeout=2.0)
             r_u = httpx.get(f"{USERS_API_URL}/health", timeout=2.0)
-            if r_c.status_code == 200 and r_u.status_code == 200:
+            r_gw_u = httpx.get(f"{COMMERCE_API_URL}/auth/public-key", timeout=2.0)
+            if (
+                r_c.status_code == 200
+                and r_u.status_code == 200
+                and r_gw_u.status_code == 200
+            ):
                 print("==> Both services are ready.")
                 return
         except (httpx.HTTPError, httpx.StreamError):
@@ -493,7 +498,7 @@ def main() -> None:
         json={"email": seller_2_email, "password": "SecurePassword123!"},
         timeout=10.0,
     )
-    assert r_s2.status_code == 201
+    assert r_s2.status_code == 201, f"Failed seller2 registration: {r_s2.status_code} {r_s2.text}"
     s2_id = r_s2.json()["id"]
     t_s2 = httpx.post(
         f"{COMMERCE_API_URL}/auth/login",
