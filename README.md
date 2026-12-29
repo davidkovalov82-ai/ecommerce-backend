@@ -108,7 +108,7 @@ docker compose down
 
 | Компонент | Адрес |
 |---|---|
-| **Nginx Gateway** (единый публичный вход) | [http://localhost:8000](http://localhost:8000) (проверка: `/health`) |
+| **Nginx Gateway** (единый публичный вход) | [http://localhost:8000](http://localhost:8000) (health: `/gateway/health`, legacy: `/health`; с `compose.tls.yaml`: `https://127.0.0.1:8443`) |
 | **Users Swagger UI** | [http://localhost:8002/docs](http://localhost:8002/docs) |
 | **Catalog Swagger UI** | [http://localhost:8003/docs](http://localhost:8003/docs) |
 | **Cart Swagger UI** | [http://localhost:8004/docs](http://localhost:8004/docs) |
@@ -119,7 +119,23 @@ docker compose down
 | **PostgreSQL** | `localhost:5432` |
 
 > [!TIP]
-> Nginx (`:8000`, образ `nginx:1.27.5-alpine` с динамическим DNS `resolve`) проксирует `POST /webhooks/stripe` на `payments` с сохранением тела и `Stripe-Signature`, **блокирует** `/internal/*` (возвращает `404`) и не проксирует `/docs`/`/openapi.json`. Для Swagger и отладки подключайте `compose.debug.yaml` (`127.0.0.1:8001–8005`), а Stripe CLI можно направлять на `http://localhost:8000/webhooks/stripe`.
+> Nginx (`:8000`, образ `nginx:1.27.5-alpine` с динамическим DNS `resolve`) реализует политики API Gateway:
+> - **`X-Request-ID`**: принимает клиентский ID только по формату `[A-Za-z0-9_-]{8,64}`, иначе генерирует новый `$request_id`; пробрасывает сервисам, возвращает во всех ответах (включая ошибки) и пишет в access log.
+> - **Rate limiting** (ключ — реальный адрес соединения `$binary_remote_addr`, `X-Forwarded-For` перезаписывается через `$remote_addr`):
+>   - `api_limit` (общий API): `30r/s`, `burst=60 nodelay`;
+>   - `auth_limit` (`= /auth/login`, `^~ /auth/password-reset`, `= /users`, `= /users/me/change-password`): `60r/m`, `burst=10 nodelay`;
+>   - `webhook_limit` (`= /webhooks/stripe`): `60r/s`, `burst=120 nodelay`.
+>   При превышении возвращает `429` JSON (`RATE_LIMIT_EXCEEDED`) с заголовком `Retry-After: 5`.
+> - **Защита, таймауты и CORS**: `server_tokens off`, заголовки `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Vary: Origin`; `client_max_body_size 1m`, `client_body_timeout 10s`, `client_header_timeout 10s`, `send_timeout 15s`, `proxy_connect_timeout 5s`, `proxy_send_timeout 15s`, `proxy_read_timeout 30s`. CORS задаётся явным списком `GATEWAY_CORS_ALLOWED_ORIGINS` (по умолчанию пусто, `*` запрещён).
+> - **Ошибки и health**: `proxy_intercept_errors off` (ответы сервисов не подменяются); для ошибок самого gateway (`413`, `429`, `502`, `503`, `504`) возвращается JSON. `GET /gateway/health` не зависит от upstream-сервисов и используется в healthcheck контейнера (старый `/health` сохранён).
+> - **Маршрутизация**: `POST /webhooks/stripe` проксируется на `payments` с сохранением тела и `Stripe-Signature`; `/internal/*` возвращает JSON `404`; `/docs` и `/openapi.json` через Gateway не проксируются (для Swagger и отладки подключайте `compose.debug.yaml` на `127.0.0.1:8001–8005`).
+> - **Локальный TLS (необязательно)**: обычный запуск остаётся на HTTP `:8000`. Для HTTPS на `127.0.0.1:8443` (TLS 1.2 и 1.3, без HSTS для localhost) сгенерируйте самоподписанный сертификат и подключите [compose.tls.yaml](compose.tls.yaml):
+>   ```bash
+>   bash scripts/generate_gateway_tls_cert.sh
+>   docker compose -f compose.yaml -f compose.tls.yaml up -d
+>   ```
+>   Сгенерированные ключи и сертификаты (`*.key`, `*.crt`) добавлены в `.gitignore`.
+> - Stripe CLI можно направлять на `http://localhost:8000/webhooks/stripe` (или `https://127.0.0.1:8443/webhooks/stripe`).
 
 ---
 
@@ -187,6 +203,7 @@ cd services/<name> && uv run --locked ruff format .
 Все команды ниже запускают отдельный временный стек на основе [compose.e2e.yaml](compose.e2e.yaml) со своими портами и временными RSA-ключами (ключи автоматически удаляются по завершении), **не трогая рабочий Compose и его volumes**:
 
 ```bash
+make test-gateway-e2e         # Этап 2: API Gateway (X-Request-ID, rate limit, XFF, CORS, ошибки, /gateway/health, TLS)
 make test-orders-e2e          # Полный цикл K6.4 (все 6 сервисов + Nginx Gateway)
 make test-cart-e2e            # K6.3: жизненный цикл корзины и версионная очистка при checkout
 make test-catalog-e2e         # K6.2: каталог, резервы и конкурентность
@@ -256,7 +273,7 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`POST /orders/{order_id}/cancel`** — идемпотентная отмена заказа (запись отмены и отложенного освобождения резерва через outbox).
 - **`GET /seller/shipments`**, **`GET /seller/shipments/{shipment_id}`**, **`POST /seller/shipments/{shipment_id}/ship`** — работа продавца со своими отправлениями.
 
-### 5. Payments (`:8001`, напрямую — не через Gateway)
+### 5. Payments (`:8001`, публичный `POST /webhooks/stripe` доступен через Gateway)
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /webhooks/stripe`** — приём подписанных webhook-событий Stripe (`Stripe-Signature`).
@@ -327,10 +344,10 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 ### Stripe CLI и периодическая сверка
 
 ```bash
-# Пересылка webhook-событий напрямую в Payments (8001)
+# Пересылка webhook-событий через Gateway (или напрямую в 8001 при compose.debug.yaml)
 stripe listen \
   --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired \
-  --forward-to http://localhost:8001/webhooks/stripe
+  --forward-to http://localhost:8000/webhooks/stripe
 
 # Ручной запуск сверки просроченных резервов и потерянных вебхуков
 cd services/orders && uv run python scripts/reconcile_orders.py

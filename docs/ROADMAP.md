@@ -3,7 +3,7 @@
 | Этап | Название | Статус | Краткое описание |
 |---|---|---|---|
 | **1** | Подготовка проекта к масштабированию | **Готово** | Одноразовые миграции, health-пробы (`/health/live`, `/health/ready`, heartbeat воркеров), закрытие портов `8001–8005` (`compose.debug.yaml`), `/webhooks/stripe` и блок `/internal/*` в gateway, обязательные секреты и разделение настроек по ролям, удаление `JWT_SECRET` и `container_name`, динамический DNS в nginx |
-| **2** | Gateway | Не начат | Полноценный API Gateway: TLS, rate limiting, CORS, request ID, таймауты, единые заголовки безопасности и политика маршрутизации |
+| **2** | Gateway | **Готово** | Общие nginx-include, `X-Request-ID`, уровневый rate limiting (`429` JSON + `Retry-After`) и перезапись `X-Forwarded-For`, security headers, таймауты, `client_max_body_size`, явный CORS, JSON-ошибки gateway, `/gateway/health`, локальный TLS (`compose.tls.yaml`, TLS 1.2/1.3 без HSTS) и E2E-сьют `make test-gateway-e2e` |
 | **3** | Логи | Не начат | Структурированные JSON-логи во всех сервисах и воркерах, сквозной `request_id`/`correlation_id`, редактирование ПДн и секретов, централизованный сбор (Loki/ELK) |
 | **4** | Мониторинг | Не начат | Метрики Prometheus (HTTP, latency, ошибки, глубина очередей RabbitMQ, outbox lag), дашборды Grafana, базовые алерты |
 | **5** | Уведомления | Не начат | Расширение канала уведомлений, шаблоны, защита от спама, реальные провайдеры Email/SMS в staging/prod, контроль DLQ |
@@ -27,11 +27,14 @@
 - [x] Описана смена паролей PostgreSQL и RabbitMQ в уже созданных volume ([docs/operations.md](operations.md)).
 - [x] Проверки пройдены: чистый запуск (`-p commerce-test`), повторный запуск, остановка БД (`503`/`200`), недоступность `8001–8005`, `/internal/* -> 404`, webhook (`503` без секрета и `400` с неверной подписью через gateway), `--scale catalog=2` (обе копии `healthy`, обе обслужили запросы), `ruff`, `pytest` (307 тестов) и все 6 E2E-сьютов.
 
-### Этап 2. Gateway
-- [ ] HTTPS/TLS-терминация и редирект HTTP → HTTPS.
-- [ ] Rate limiting на публичные чувствительные маршруты (`/auth/*`, `/users`, `/webhooks/stripe`).
-- [ ] Генерация и проброс `X-Request-ID`, явные таймауты прокси и лимиты тела запроса.
-- [ ] Политики CORS и security headers, проверенные интеграционными тестами.
+### Этап 2. Gateway — **Готово**
+- [x] Общая конфигурация вынесена в `gateway/conf/*.conf`; `nginx.conf`, `nginx.e2e.conf` и `nginx.tls.conf` не дублируют правила.
+- [x] `X-Request-ID` принимается только по `[A-Za-z0-9_-]{8,64}`, иначе генерируется новый; пробрасывается upstream-сервисам, возвращается во всех ответах и пишется в access log.
+- [x] Уровневый rate limiting по `$binary_remote_addr` (`api_limit`: `30r/s burst=60`, `auth_limit`: `60r/m burst=10`, `webhook_limit`: `60r/s burst=120`) с `429` JSON + `Retry-After: 5` и перезаписью `X-Forwarded-For` на `$remote_addr`.
+- [x] `server_tokens off`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `client_max_body_size 1m`, явные таймауты, CORS только по явному списку `GATEWAY_CORS_ALLOWED_ORIGINS` (пусто по умолчанию, без `*`).
+- [x] `proxy_intercept_errors off`; JSON-ответы для gateway-ошибок `413`, `429`, `502`, `503`, `504`; независимый `GET /gateway/health` и healthcheck контейнера.
+- [x] Локальный TLS вынесен в `compose.tls.yaml` (`127.0.0.1:8443`, TLS 1.2 и 1.3, без HSTS для localhost) со скриптом `scripts/generate_gateway_tls_cert.sh` (обычный запуск остаётся на HTTP `:8000`).
+- [x] Добавлены `make test-gateway-e2e` и job `gateway-e2e-checks` в CI; пройдены `nginx -t` (все 3 конфига), `ruff`, `pytest` (307 тестов), все 7 E2E-сьютов, чистый старт `-p commerce-test`, `--scale catalog=2` (6+6 запросов) и проверка `compose.tls.yaml`.
 
 ### Этап 3. Логи
 - [ ] Единый JSON-формат логов с полями `timestamp`, `level`, `service`, `request_id`, `order_id`/`event_id`.
