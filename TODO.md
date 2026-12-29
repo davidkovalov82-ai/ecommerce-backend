@@ -143,3 +143,4 @@ HTTP используем для немедленного ответа: чтен
 - Распределённый rate limiting (например, на Redis) при горизонтальном масштабировании самого API Gateway на несколько инстансов.
 - Проброс `X-Request-ID` между сервисами (HTTP-клиенты) и через заголовки сообщений RabbitMQ — запланировано на этап 3.
 - Определить политику доступа к Swagger UI (`/docs`, `/openapi.json`), если в будущем потребуется открывать его через Gateway (например, за VPN/basic auth или только в dev-профиле).
+- **Этап 7 (Kubernetes):** за Ingress gateway будет видеть IP самого Ingress вместо IP клиента, поэтому нужно настроить `real_ip` (`set_real_ip_from` только для доверенных адресов/CIDR Ingress, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`), не доверяя произвольному `X-Forwarded-For` от клиентов.
