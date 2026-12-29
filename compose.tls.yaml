@@ -1,0 +1,10 @@
+# Локальный TLS override для gateway (HTTPS на 127.0.0.1:8443, TLS 1.2 и 1.3, без HSTS).
+# Генерация сертификата: bash scripts/generate_gateway_tls_cert.sh
+# Запуск: docker compose -f compose.yaml -f compose.tls.yaml up -d
+services:
+  gateway:
+    ports:
+      - "127.0.0.1:${GATEWAY_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./gateway/nginx.tls.conf:/etc/nginx/nginx.conf:ro
+      - ${GATEWAY_TLS_CERTS_DIR:-./gateway/certs}:/etc/nginx/certs:ro

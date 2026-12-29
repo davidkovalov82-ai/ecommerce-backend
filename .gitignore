@@ -41,6 +41,8 @@ htmlcov/
 # Local certs and keys
 certs/
 gateway/certs/
+*.key
+*.crt
 
 # OS artifacts
 .DS_Store
