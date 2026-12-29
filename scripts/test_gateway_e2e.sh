@@ -8,7 +8,7 @@ COMPOSE_FILE="${ROOT_DIR}/compose.e2e.yaml"
 TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
 TLS_HTTPS_PORT="58443"
 PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
-PROD_RL_PORT="58080"
+PROD_RL_PORT="58090"
 ALLOWED_ORIGIN="http://allowed.example.test"
 
 KEYS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_${PROJECT_NAME}_XXXXXX")"
