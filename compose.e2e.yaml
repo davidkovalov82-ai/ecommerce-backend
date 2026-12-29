@@ -417,11 +417,14 @@ services:
   gateway-e2e:
     image: nginx:1.27.5-alpine
     restart: unless-stopped
+    environment:
+      GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-}
     ports:
       - "127.0.0.1:58000:80"
     volumes:
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
+      - ./gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro
     depends_on:
       users-e2e:
         condition: service_healthy
