@@ -18,13 +18,17 @@ Nginx Gateway (:8000)
    ├── /users/me/products (^~)       ──► Catalog API (:8003)
    ├── /products, /categories        ──► Catalog API (:8003)
    ├── /cart                         ──► Cart API (:8004)
-   └── /orders, /seller/shipments    ──► Orders API (:8005 -> :8000 внутри)
+   ├── /orders, /seller/shipments    ──► Orders API (:8000)
+   ├── /webhooks/stripe (=)          ──► Payments API (:8001)
+   └── /internal/*                   ──► 404 (заблокировано снаружи)
 
-Stripe ──► POST /webhooks/stripe ──► Payments API (:8001)
 RabbitMQ (:5672 / UI :15672)     ◄──► Outbox / Consumer воркеры
 Mailpit (SMTP :1025 / UI :8025)  ◄──  Users (reset password), Notifications (email)
 PostgreSQL (:5432)               ──► 6 изолированных БД и ролей без прав superuser
 ```
+
+> Дорожная карта этапов: [docs/ROADMAP.md](docs/ROADMAP.md).
+> Смена паролей PostgreSQL и RabbitMQ в уже созданных volume: [docs/operations.md](docs/operations.md).
 
 ### Шесть независимых сервисов (`services/`)
 
@@ -73,15 +77,19 @@ cd ../..
 
 *(Локальные файлы `*.pem` и `.env` не должны попадать в Git.)*
 
-### 2. Запуск всего стека
+### 2. Настройка `.env` и запуск всего стека
 
-Для локальной разработки отдельный `.env` не обязателен — в [compose.yaml](compose.yaml) уже заданы значения по умолчанию для локального стенда:
+В `compose.yaml` нет дефолтных паролей и внутренних токенов — все обязательные секреты проверяются через `${VAR:?...}`. Скопируйте [.env.example](.env.example) в `.env` и заполните значения:
 
 ```bash
+cp .env.example .env
+# отредактируйте .env, затем запустите:
 docker compose up -d --build
 ```
 
-*(Уберите `-d`, если хотите смотреть логи прямо в терминале. Для реального Stripe Sandbox/Live передайте `STRIPE_MODE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` и при необходимости переопределите внутренние токены и пароли БД через `.env`.)*
+*(По умолчанию с хоста открыт только Gateway `:8000` и инфраструктурные порты на `127.0.0.1`. Для локальной отладки с доступом к `127.0.0.1:8001–8005` подключайте [compose.debug.yaml](compose.debug.yaml) явно: `docker compose -f compose.yaml -f compose.debug.yaml up -d`. Файл намеренно назван не `compose.override.yaml`, чтобы он не подключался автоматически.)*
+
+*(Для Stripe Sandbox/Live передайте `STRIPE_MODE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` в `.env`. В режиме `test` сервис стартует с пустыми ключами, но `POST /webhooks/stripe` с пустым секретом всегда отклоняется с `503`. Для смены паролей в уже созданных volume см. [docs/operations.md](docs/operations.md).)*
 
 ### 3. Проверка состояния и остановка
 
@@ -111,7 +119,7 @@ docker compose down
 | **PostgreSQL** | `localhost:5432` |
 
 > [!TIP]
-> Nginx (`:8000`) **не проксирует** `/docs`, `/openapi.json`, `/webhooks/stripe` и `/internal/*` — для Swagger открывайте порт конкретного сервиса (`8001`–`8005`), а Stripe CLI направляйте на `http://localhost:8001/webhooks/stripe`.
+> Nginx (`:8000`, образ `nginx:1.27.5-alpine` с динамическим DNS `resolve`) проксирует `POST /webhooks/stripe` на `payments` с сохранением тела и `Stripe-Signature`, **блокирует** `/internal/*` (возвращает `404`) и не проксирует `/docs`/`/openapi.json`. Для Swagger и отладки подключайте `compose.debug.yaml` (`127.0.0.1:8001–8005`), а Stripe CLI можно направлять на `http://localhost:8000/webhooks/stripe`.
 
 ---
 
