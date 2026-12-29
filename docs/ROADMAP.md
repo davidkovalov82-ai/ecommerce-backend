@@ -30,7 +30,7 @@
 ### Этап 2. Gateway — **Готово**
 - [x] Общая конфигурация вынесена в `gateway/conf/*.conf`; `nginx.conf`, `nginx.e2e.conf` и `nginx.tls.conf` не дублируют правила.
 - [x] `X-Request-ID` принимается только по `[A-Za-z0-9_-]{8,64}`, иначе генерируется новый; пробрасывается upstream-сервисам, возвращается во всех ответах и пишется в access log.
-- [x] Уровневый rate limiting по `$binary_remote_addr` (`api_limit`: `30r/s burst=60`, `auth_limit`: `60r/m burst=10`, `webhook_limit`: `60r/s burst=120`) с `429` JSON + `Retry-After: 5` и перезаписью `X-Forwarded-For` на `$remote_addr`.
+- [x] Уровневый rate limiting по `$binary_remote_addr` (`api_limit`: `30r/s burst=60`, `auth_limit`: `10r/m burst=5` на `/auth/login`, `/users`, `/auth/password-reset/request`, `/auth/password-reset/confirm`, `/users/me/change-password`, `webhook_limit`: `60r/s burst=120`; в E2E отдельный `rate_limits_e2e.conf` с `auth_limit: 10r/s`) с `429` JSON + `Retry-After` (`6` для `auth_limit`, `1` для остальных) и перезаписью `X-Forwarded-For` на `$remote_addr`.
 - [x] `server_tokens off`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `client_max_body_size 1m`, явные таймауты, CORS только по явному списку `GATEWAY_CORS_ALLOWED_ORIGINS` (пусто по умолчанию, без `*`).
 - [x] `proxy_intercept_errors off`; JSON-ответы для gateway-ошибок `413`, `429`, `502`, `503`, `504`; независимый `GET /gateway/health` и healthcheck контейнера.
 - [x] Локальный TLS вынесен в `compose.tls.yaml` (`127.0.0.1:8443`, TLS 1.2 и 1.3, без HSTS для localhost) со скриптом `scripts/generate_gateway_tls_cert.sh` (обычный запуск остаётся на HTTP `:8000`).

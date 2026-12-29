@@ -17,6 +17,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-gateway-e2e")
 COMPOSE_FILE = os.environ.get("COMPOSE_FILE", str(ROOT_DIR / "compose.e2e.yaml"))
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:58000")
+GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:58080")
 GATEWAY_TLS_URL = os.environ.get("GATEWAY_TLS_URL", "https://127.0.0.1:58443")
 TLS_CERT_PATH = os.environ.get("GATEWAY_TLS_CERT_PATH", "")
 ALLOWED_ORIGIN = os.environ.get("GATEWAY_ALLOWED_ORIGIN", "http://allowed.example.test")
@@ -269,30 +270,103 @@ def verify_upstream_down_and_gateway_health() -> None:
 
 def verify_rate_limit_and_xff_spoof() -> None:
     print(
-        "-> [GW-7] Login rate limit -> JSON 429 + Retry-After, spoofed X-Forwarded-For ignored"
+        "-> [GW-7] Production auth_limit (10r/m, burst=5 nodelay, Retry-After: 6) on gateway/nginx.conf"
     )
-    saw_429 = False
+    wait_until(
+        "prod-config gateway ready",
+        lambda: (
+            httpx.get(f"{GATEWAY_PROD_URL}/gateway/health", timeout=2.0).status_code
+            == 200
+        ),
+    )
+
     with httpx.Client(timeout=5.0) as client:
-        for i in range(25):
+        # 1 + burst=5 = 6 быстрых запросов проходят к users (401, не 429)
+        for i in range(6):
             r = client.post(
-                f"{GATEWAY_URL}/auth/login",
+                f"{GATEWAY_PROD_URL}/auth/login",
                 json={
                     "email": "ratelimit@example.com",
                     "password": "wrong-password-123",
                 },
                 headers={"X-Forwarded-For": f"10.10.0.{i + 1}"},
             )
-            if r.status_code == 429:
-                assert "application/json" in r.headers.get("content-type", "")
-                assert r.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
-                assert int(r.headers.get("Retry-After", "0")) > 0
-                assert_security_headers(r, "rate-limit-429")
-                saw_429 = True
-                break
-    assert saw_429, (
-        "Expected 429 RATE_LIMIT_EXCEEDED on rapid login burst with spoofed X-Forwarded-For"
+            assert r.status_code == 401, (
+                f"Expected 401 for burst request {i + 1}/6, got {r.status_code}: {r.text}"
+            )
+
+        # 7-й запрос обязан получить 429 с Retry-After: 6 даже при смене X-Forwarded-For
+        r_blocked = client.post(
+            f"{GATEWAY_PROD_URL}/auth/login",
+            json={
+                "email": "ratelimit@example.com",
+                "password": "wrong-password-123",
+            },
+            headers={"X-Forwarded-For": "10.10.0.7"},
+        )
+        assert r_blocked.status_code == 429, (
+            f"Expected 429 on 7th login request, got {r_blocked.status_code}: {r_blocked.text}"
+        )
+        assert "application/json" in r_blocked.headers.get("content-type", "")
+        assert r_blocked.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
+        assert r_blocked.headers.get("Retry-After") == "6", (
+            f"Expected Retry-After: 6, got {r_blocked.headers.get('Retry-After')!r}"
+        )
+        assert_security_headers(r_blocked, "rate-limit-429-auth-login")
+
+        # Все остальные auth-маршруты разделяют ту же зону auth_limit (10r/m, Retry-After: 6)
+        other_auth_requests = [
+            (
+                "/users",
+                {
+                    "email": "ratelimit@example.com",
+                    "password": "VeryStrongPassword123!",
+                },
+            ),
+            (
+                "/auth/password-reset/request",
+                {"email": "ratelimit@example.com"},
+            ),
+            (
+                "/auth/password-reset/confirm",
+                {
+                    "token": "invalid-reset-token",
+                    "new_password": "VeryStrongPassword123!",
+                },
+            ),
+            (
+                "/users/me/change-password",
+                {
+                    "current_password": "old-password-12345",
+                    "new_password": "new-password-12345",
+                },
+            ),
+        ]
+        for idx, (path, payload) in enumerate(other_auth_requests, start=8):
+            r_other = client.post(
+                f"{GATEWAY_PROD_URL}{path}",
+                json=payload,
+                headers={"X-Forwarded-For": f"10.10.0.{idx}"},
+            )
+            assert r_other.status_code == 429, (
+                f"Expected 429 on {path}, got {r_other.status_code}: {r_other.text}"
+            )
+            assert "application/json" in r_other.headers.get("content-type", "")
+            assert r_other.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
+            assert r_other.headers.get("Retry-After") == "6", (
+                f"Expected Retry-After: 6 on {path}, got {r_other.headers.get('Retry-After')!r}"
+            )
+            assert_security_headers(r_other, f"rate-limit-429-{path}")
+
+        # Общий API-лимит (api_limit) не затронут исчерпанием auth_limit
+        r_products = client.get(f"{GATEWAY_PROD_URL}/products")
+        assert r_products.status_code == 200, (
+            f"Expected /products to remain 200, got {r_products.status_code}: {r_products.text}"
+        )
+
+    print(
+        "   OK: Prod auth_limit (10r/m burst=5 nodelay) returned JSON 429 + Retry-After: 6 on all 5 auth routes despite spoofed XFF; /products stayed 200."
     )
-    print("   OK: Rate limit enforced with JSON 429 + Retry-After despite spoofed XFF.")
 
 
 def verify_tls_https() -> None:

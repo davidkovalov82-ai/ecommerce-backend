@@ -7,6 +7,8 @@ PROJECT_NAME="commerce-gateway-e2e"
 COMPOSE_FILE="${ROOT_DIR}/compose.e2e.yaml"
 TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
 TLS_HTTPS_PORT="58443"
+PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
+PROD_RL_PORT="58080"
 ALLOWED_ORIGIN="http://allowed.example.test"
 
 KEYS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_${PROJECT_NAME}_XXXXXX")"
@@ -22,9 +24,10 @@ cleanup() {
   if [ "${exit_code}" -ne 0 ]; then
     echo "==> Failure detected (exit code: ${exit_code}). Dumping gateway logs..."
     docker logs "${TLS_CONTAINER_NAME}" 2>&1 || true
+    docker logs "${PROD_RL_CONTAINER_NAME}" 2>&1 || true
     docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" logs gateway-e2e || true
   fi
-  docker rm -f "${TLS_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  docker rm -f "${TLS_CONTAINER_NAME}" "${PROD_RL_CONTAINER_NAME}" >/dev/null 2>&1 || true
   echo "==> Cleaning up isolated Gateway E2E stack (${PROJECT_NAME})..."
   docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}"
@@ -54,12 +57,30 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 
-echo "==> [3/3] Running Stage 2 Gateway E2E verification..."
+echo "==> [3/4] Starting temporary prod-config HTTP gateway container (gateway/nginx.conf)..."
+docker run -d --name "${PROD_RL_CONTAINER_NAME}" \
+  --network "${PROJECT_NAME}_default" \
+  -p "127.0.0.1:${PROD_RL_PORT}:80" \
+  -e "GATEWAY_CORS_ALLOWED_ORIGINS=${ALLOWED_ORIGIN}" \
+  -v "${ROOT_DIR}/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
+  -v "${ROOT_DIR}/gateway/conf:/etc/nginx/gateway:ro" \
+  -v "${ROOT_DIR}/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+  nginx:1.27.5-alpine >/dev/null
+
+for _ in $(seq 1 30); do
+  if curl -fsS "http://127.0.0.1:${PROD_RL_PORT}/gateway/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+echo "==> [4/4] Running Stage 2 Gateway E2E verification..."
 (
   cd "${ROOT_DIR}/services/orders"
   export COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
   export COMPOSE_FILE="${COMPOSE_FILE}"
   export GATEWAY_URL="http://127.0.0.1:58000"
+  export GATEWAY_PROD_URL="http://127.0.0.1:${PROD_RL_PORT}"
   export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"
   export GATEWAY_TLS_CERT_PATH="${TLS_DIR}/localhost.crt"
   export GATEWAY_ALLOWED_ORIGIN="${ALLOWED_ORIGIN}"

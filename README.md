@@ -123,9 +123,9 @@ docker compose down
 > - **`X-Request-ID`**: принимает клиентский ID только по формату `[A-Za-z0-9_-]{8,64}`, иначе генерирует новый `$request_id`; пробрасывает сервисам, возвращает во всех ответах (включая ошибки) и пишет в access log.
 > - **Rate limiting** (ключ — реальный адрес соединения `$binary_remote_addr`, `X-Forwarded-For` перезаписывается через `$remote_addr`):
 >   - `api_limit` (общий API): `30r/s`, `burst=60 nodelay`;
->   - `auth_limit` (`= /auth/login`, `^~ /auth/password-reset`, `= /users`, `= /users/me/change-password`): `60r/m`, `burst=10 nodelay`;
+>   - `auth_limit` (`= /auth/login`, `= /users`, `= /auth/password-reset/request`, `= /auth/password-reset/confirm`, `= /users/me/change-password`): `10r/m`, `burst=5 nodelay` (для E2E в [gateway/conf/rate_limits_e2e.conf](gateway/conf/rate_limits_e2e.conf) задаётся отдельный `10r/s`, рабочее значение проверяется на `gateway/nginx.conf` в `make test-gateway-e2e`);
 >   - `webhook_limit` (`= /webhooks/stripe`): `60r/s`, `burst=120 nodelay`.
->   При превышении возвращает `429` JSON (`RATE_LIMIT_EXCEEDED`) с заголовком `Retry-After: 5`.
+>   При превышении возвращает `429` JSON (`RATE_LIMIT_EXCEEDED`) с заголовком `Retry-After` (`6` для `auth_limit`, `1` для `api_limit` и `webhook_limit`).
 > - **Защита, таймауты и CORS**: `server_tokens off`, заголовки `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Vary: Origin`; `client_max_body_size 1m`, `client_body_timeout 10s`, `client_header_timeout 10s`, `send_timeout 15s`, `proxy_connect_timeout 5s`, `proxy_send_timeout 15s`, `proxy_read_timeout 30s`. CORS задаётся явным списком `GATEWAY_CORS_ALLOWED_ORIGINS` (по умолчанию пусто, `*` запрещён).
 > - **Ошибки и health**: `proxy_intercept_errors off` (ответы сервисов не подменяются); для ошибок самого gateway (`413`, `429`, `502`, `503`, `504`) возвращается JSON. `GET /gateway/health` не зависит от upstream-сервисов и используется в healthcheck контейнера (старый `/health` сохранён).
 > - **Маршрутизация**: `POST /webhooks/stripe` проксируется на `payments` с сохранением тела и `Stripe-Signature`; `/internal/*` возвращает JSON `404`; `/docs` и `/openapi.json` через Gateway не проксируются (для Swagger и отладки подключайте `compose.debug.yaml` на `127.0.0.1:8001–8005`).
