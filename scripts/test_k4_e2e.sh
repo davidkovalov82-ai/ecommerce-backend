@@ -2,6 +2,11 @@
 set -euo pipefail
 
 export PATH="${HOME}/.local/bin:${PATH}"
+if [ -z "${DOCKER_CONFIG:-}" ] && [ ! -d "${HOME}/.docker/cli-plugins" ]; then
+  mkdir -p /tmp/docker/cli-plugins
+  ln -sf /Applications/Docker.app/Contents/Resources/cli-plugins/docker-compose /tmp/docker/cli-plugins/docker-compose 2>/dev/null || true
+  export DOCKER_CONFIG=/tmp/docker
+fi
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_NAME="commerce-k4-e2e"
 COMPOSE_FILE="${ROOT_DIR}/compose.e2e.yaml"
@@ -16,7 +21,7 @@ cleanup() {
   docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "${KEYS_DIR:-}"
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 cd "${ROOT_DIR}"
 

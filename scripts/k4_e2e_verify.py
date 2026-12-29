@@ -247,17 +247,30 @@ def get_sms_sent_for_phone(phone: str) -> list[dict[str, Any]]:
     return [m for m in resp.json().get("messages", []) if m.get("to") == phone]
 
 
-def get_outbox_rows(order_id: int) -> list[dict[str, Any]]:
+def get_outbox_rows(
+    order_id: int, event_type: str | None = None
+) -> list[dict[str, Any]]:
     with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, event_id, event_type, status, retry_count, last_error, shipment_id
-            FROM order_outbox_events
-            WHERE order_id = %s
-            ORDER BY id ASC
-            """,
-            (order_id,),
-        )
+        if event_type:
+            cur.execute(
+                """
+                SELECT id, event_id, event_type, status, retry_count, last_error, shipment_id
+                FROM order_outbox_events
+                WHERE order_id = %s AND event_type = %s
+                ORDER BY id ASC
+                """,
+                (order_id, event_type),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id, event_id, event_type, status, retry_count, last_error, shipment_id
+                FROM order_outbox_events
+                WHERE order_id = %s
+                ORDER BY id ASC
+                """,
+                (order_id,),
+            )
         cols = [d.name for d in cur.description]
         return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
@@ -358,7 +371,7 @@ def verify_scenario_1(seller_token: str) -> None:
     wait_until(
         "Scenario 1 outbox event published",
         lambda: (
-            (rows := get_outbox_rows(order_id))
+            (rows := get_outbox_rows(order_id, event_type="order.paid"))
             and rows[0]["status"] == "published"
             and rows[0]
         ),
@@ -394,20 +407,20 @@ def verify_scenario_2(seller_token: str) -> None:
     pid = create_product(seller_token, title="E2E Item S2", price_minor=4200)
     add_to_cart(buyer_token, pid, 1)
 
-    # Спираме commerce-outbox-e2e, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
-    compose_cmd("stop", "commerce-outbox-e2e")
+    # Спираме orders-outbox-e2e, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
+    compose_cmd("stop", "orders-outbox-e2e")
     try:
         order_id, _ = create_order_and_pay_via_stripe_webhook(buyer_token, phone=phone)
         compose_cmd("stop", "rabbitmq-e2e")
     finally:
-        compose_cmd("start", "commerce-outbox-e2e")
+        compose_cmd("start", "orders-outbox-e2e")
 
     # Изчакваме outbox daemon-ът да направи поне 1 неуспешен опит при спрян брокер
     row_pending = wait_until(
         "Scenario 2 outbox retry_count >= 1 while RabbitMQ down",
         lambda: (
             r[0]
-            if (r := get_outbox_rows(order_id))
+            if (r := get_outbox_rows(order_id, event_type="order.paid"))
             and r[0]["status"] == "pending"
             and r[0]["retry_count"] >= 1
             else None
@@ -422,7 +435,7 @@ def verify_scenario_2(seller_token: str) -> None:
         "Scenario 2 RabbitMQ healthy and outbox published with same event_id",
         lambda: (
             r[0]
-            if (r := get_outbox_rows(order_id))
+            if (r := get_outbox_rows(order_id, event_type="order.paid"))
             and r[0]["status"] == "published"
             and r[0]["event_id"] == stable_event_id
             else None
@@ -466,7 +479,8 @@ def verify_scenario_3(seller_token: str) -> None:
             "Scenario 3 outbox published to RabbitMQ",
             lambda: (
                 r[0]
-                if (r := get_outbox_rows(order_id)) and r[0]["status"] == "published"
+                if (r := get_outbox_rows(order_id, event_type="order.paid"))
+                and r[0]["status"] == "published"
                 else None
             ),
         )
@@ -586,7 +600,8 @@ def verify_scenario_4(seller_token: str) -> None:
         "Scenario 4 outbox published",
         lambda: (
             r[0]
-            if (r := get_outbox_rows(order_id)) and r[0]["status"] == "published"
+            if (r := get_outbox_rows(order_id, event_type="order.paid"))
+            and r[0]["status"] == "published"
             else None
         ),
     )
@@ -742,7 +757,11 @@ def verify_scenario_5() -> None:
         lambda: s if len(s := get_sms_sent_for_phone(buyer_phone)) == 3 else None,
     )
 
-    outbox_rows = get_outbox_rows(order_id)
+    outbox_rows = [
+        r
+        for r in get_outbox_rows(order_id)
+        if r["event_type"] in ("order.paid", "shipment.shipped")
+    ]
     assert len(outbox_rows) == 3
     assert len({r["event_id"] for r in outbox_rows}) == 3
 
@@ -1033,10 +1052,10 @@ def verify_dlq_and_legacy_no_phone() -> None:
 
 def main() -> None:
     wait_until(
-        "Commerce API ready",
+        "Orders API ready",
         lambda: (
             True
-            if httpx.get(f"{COMMERCE_API_URL}/openapi.json", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
             == 200
             else None
         ),

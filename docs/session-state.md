@@ -12,4 +12,4 @@
 - **Непроверено**: Продукционна мулти-нод среда (извън обхвата).
 - **Работещи команди**: `make test-orders-e2e`, `make test-catalog-e2e`, `uv run --locked pytest`.
 - **Засегнати файлове**: `services/catalog/tests/*`, `services/orders/app/*`, `services/orders/tests/*`.
-- **Следваща стъпка**: Преглед и commit от потребителя (`git add` / `git commit`).
+- **Следваща стъпка**: Клонът е успешно слят и публикуван в `main`. В готовност за следващ етап.

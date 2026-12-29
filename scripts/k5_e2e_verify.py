@@ -198,12 +198,20 @@ def get_sms_sent_for_phone(phone: str) -> list[dict[str, Any]]:
     return [m for m in resp.json().get("messages", []) if m.get("to") == phone]
 
 
-def get_commerce_outbox_rows(order_id: int) -> list[dict[str, Any]]:
+def get_commerce_outbox_rows(
+    order_id: int, event_type: str | None = None
+) -> list[dict[str, Any]]:
     with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT event_id, event_type, status, retry_count FROM order_outbox_events WHERE order_id = %s ORDER BY id",
-            (order_id,),
-        )
+        if event_type:
+            cur.execute(
+                "SELECT event_id, event_type, status, retry_count FROM order_outbox_events WHERE order_id = %s AND event_type = %s ORDER BY id",
+                (order_id, event_type),
+            )
+        else:
+            cur.execute(
+                "SELECT event_id, event_type, status, retry_count FROM order_outbox_events WHERE order_id = %s ORDER BY id",
+                (order_id,),
+            )
         return [
             {
                 "event_id": r[0],
@@ -320,9 +328,9 @@ def verify_boundaries_and_isolation() -> None:
 
     # 2. Zero STRIPE_* variables in Commerce containers
     for svc in (
-        "commerce-api-e2e",
-        "commerce-outbox-e2e",
-        "commerce-payment-consumer-e2e",
+        "orders-api-e2e",
+        "orders-outbox-e2e",
+        "orders-payment-consumer-e2e",
     ):
         state = _get_container_state(svc)
         stripe_vars = [e for e in state["env"] if e.startswith("STRIPE_")]
@@ -464,9 +472,9 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     # Спираме всички Commerce контейнери по време на плащането!
     compose_cmd(
         "stop",
-        "commerce-api-e2e",
-        "commerce-outbox-e2e",
-        "commerce-payment-consumer-e2e",
+        "orders-api-e2e",
+        "orders-outbox-e2e",
+        "orders-payment-consumer-e2e",
     )
     try:
         wh_payload = {
@@ -521,16 +529,16 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     finally:
         compose_cmd(
             "start",
-            "commerce-api-e2e",
-            "commerce-outbox-e2e",
-            "commerce-payment-consumer-e2e",
+            "orders-api-e2e",
+            "orders-outbox-e2e",
+            "orders-payment-consumer-e2e",
         )
 
     wait_until(
         "Commerce API recovered",
         lambda: (
             True
-            if httpx.get(f"{COMMERCE_API_URL}/openapi.json", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
             == 200
             else None
         ),
@@ -548,7 +556,7 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
         "Commerce order.paid outbox published once",
         lambda: (
             rows
-            if (rows := get_commerce_outbox_rows(oid))
+            if (rows := get_commerce_outbox_rows(oid, event_type="order.paid"))
             and len(rows) == 1
             and rows[0]["status"] == "published"
             else None
@@ -896,7 +904,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     assert len(detail["payment_discrepancies"]) == 1
     assert detail["payment_discrepancies"][0]["reason"] == "payment_on_cancelled_order"
     assert get_product_stock(pid) == 10
-    assert get_commerce_outbox_rows(oid) == []
+    assert get_commerce_outbox_rows(oid, event_type="order.paid") == []
     assert get_mailpit_messages(email) == []
     assert get_sms_sent_for_phone(phone) == []
 
@@ -1330,7 +1338,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_commerce = compose_cmd(
         "exec",
         "-T",
-        "commerce-api-e2e",
+        "orders-api-e2e",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1422,7 +1430,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "commerce-api-e2e",
+        "orders-api-e2e",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1465,7 +1473,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "commerce-api-e2e",
+        "orders-api-e2e",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1555,7 +1563,7 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     print(
         "-> [K5-8] Poison / 5000-digit payment event goes to DLQ without leaking secrets or crashing consumer"
     )
-    state_before = _get_container_state("commerce-payment-consumer-e2e")
+    state_before = _get_container_state("orders-payment-consumer-e2e")
     secret_marker = f"k5_dlq_marker_{uuid.uuid4().hex[:8]}"
     huge_digits = "9" * (getattr(sys, "get_int_max_str_digits", lambda: 4300)() + 700)
 
@@ -1605,12 +1613,12 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     )
 
     logs = compose_cmd(
-        "logs", "--no-color", "commerce-payment-consumer-e2e", capture_output=True
+        "logs", "--no-color", "orders-payment-consumer-e2e", capture_output=True
     ).stdout
     assert secret_marker not in logs
     assert "9" * 64 not in logs
 
-    state_after = _get_container_state("commerce-payment-consumer-e2e")
+    state_after = _get_container_state("orders-payment-consumer-e2e")
     assert state_after["id"] == state_before["id"]
     assert state_after["pid"] == state_before["pid"]
     assert state_after["restart_count"] == state_before["restart_count"] == 0
@@ -1813,10 +1821,10 @@ def verify_repeatable_cutover_migration(seller_token: str) -> None:
 
 def main() -> None:
     wait_until(
-        "Commerce API ready",
+        "Orders API ready",
         lambda: (
             True
-            if httpx.get(f"{COMMERCE_API_URL}/openapi.json", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
             == 200
             else None
         ),

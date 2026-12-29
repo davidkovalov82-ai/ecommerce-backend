@@ -6,7 +6,7 @@ services:
     container_name: commerce-db
     restart: unless-stopped
     environment:
-      # В съществуващ volume bootstrap админ ролята може да е 'commerce' (не се изисква изтриване на volume)
+      # В существующем volume стартовая (bootstrap) роль администратора может быть 'commerce' (удаление volume не требуется)
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:-commerce}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-commerce}
       POSTGRES_DB: commerce
