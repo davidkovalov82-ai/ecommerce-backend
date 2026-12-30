@@ -5,7 +5,7 @@
 | **1** | Подготовка проекта к масштабированию | **Готово** |
 | **2** | Gateway | **Готово** |
 | **3** | Логи | **Готово** |
-| **4** | Мониторинг | Не начат |
+| **4** | Мониторинг | **Готово** |
 | **5** | Уведомления | Не начат |
 | **6** | Образы в CI | Не начат |
 | **7** | Kubernetes | Не начат |
@@ -37,10 +37,13 @@
 - [x] Стек `Loki + Alloy + Grafana` в `compose.observability.yaml` (хранение 7 дней, низкокардинальные labels, без анонимного входа, автопровижининг datasource и дашборда) и ротация логов Docker.
 - [x] Независимость магазина от сбоев Loki/Alloy/Grafana, [docs/logging.md](logging.md) и E2E `make test-logging-e2e`.
 
-### Этап 4. Мониторинг
-- [ ] Метрики `/metrics` (RPS, ошибки 4xx/5xx, latency p50/p95/p99) во всех HTTP-сервисах.
-- [ ] Метрики глубины очередей и DLQ RabbitMQ, отставание outbox-таблиц.
-- [ ] Дашборды Grafana и проверенные тестовые алерты (5xx spike, недоступность БД, рост DLQ).
+### Этап 4. Мониторинг — **Готово**
+- [x] Метрики `/metrics` (`prometheus-client`: RPS, ошибки 4xx/5xx, гистограмма длительности) во всех 5 HTTP-сервисах с шаблонами маршрутов (`unmatched` для неизвестных путей), без ID/email в labels и с исключением `/metrics` и `/health*` из метрик и access-логов.
+- [x] Внутренние порты метрик во всех 6 воркерах (`9101–9106`, тихий HTTP-сервер без текстовых логов в `stderr`, сбой метрик не останавливает воркер) и метрики outbox (`pending` и возраст старейшего события, обновляемые при недоступном RabbitMQ).
+- [x] Встроенный плагин `rabbitmq_prometheus` (глубина очередей и DLQ) и `postgres-exporter` с отдельной read-only ролью `pg_monitor` (без доступа к таблицам приложений).
+- [x] Prometheus (хранение 7 дней в volume, Docker DNS SD для `--scale catalog=2`) и Alertmanager (письма в Mailpit) в `compose.observability.yaml` с YAML-якорями и зафиксированными версиями, без публикации портов наружу; `/metrics` заблокирован на gateway (`404 JSON`).
+- [x] Автопровижининг datasource `Prometheus` и дашборда `Ecommerce Monitoring Overview` в Grafana.
+- [x] Проверенные `promtool` правила алертов (`ServiceDown` с учётом `absent` для Docker DNS, `PostgresDown`, `HighHttp5xxRate`, `HighHttpLatencyP95`, `RabbitMQDLQMessages`, `OutboxStaleEvents`, `WorkerStuck`), runbook [docs/monitoring.md](monitoring.md) и E2E `make test-monitoring-e2e`.
 
 ### Этап 5. Уведомления
 - [ ] Интеграция и smoke-тестирование реальных провайдеров Email/SMS в staging.
