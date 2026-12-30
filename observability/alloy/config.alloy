@@ -9,7 +9,7 @@ discovery.docker "compose_containers" {
 }
 
 discovery.relabel "ecommerce_logs" {
-  targets = discovery.docker.compose_containers.targets
+  targets = []
 
   rule {
     source_labels = ["__meta_docker_container_label_com_ecommerce_service"]
@@ -57,9 +57,10 @@ loki.process "ecommerce_json" {
 }
 
 loki.source.docker "containers" {
-  host       = "unix:///var/run/docker.sock"
-  targets    = discovery.relabel.ecommerce_logs.output
-  forward_to = [loki.process.ecommerce_json.receiver]
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.compose_containers.targets
+  relabel_rules = discovery.relabel.ecommerce_logs.rules
+  forward_to    = [loki.process.ecommerce_json.receiver]
 }
 
 loki.write "loki" {
