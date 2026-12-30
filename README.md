@@ -29,6 +29,7 @@ PostgreSQL (:5432)               ──► 6 изолированных БД и 
 
 > Дорожная карта этапов: [docs/ROADMAP.md](docs/ROADMAP.md).
 > Смена паролей PostgreSQL и RabbitMQ в уже созданных volume: [docs/operations.md](docs/operations.md).
+> Централизованные логи, Loki/Alloy/Grafana, риск Docker socket и LogQL: [docs/logging.md](docs/logging.md).
 
 ### Шесть независимых сервисов (`services/`)
 
@@ -88,6 +89,8 @@ docker compose up -d --build
 ```
 
 *(По умолчанию с хоста открыт только Gateway `:8000` и инфраструктурные порты на `127.0.0.1`. Для локальной отладки с доступом к `127.0.0.1:8001–8005` подключайте [compose.debug.yaml](compose.debug.yaml) явно: `docker compose -f compose.yaml -f compose.debug.yaml up -d`. Файл намеренно назван не `compose.override.yaml`, чтобы он не подключался автоматически.)*
+
+*(Для запуска с централизованными логами Loki + Grafana Alloy + Grafana добавьте `GRAFANA_ADMIN_PASSWORD` в `.env` и выполните: `docker compose -f compose.yaml -f compose.observability.yaml up -d`. Grafana будет доступна только на `http://127.0.0.1:3000` без анонимного входа; основной `compose.yaml` работает и без него. Подробнее — [docs/logging.md](docs/logging.md).)*
 
 *(Для Stripe Sandbox/Live передайте `STRIPE_MODE`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` в `.env`. В режиме `test` сервис стартует с пустыми ключами, но `POST /webhooks/stripe` с пустым секретом всегда отклоняется с `503`. Для смены паролей в уже созданных volume см. [docs/operations.md](docs/operations.md).)*
 
@@ -203,6 +206,7 @@ cd services/<name> && uv run --locked ruff format .
 Все команды ниже запускают отдельный временный стек на основе [compose.e2e.yaml](compose.e2e.yaml) со своими портами и временными RSA-ключами (ключи автоматически удаляются по завершении), **не трогая рабочий Compose и его volumes**:
 
 ```bash
+make test-logging-e2e         # Этап 3: Централизованные логи (JSON, request_id, маскирование, Loki/Alloy/Grafana)
 make test-gateway-e2e         # Этап 2: API Gateway (X-Request-ID, rate limit, XFF, CORS, ошибки, /gateway/health, TLS)
 make test-orders-e2e          # Полный цикл K6.4 (все 6 сервисов + Nginx Gateway)
 make test-cart-e2e            # K6.3: жизненный цикл корзины и версионная очистка при checkout

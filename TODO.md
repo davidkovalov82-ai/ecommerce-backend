@@ -144,3 +144,11 @@ HTTP используем для немедленного ответа: чтен
 - Проброс `X-Request-ID` между сервисами (HTTP-клиенты) и через заголовки сообщений RabbitMQ — запланировано на этап 3.
 - Определить политику доступа к Swagger UI (`/docs`, `/openapi.json`), если в будущем потребуется открывать его через Gateway (например, за VPN/basic auth или только в dev-профиле).
 - **Этап 7 (Kubernetes):** за Ingress gateway будет видеть IP самого Ingress вместо IP клиента, поэтому нужно настроить `real_ip` (`set_real_ip_from` только для доверенных адресов/CIDR Ingress, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`), не доверяя произвольному `X-Forwarded-For` от клиентов.
+
+## Идеи вне этапа 3 (зафиксировано, не реализовано)
+
+- Заменить монтирование `/var/run/docker.sock` в Kubernetes (этап 7) на DaemonSet (чтение `/var/log/pods` / journald) или ограниченный `docker-socket-proxy`.
+- Вынести `app/logging_config.py` в переиспользуемый общий пакет/библиотеку, когда появится политика общих зависимостей.
+- Отключить `discover_service_name` в Loki (если потребуется убрать автоматически добавляемый label `service_name`, дублирующий `service`).
+- Добавить OpenTelemetry distributed tracing (W3C `traceparent` / spans) поверх существующего `X-Request-ID`.
+- Перевести `error_log` nginx в структурированный формат или разбирать его отдельным stage в Alloy.
