@@ -30,6 +30,41 @@ services:
       timeout: 5s
       retries: 10
 
+  alertmanager:
+    <<: *obs-common
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ${ALERTMANAGER_CONFIG_FILE:-./observability/alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9093/-/healthy >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    <<: *obs-common
+    image: prom/prometheus:v3.2.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ${PROMETHEUS_CONFIG_FILE:-./observability/prometheus/prometheus.yml}:/etc/prometheus/prometheus.yml:ro
+      - ${PROMETHEUS_RULES_DIR:-./observability/prometheus/rules}:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9090/-/ready >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
   loki:
     <<: *obs-common
     image: grafana/loki:3.4.2
@@ -95,3 +130,5 @@ volumes:
   loki_data:
   alloy_data:
   grafana_data:
+  prometheus_data:
+  alertmanager_data:
