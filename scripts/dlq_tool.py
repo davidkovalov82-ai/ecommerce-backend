@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -126,12 +127,21 @@ def mask_payload(value: Any) -> Any:
         return masked
     if isinstance(value, list):
         return [mask_payload(item) for item in value]
+    if isinstance(value, (bytes, bytearray)):
+        return mask_text(value.decode("utf-8", errors="replace"))
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.isoformat()
     if isinstance(value, str):
         return mask_text(value)
     return value
 
 
-def resolve_queues(queue_arg: str, target_queue_arg: str | None) -> tuple[str, str]:
+def resolve_queues(
+    queue_arg: str,
+    target_queue_arg: str | None,
+    *,
+    require_target: bool = True,
+) -> tuple[str, str]:
     """Определяет (dlq_queue, target_queue) по алиасу или явному имени очереди."""
     if queue_arg in QUEUE_ALIASES:
         dlq_queue, default_target = QUEUE_ALIASES[queue_arg]
@@ -140,6 +150,8 @@ def resolve_queues(queue_arg: str, target_queue_arg: str | None) -> tuple[str, s
         return queue_arg, target_queue_arg
     if queue_arg.endswith(".dlq"):
         return queue_arg, queue_arg.removesuffix(".dlq")
+    if not require_target:
+        return queue_arg, ""
     raise ValueError(
         f"Cannot infer target queue for {queue_arg!r}; specify --target-queue explicitly"
     )
@@ -351,7 +363,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.overrides and not args.replay:
         parser.error("--set can only be used together with --replay")
 
-    dlq_queue, target_queue = resolve_queues(args.queue, args.target_queue)
+    dlq_queue, target_queue = resolve_queues(
+        args.queue, args.target_queue, require_target=args.replay
+    )
     overrides = parse_set_overrides(args.overrides)
 
     credentials = pika.PlainCredentials(args.user, args.password)
@@ -401,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
             connection.close()
 
     if args.as_json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     else:
         if result["mode"] == "inspect":
             print(
@@ -410,8 +424,8 @@ def main(argv: list[str] | None = None) -> int:
             for idx, msg in enumerate(result["messages"], start=1):
                 print(
                     f"[{idx}] message_id={msg['message_id']} type={msg['type']} "
-                    f"headers={json.dumps(msg['headers'], ensure_ascii=False)} "
-                    f"body={json.dumps(msg['body'], ensure_ascii=False)}"
+                    f"headers={json.dumps(msg['headers'], ensure_ascii=False, default=str)} "
+                    f"body={json.dumps(msg['body'], ensure_ascii=False, default=str)}"
                 )
         else:
             print(
@@ -420,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
             for idx, msg in enumerate(result["messages"], start=1):
                 print(
                     f"[{idx}] replayed message_id={msg['message_id']} type={msg['type']} "
-                    f"body={json.dumps(msg['body'], ensure_ascii=False)}"
+                    f"body={json.dumps(msg['body'], ensure_ascii=False, default=str)}"
                 )
     return 0
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import importlib.util
 import json
 import sys
@@ -31,6 +32,12 @@ def test_resolve_queues_and_pii_masking() -> None:
         "catalog.user_events",
     )
     assert dlq_tool.resolve_queues("custom.dlq", None) == ("custom.dlq", "custom")
+    assert dlq_tool.resolve_queues("custom.dlq.backup", None, require_target=False) == (
+        "custom.dlq.backup",
+        "",
+    )
+    with pytest.raises(ValueError, match="Cannot infer target queue"):
+        dlq_tool.resolve_queues("custom.dlq.backup", None, require_target=True)
 
     masked = dlq_tool.mask_payload(
         {
@@ -70,7 +77,17 @@ def test_inspect_mode_never_acks_messages() -> None:
             SimpleNamespace(
                 message_id="evt-42",
                 type="order.paid",
-                headers={"x-request-id": "req-12345678"},
+                headers={
+                    "x-request-id": "req-12345678",
+                    "x-death": [
+                        {
+                            "reason": "rejected",
+                            "queue": "notifications.events",
+                            "time": datetime.datetime(2026, 12, 30, 12, 0, 0),
+                            "raw_note": b"bob@example.com",
+                        }
+                    ],
+                },
             ),
             body,
         ),
@@ -80,8 +97,11 @@ def test_inspect_mode_never_acks_messages() -> None:
     items = dlq_tool.inspect_dlq(consume_ch, "notifications.events.dlq", limit=5)
     assert len(items) == 1
     assert consume_ch.basic_ack.call_count == 0
-    assert "secret@example.com" not in json.dumps(items)
-    assert "+359888111222" not in json.dumps(items)
+    dumped = json.dumps(items)
+    assert "secret@example.com" not in dumped
+    assert "bob@example.com" not in dumped
+    assert "+359888111222" not in dumped
+    assert "2026-12-30T12:00:00" in dumped
 
 
 def test_replay_acks_only_after_publisher_confirm_and_applies_overrides() -> None:
