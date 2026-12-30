@@ -69,6 +69,11 @@ class WorkerSettings(DatabaseSettings):
     rabbitmq_vhost: str = "/"
     rabbitmq_users_exchange: str = "users.events"
     rabbitmq_users_queue: str = "catalog.user_events"
+    rabbitmq_management_port: int = 15672
+    rabbitmq_dlx_exchange: str = "catalog.dlx"
+    rabbitmq_dlq_queue: str = "catalog.user_events.dlq"
+    rabbitmq_dlq_routing_key: str = "catalog.user_events.dead"
+    rabbitmq_dlx_policy_name: str = "catalog-user-events-dlx"
     rabbitmq_prefetch_count: int = 10
 
     @field_validator("rabbitmq_user", "rabbitmq_password")
