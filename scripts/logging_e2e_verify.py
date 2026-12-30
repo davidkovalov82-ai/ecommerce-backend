@@ -15,7 +15,9 @@ import httpx
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-logging-e2e")
+COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
 COMPOSE_FILES = [
+    str(ROOT_DIR / "compose.yaml"),
     str(ROOT_DIR / "compose.e2e.yaml"),
     str(ROOT_DIR / "compose.observability.yaml"),
 ]
@@ -51,7 +53,7 @@ SHIPPING_ADDRESS = {
 def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    cmd = ["docker", "compose", "-p", COMPOSE_PROJECT]
+    cmd = ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE]
     for f in COMPOSE_FILES:
         cmd.extend(["-f", f])
     cmd.extend(args)
@@ -182,7 +184,7 @@ def main() -> None:
 
     with httpx.Client(timeout=15.0) as client:
         wait_until(
-            "gateway-e2e ready",
+            "gateway ready",
             lambda: client.get(f"{GATEWAY_URL}/gateway/health").status_code == 200,
         )
         wait_until(

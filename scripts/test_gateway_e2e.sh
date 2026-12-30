@@ -4,7 +4,9 @@ set -euo pipefail
 export PATH="${HOME}/.local/bin:${PATH}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_NAME="commerce-gateway-e2e"
+BASE_COMPOSE="${ROOT_DIR}/compose.yaml"
 COMPOSE_FILE="${ROOT_DIR}/compose.e2e.yaml"
+E2E_ENV="${ROOT_DIR}/e2e.env"
 TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
 TLS_HTTPS_PORT="58443"
 PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
@@ -25,11 +27,11 @@ cleanup() {
     echo "==> Failure detected (exit code: ${exit_code}). Dumping gateway logs..."
     docker logs "${TLS_CONTAINER_NAME}" 2>&1 || true
     docker logs "${PROD_RL_CONTAINER_NAME}" 2>&1 || true
-    docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" logs gateway-e2e || true
+    docker compose -p "${PROJECT_NAME}" --env-file "${E2E_ENV}" -f "${BASE_COMPOSE}" -f "${COMPOSE_FILE}" logs gateway || true
   fi
   docker rm -f "${TLS_CONTAINER_NAME}" "${PROD_RL_CONTAINER_NAME}" >/dev/null 2>&1 || true
   echo "==> Cleaning up isolated Gateway E2E stack (${PROJECT_NAME})..."
-  docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" down -v --remove-orphans >/dev/null 2>&1 || true
+  docker compose -p "${PROJECT_NAME}" --env-file "${E2E_ENV}" -f "${BASE_COMPOSE}" -f "${COMPOSE_FILE}" down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}"
 }
 trap cleanup EXIT INT TERM
@@ -37,7 +39,7 @@ trap cleanup EXIT INT TERM
 cd "${ROOT_DIR}"
 
 echo "==> [1/3] Starting isolated E2E stack with CORS allowlist (${ALLOWED_ORIGIN})..."
-docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up -d --build --wait
+docker compose -p "${PROJECT_NAME}" --env-file "${E2E_ENV}" -f "${BASE_COMPOSE}" -f "${COMPOSE_FILE}" up -d --build --wait
 
 echo "==> [2/3] Starting temporary TLS gateway container using gateway/nginx.tls.conf..."
 docker run -d --name "${TLS_CONTAINER_NAME}" \
@@ -78,7 +80,9 @@ echo "==> [4/4] Running Stage 2 Gateway E2E verification..."
 (
   cd "${ROOT_DIR}/services/orders"
   export COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
+  export COMPOSE_BASE_FILE="${BASE_COMPOSE}"
   export COMPOSE_FILE="${COMPOSE_FILE}"
+  export COMPOSE_ENV_FILE="${E2E_ENV}"
   export GATEWAY_URL="http://127.0.0.1:58000"
   export GATEWAY_PROD_URL="http://127.0.0.1:${PROD_RL_PORT}"
   export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"

@@ -15,6 +15,8 @@ import httpx
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-gateway-e2e")
+COMPOSE_ENV_FILE = os.environ.get("COMPOSE_ENV_FILE", str(ROOT_DIR / "e2e.env"))
+COMPOSE_BASE_FILE = os.environ.get("COMPOSE_BASE_FILE", str(ROOT_DIR / "compose.yaml"))
 COMPOSE_FILE = os.environ.get("COMPOSE_FILE", str(ROOT_DIR / "compose.e2e.yaml"))
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:58000")
 GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:58090")
@@ -30,7 +32,7 @@ def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE, *args],
+        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
         cwd=ROOT_DIR,
         capture_output=capture_output,
         text=True,
@@ -110,7 +112,7 @@ def verify_request_id() -> None:
         assert_security_headers(r_bad, "products-bad-rid")
 
     # 4. Присутствует в JSON access log gateway без query string
-    logs = compose_cmd("logs", "--no-color", "gateway-e2e", capture_output=True).stdout
+    logs = compose_cmd("logs", "--no-color", "gateway", capture_output=True).stdout
     assert "do_not_log" not in logs, "Query string leaked into gateway access logs!"
     assert "secret_param" not in logs, (
         "Query string key leaked into gateway access logs!"
@@ -266,8 +268,8 @@ def verify_stripe_webhook() -> None:
 
 
 def verify_upstream_down_and_gateway_health() -> None:
-    print("-> [GW-6] Stopped catalog-e2e -> JSON 502/504, /gateway/health remains 200")
-    compose_cmd("stop", "catalog-e2e")
+    print("-> [GW-6] Stopped catalog -> JSON 502/504, /gateway/health remains 200")
+    compose_cmd("stop", "catalog")
     try:
         # Ждём обновления DNS-кэша (valid=2s)
         time.sleep(2.5)
@@ -284,10 +286,10 @@ def verify_upstream_down_and_gateway_health() -> None:
         assert r_health.json() == {"status": "ok", "service": "gateway"}
         assert_security_headers(r_health, "gateway-health-while-upstream-down")
     finally:
-        compose_cmd("start", "catalog-e2e")
+        compose_cmd("start", "catalog")
 
     wait_until(
-        "catalog-e2e recovered via gateway",
+        "catalog recovered via gateway",
         lambda: httpx.get(f"{GATEWAY_URL}/products", timeout=3.0).status_code == 200,
     )
     print("   OK: Upstream down returned JSON error, /gateway/health stayed 200.")
@@ -384,9 +386,9 @@ def verify_rate_limit_and_xff_spoof() -> None:
             assert_security_headers(r_other, f"rate-limit-429-{path}")
 
         # Общий API-лимит (api_limit) не затронут исчерпанием auth_limit
-        # (ждём обновления DNS-кэша prod-контейнера после рестарта catalog-e2e в GW-6)
+        # (ждём обновления DNS-кэша prod-контейнера после рестарта catalog в GW-6)
         wait_until(
-            "catalog-e2e reachable over prod gateway",
+            "catalog reachable over prod gateway",
             lambda: client.get(f"{GATEWAY_PROD_URL}/products").status_code == 200,
             timeout=15.0,
         )
@@ -423,10 +425,10 @@ def verify_tls_https() -> None:
         )
         assert_security_headers(r, f"https-health-{tls_label}")
 
-    # Также проверяем проксирование к API по HTTPS (ждём обновления DNS после рестарта catalog-e2e в GW-6)
+    # Также проверяем проксирование к API по HTTPS (ждём обновления DNS после рестарта catalog в GW-6)
     ctx_default = ssl.create_default_context(cafile=TLS_CERT_PATH)
     wait_until(
-        "catalog-e2e reachable over TLS gateway",
+        "catalog reachable over TLS gateway",
         lambda: (
             httpx.get(
                 f"{GATEWAY_TLS_URL}/products", verify=ctx_default, timeout=3.0
@@ -450,7 +452,7 @@ def verify_tls_https() -> None:
 
 def main() -> None:
     wait_until(
-        "gateway-e2e ready",
+        "gateway ready",
         lambda: (
             httpx.get(f"{GATEWAY_URL}/gateway/health", timeout=2.0).status_code == 200
         ),

@@ -40,6 +40,8 @@ os.environ["RABBITMQ_PASSWORD"] = "guest"
 from app.models import NotificationDelivery
 
 COMPOSE_PROJECT = "commerce-k4-e2e"
+COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
+COMPOSE_BASE_FILE = str(ROOT_DIR / "compose.yaml")
 COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
 
 COMMERCE_API_URL = "http://127.0.0.1:58000"
@@ -89,7 +91,7 @@ def wait_until[T](
 
 def compose_cmd(*args: str) -> None:
     subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE, *args],
+        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
         cwd=ROOT_DIR,
         check=True,
     )
@@ -357,7 +359,7 @@ def verify_scenario_1(seller_token: str) -> None:
     print(
         "-> [Scenario 1] Notifications stopped -> payment succeeds -> starts -> email & SMS delivered once"
     )
-    compose_cmd("stop", "notifications-e2e")
+    compose_cmd("stop", "notifications")
 
     email = f"s1_{uuid.uuid4().hex[:8]}@example.com"
     phone = f"+359881{uuid.uuid4().int % 1000000:06d}"
@@ -380,7 +382,7 @@ def verify_scenario_1(seller_token: str) -> None:
     assert len(get_sms_sent_for_phone(phone)) == 0
 
     # Пускаме Notifications без второ плащане или webhook
-    compose_cmd("start", "notifications-e2e")
+    compose_cmd("start", "notifications")
 
     msgs = wait_until(
         "Scenario 1 Mailpit email delivered",
@@ -407,30 +409,34 @@ def verify_scenario_2(seller_token: str) -> None:
     pid = create_product(seller_token, title="E2E Item S2", price_minor=4200)
     add_to_cart(buyer_token, pid, 1)
 
-    # Спираме orders-outbox-e2e, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
-    compose_cmd("stop", "orders-outbox-e2e")
+    # Спираме orders-outbox, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
+    compose_cmd("stop", "orders-outbox")
     outbox_cid = subprocess.run(
         [
             "docker",
             "compose",
             "-p",
             COMPOSE_PROJECT,
+            "--env-file",
+            COMPOSE_ENV_FILE,
+            "-f",
+            COMPOSE_BASE_FILE,
             "-f",
             COMPOSE_FILE,
             "ps",
             "-a",
             "-q",
-            "orders-outbox-e2e",
+            "orders-outbox",
         ],
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.strip()
-    assert outbox_cid, "orders-outbox-e2e container not found"
+    assert outbox_cid, "orders-outbox container not found"
     try:
         order_id, _ = create_order_and_pay_via_stripe_webhook(buyer_token, phone=phone)
-        compose_cmd("stop", "rabbitmq-e2e")
+        compose_cmd("stop", "rabbitmq")
     finally:
         # Стартираме само контейнера без depends_on, за да остане RabbitMQ спрян
         subprocess.run(["docker", "start", outbox_cid], check=True)
@@ -450,7 +456,7 @@ def verify_scenario_2(seller_token: str) -> None:
     assert len(get_mailpit_messages(email)) == 0
 
     # Възстановяваме RabbitMQ
-    compose_cmd("start", "rabbitmq-e2e")
+    compose_cmd("start", "rabbitmq")
     wait_until(
         "Scenario 2 RabbitMQ healthy and outbox published with same event_id",
         lambda: (
@@ -476,8 +482,8 @@ def verify_scenario_3(seller_token: str) -> None:
     print(
         "-> [Scenario 3] Notifications commits DB then drops connection BEFORE ack -> real RabbitMQ redelivers -> 1 task per channel"
     )
-    # Спираме контейнера notifications-e2e, за да изпълним реален consumer с прекъсване на TCP преди ack
-    compose_cmd("stop", "notifications-e2e")
+    # Спираме контейнера notifications, за да изпълним реален consumer с прекъсване на TCP преди ack
+    compose_cmd("stop", "notifications")
     try:
         # Уверяваме се, че опашката е празна преди сценария
         wait_until(
@@ -564,9 +570,9 @@ consumer.consume_available(max_messages=10, idle_timeout_seconds=1.0)
             ),
         )
     finally:
-        compose_cmd("start", "notifications-e2e")
+        compose_cmd("start", "notifications")
 
-    # След рестарта notifications-e2e приема redelivery от RabbitMQ и доставя точно веднъж
+    # След рестарта notifications приема redelivery от RabbitMQ и доставя точно веднъж
     wait_until(
         "Scenario 3 Mailpit email delivered once",
         lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
@@ -607,7 +613,7 @@ def verify_scenario_4(seller_token: str) -> None:
     print(
         "-> [Scenario 4] SMTP down -> SMS succeeds independently -> SMTP recovers -> only email retries"
     )
-    compose_cmd("stop", "mailpit-e2e")
+    compose_cmd("stop", "mailpit")
 
     email = f"s4_{uuid.uuid4().hex[:8]}@example.com"
     phone = f"+359884{uuid.uuid4().int % 1000000:06d}"
@@ -660,7 +666,7 @@ def verify_scenario_4(seller_token: str) -> None:
         assert len(get_sms_sent_for_phone(phone)) == 1
 
         # Възстановяваме SMTP (Mailpit)
-        compose_cmd("start", "mailpit-e2e")
+        compose_cmd("start", "mailpit")
 
         def _email_recovered_sms_not_repeated() -> bool:
             with notif_sf() as s:
@@ -793,6 +799,10 @@ def _get_service_container_state(service_name: str) -> dict[str, Any]:
             "compose",
             "-p",
             COMPOSE_PROJECT,
+            "--env-file",
+            COMPOSE_ENV_FILE,
+            "-f",
+            COMPOSE_BASE_FILE,
             "-f",
             COMPOSE_FILE,
             "ps",
@@ -836,7 +846,7 @@ def verify_dlq_and_legacy_no_phone() -> None:
     print(
         "-> [Bonus] Unknown event_version / 5000-digit int -> DLQ, same consumer processes next valid message without leaks"
     )
-    consumer_state_before = _get_service_container_state("notifications-e2e")
+    consumer_state_before = _get_service_container_state("notifications")
     params = pika.ConnectionParameters(
         host="127.0.0.1",
         port=55672,
@@ -1009,11 +1019,15 @@ def verify_dlq_and_legacy_no_phone() -> None:
             "compose",
             "-p",
             COMPOSE_PROJECT,
+            "--env-file",
+            COMPOSE_ENV_FILE,
+            "-f",
+            COMPOSE_BASE_FILE,
             "-f",
             COMPOSE_FILE,
             "logs",
             "--no-color",
-            "notifications-e2e",
+            "notifications",
         ],
         cwd=ROOT_DIR,
         capture_output=True,
@@ -1028,7 +1042,7 @@ def verify_dlq_and_legacy_no_phone() -> None:
         "Legacy event email delivered",
         lambda: m if len(m := get_mailpit_messages(legacy_email)) == 1 else None,
     )
-    consumer_state_after = _get_service_container_state("notifications-e2e")
+    consumer_state_after = _get_service_container_state("notifications")
     assert consumer_state_after["id"] == consumer_state_before["id"]
     assert consumer_state_after["pid"] == consumer_state_before["pid"]
     assert (

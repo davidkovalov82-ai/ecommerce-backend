@@ -393,13 +393,19 @@ def main() -> None:
     )
     compose_cmd = ["docker", "compose"]
     proj = os.environ.get("COMPOSE_PROJECT_NAME")
+    cbase = os.environ.get("COMPOSE_BASE_FILE")
     cfile = os.environ.get("COMPOSE_FILE")
+    cenv = os.environ.get("COMPOSE_ENV_FILE")
     if proj:
         compose_cmd.extend(["-p", proj])
+    if cenv:
+        compose_cmd.extend(["--env-file", cenv])
+    if cbase:
+        compose_cmd.extend(["-f", cbase])
     if cfile:
         compose_cmd.extend(["-f", cfile])
 
-    subprocess.run([*compose_cmd, "stop", "users-e2e"], check=True)
+    subprocess.run([*compose_cmd, "stop", "users"], check=True)
     time.sleep(1.0)
 
     try:
@@ -430,7 +436,7 @@ def main() -> None:
             "    Users down verified: Catalog list & card 200 OK locally; Checkout returns 503 USERS_SERVICE_UNAVAILABLE."
         )
     finally:
-        subprocess.run([*compose_cmd, "start", "users-e2e"], check=True)
+        subprocess.run([*compose_cmd, "start", "users"], check=True)
         wait_for_services()
         print("    Users restarted and healthy.")
 

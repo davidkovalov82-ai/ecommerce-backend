@@ -21,6 +21,8 @@ import psycopg
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = "commerce-k5-e2e"
+COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
+COMPOSE_BASE_FILE = str(ROOT_DIR / "compose.yaml")
 COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
 
 COMMERCE_API_URL = "http://127.0.0.1:58000"
@@ -38,8 +40,8 @@ PAYMENTS_DSN = "postgresql://payments_app:payments_app@127.0.0.1:55432/payments"
 NOTIFICATIONS_DSN = (
     "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications"
 )
-ADMIN_COMMERCE_DSN = "postgresql://pgadmin:pgadmin_e2e_password@db-e2e:5432/commerce"
-CONTAINER_PAYMENTS_DSN = "postgresql://payments_app:payments_app@db-e2e:5432/payments"
+ADMIN_COMMERCE_DSN = "postgresql://pgadmin:pgadmin_e2e_password@db:5432/commerce"
+CONTAINER_PAYMENTS_DSN = "postgresql://payments_app:payments_app@db:5432/payments"
 
 DEFAULT_ADDRESS = {
     "recipient_name": "Мария Георгиева",
@@ -77,7 +79,7 @@ def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE, *args],
+        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
         cwd=ROOT_DIR,
         capture_output=capture_output,
         text=True,
@@ -328,9 +330,9 @@ def verify_boundaries_and_isolation() -> None:
 
     # 2. Zero STRIPE_* variables in Commerce containers
     for svc in (
-        "orders-api-e2e",
-        "orders-outbox-e2e",
-        "orders-payment-consumer-e2e",
+        "orders",
+        "orders-outbox",
+        "orders-payment-consumer",
     ):
         state = _get_container_state(svc)
         stripe_vars = [e for e in state["env"] if e.startswith("STRIPE_")]
@@ -484,9 +486,9 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     # Спираме всички Commerce контейнери по време на плащането!
     compose_cmd(
         "stop",
-        "orders-api-e2e",
-        "orders-outbox-e2e",
-        "orders-payment-consumer-e2e",
+        "orders",
+        "orders-outbox",
+        "orders-payment-consumer",
     )
     try:
         wh_payload = {
@@ -541,9 +543,9 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     finally:
         compose_cmd(
             "start",
-            "orders-api-e2e",
-            "orders-outbox-e2e",
-            "orders-payment-consumer-e2e",
+            "orders",
+            "orders-outbox",
+            "orders-payment-consumer",
         )
 
     wait_until(
@@ -606,7 +608,7 @@ def verify_rabbitmq_down_during_payment_recovery(seller_token: str) -> None:
     assert co.status_code == 200
     session_id = co.json()["session_id"]
 
-    compose_cmd("stop", "rabbitmq-e2e")
+    compose_cmd("stop", "rabbitmq")
     try:
         wh = sign_and_post_stripe_webhook(
             {
@@ -642,7 +644,7 @@ def verify_rabbitmq_down_during_payment_recovery(seller_token: str) -> None:
         )
         assert get_order_detail(buyer_token, oid)["status"] == "pending_payment"
     finally:
-        compose_cmd("start", "rabbitmq-e2e")
+        compose_cmd("start", "rabbitmq")
 
     wait_until(
         "Order paid after RabbitMQ recovery",
@@ -1005,7 +1007,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1102,7 +1104,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int_repeat = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1159,7 +1161,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int_paid = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1271,7 +1273,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
         )
         conn.commit()
 
-    compose_cmd("stop", "payments-outbox-e2e")
+    compose_cmd("stop", "payments-outbox")
     try:
         r_save_exp = httpx.post(
             f"{PAYMENTS_API_URL}/internal/payments/orders/{oid_exp_can}/cancel",
@@ -1296,7 +1298,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
         )
         assert any(row["event_type"] == "payment.expired" for row in outbox_exp_can)
     finally:
-        compose_cmd("start", "payments-outbox-e2e")
+        compose_cmd("start", "payments-outbox")
 
     wait_until(
         "Order converges to expired in Commerce after manual cancel was rejected against saved expired closure",
@@ -1353,7 +1355,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_commerce = compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1386,7 +1388,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1445,7 +1447,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1466,7 +1468,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay_lost = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1488,7 +1490,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1496,7 +1498,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1552,7 +1554,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay4 = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1578,7 +1580,7 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     print(
         "-> [K5-8] Poison / 5000-digit payment event goes to DLQ without leaking secrets or crashing consumer"
     )
-    state_before = _get_container_state("orders-payment-consumer-e2e")
+    state_before = _get_container_state("orders-payment-consumer")
     secret_marker = f"k5_dlq_marker_{uuid.uuid4().hex[:8]}"
     huge_digits = "9" * (getattr(sys, "get_int_max_str_digits", lambda: 4300)() + 700)
 
@@ -1628,12 +1630,12 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     )
 
     logs = compose_cmd(
-        "logs", "--no-color", "orders-payment-consumer-e2e", capture_output=True
+        "logs", "--no-color", "orders-payment-consumer", capture_output=True
     ).stdout
     assert secret_marker not in logs
     assert "9" * 64 not in logs
 
-    state_after = _get_container_state("orders-payment-consumer-e2e")
+    state_after = _get_container_state("orders-payment-consumer")
     assert state_after["id"] == state_before["id"]
     assert state_after["pid"] == state_before["pid"]
     assert state_after["restart_count"] == state_before["restart_count"] == 0
@@ -1725,7 +1727,7 @@ def verify_repeatable_cutover_migration(seller_token: str) -> None:
         mig = compose_cmd(
             "exec",
             "-T",
-            "payments-e2e",
+            "payments",
             "python",
             "scripts/migrate_from_commerce.py",
             "--commerce-url",
@@ -1812,7 +1814,7 @@ def verify_repeatable_cutover_migration(seller_token: str) -> None:
     mig_term = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/migrate_from_commerce.py",
         "--commerce-url",
