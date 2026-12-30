@@ -654,3 +654,27 @@ jobs:
 
       - name: Run isolated Gateway E2E suite from repository root
         run: make test-gateway-e2e
+
+  logging-e2e-checks:
+    name: logging-e2e-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: "0.13.6"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install locked orders dependencies for Logging E2E runner
+        working-directory: services/orders
+        run: uv sync --locked --dev --python 3.13
+
+      - name: Run isolated Logging E2E suite from repository root
+        run: make test-logging-e2e
