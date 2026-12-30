@@ -12,8 +12,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import get_api_settings
 from app.db import db
 from app.dependencies import DbSession
+from app.logging_config import RequestLoggingMiddleware, configure_logging
 from app.modules.orders.api import router as orders_router
 from app.modules.orders.api import seller_shipments_router
+
+configure_logging("orders", "api")
 
 
 def _sanitize_error_input(value: Any, is_sensitive_path: bool) -> Any:
@@ -54,6 +57,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         lifespan=lifespan,
     )
+    app.add_middleware(RequestLoggingMiddleware, service_name="orders")
 
     @app.get("/health")
     def health_check() -> dict[str, str]:

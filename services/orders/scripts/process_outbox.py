@@ -13,14 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH, write_heartbeat
+from app.logging_config import configure_logging
 from app.modules.orders.outbox_processor import OutboxProcessor
 
+configure_logging("orders", "outbox")
 logger = logging.getLogger(__name__)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-)
 
 
 def run_outbox_processing(limit: int = 50) -> dict[str, int]:

@@ -1,7 +1,6 @@
 """CLI команда на Commerce за приемане на входящи платежни събития от RabbitMQ."""
 
 import argparse
-import logging
 import os
 import signal
 import sys
@@ -12,12 +11,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH
+from app.logging_config import configure_logging
 from app.modules.orders.payment_consumer import RabbitMQPaymentEventConsumer
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-)
+configure_logging("orders", "payment-consumer")
 
 
 def main() -> None:

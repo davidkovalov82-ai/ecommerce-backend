@@ -8,6 +8,9 @@ from fastapi import FastAPI
 from app.api import auth_router, internal_router, router
 from app.config import get_api_settings
 from app.db import db
+from app.logging_config import RequestLoggingMiddleware, configure_logging
+
+configure_logging("users", "api")
 
 
 @asynccontextmanager
@@ -24,6 +27,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.add_middleware(RequestLoggingMiddleware, service_name="users")
 
 app.include_router(router)
 app.include_router(auth_router)

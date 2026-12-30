@@ -7,9 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import db
+from app.logging_config import configure_logging
 from app.modules.orders.payments_client import HttpPaymentsClient
 from app.modules.orders.repository import OrderRepository
 from app.modules.orders.service import OrderService
+
+configure_logging("orders", "reconcile")
 
 
 def run_reconciliation() -> dict[str, int]:

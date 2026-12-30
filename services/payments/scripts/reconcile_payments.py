@@ -7,9 +7,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.db import db
+from app.logging_config import configure_logging
 from app.repository import PaymentRepository
 from app.service import PaymentService
 from app.stripe_client import StripeClient
+
+configure_logging("payments", "reconcile")
 
 
 def run_reconciliation() -> dict[str, int]:

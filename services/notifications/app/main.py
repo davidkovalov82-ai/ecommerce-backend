@@ -13,12 +13,10 @@ from app.heartbeat import (
     DEFAULT_CONSUMER_HEARTBEAT_PATH,
     DEFAULT_WORKER_HEARTBEAT_PATH,
 )
+from app.logging_config import configure_logging
 from app.worker import DeliveryWorker
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-)
+configure_logging("notifications", "worker")
 logger = logging.getLogger(__name__)
 
 

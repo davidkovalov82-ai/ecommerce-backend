@@ -118,6 +118,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${USERS_DB_USER:-users}
@@ -134,6 +135,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${CATALOG_DB_USER:-catalog}
@@ -150,6 +152,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${CART_DB_USER:-cart}
@@ -166,6 +169,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${ORDERS_DB_USER:-commerce_app}
@@ -182,6 +186,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${PAYMENTS_DB_USER:-payments}
@@ -198,6 +203,7 @@ services:
       db-init:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${NOTIFICATIONS_DB_USER:-notifications}
@@ -220,6 +226,7 @@ services:
       cart:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${ORDERS_DB_USER:-commerce_app}
@@ -239,7 +246,7 @@ services:
       PAYMENTS_INTERNAL_AUTH_TOKEN: ${PAYMENTS_INTERNAL_AUTH_TOKEN:?Set PAYMENTS_INTERNAL_AUTH_TOKEN in .env}
     volumes:
       - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 5s
@@ -259,6 +266,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${ORDERS_DB_USER:-commerce_app}
@@ -293,6 +301,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${ORDERS_DB_USER:-commerce_app}
@@ -321,6 +330,7 @@ services:
       payments-migrate:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${PAYMENTS_DB_USER:-payments}
@@ -332,7 +342,7 @@ services:
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-http://localhost:8000/orders/{order_id}?payment=success}
       STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-http://localhost:8000/orders/{order_id}?payment=cancelled}
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
       interval: 5s
@@ -352,6 +362,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${PAYMENTS_DB_USER:-payments}
@@ -380,6 +391,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${NOTIFICATIONS_DB_USER:-notifications}
@@ -414,6 +426,7 @@ services:
       users-migrate:
         condition: service_completed_successfully
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${USERS_DB_USER:-users}
@@ -439,7 +452,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
 
   catalog:
     build:
@@ -452,6 +465,7 @@ services:
       users:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${CATALOG_DB_USER:-catalog}
@@ -471,7 +485,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003", "--no-access-log"]
 
   catalog-user-consumer:
     build:
@@ -486,6 +500,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${CATALOG_DB_USER:-catalog}
@@ -516,6 +531,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${USERS_DB_USER:-users}
@@ -546,6 +562,7 @@ services:
       catalog:
         condition: service_healthy
     environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: ${CART_DB_USER:-cart}
@@ -567,7 +584,7 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8004"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8004", "--no-access-log"]
 
 volumes:
   postgres_data:

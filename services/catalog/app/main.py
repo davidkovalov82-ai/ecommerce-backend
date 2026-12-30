@@ -17,6 +17,9 @@ from app.api import (
 )
 from app.config import get_api_settings
 from app.db import db
+from app.logging_config import RequestLoggingMiddleware, configure_logging
+
+configure_logging("catalog", "api")
 
 
 def _sanitize_error_input(value: Any) -> Any:
@@ -50,6 +53,7 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         lifespan=lifespan,
     )
+    app.add_middleware(RequestLoggingMiddleware, service_name="catalog")
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

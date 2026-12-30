@@ -8,6 +8,7 @@ from sqlalchemy import engine_from_config, pool
 from app import models as _models  # noqa: F401
 from app.config import get_db_settings
 from app.db import Base
+from app.logging_config import configure_logging
 
 config = context.config
 if not config.get_main_option("sqlalchemy.url"):
@@ -15,6 +16,8 @@ if not config.get_main_option("sqlalchemy.url"):
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
+
+configure_logging("users", "migrations")
 
 target_metadata = Base.metadata
 

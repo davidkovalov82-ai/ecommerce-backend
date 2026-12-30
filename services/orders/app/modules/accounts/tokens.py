@@ -5,11 +5,14 @@
 и audience 'ecommerce'.
 """
 
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import jwt
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidToken(Exception):
@@ -95,8 +98,7 @@ def decode_access_token(
             },
         )
     except jwt.PyJWTError as exc:
-        print("DEBUG DECODE FAIL: exc=", exc)
-        print("DEBUG DECODE FAIL: token headers=", jwt.get_unverified_header(token))
+        logger.debug("JWT verification failed: %s", type(exc).__name__)
         raise InvalidToken(f"Token verification failed: {exc}") from exc
 
     sub = payload.get("sub")
