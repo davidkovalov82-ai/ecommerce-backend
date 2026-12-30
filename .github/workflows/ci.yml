@@ -505,6 +505,9 @@ jobs:
           - suite: logging
             deps_dir: services/orders
             timeout: 25
+          - suite: monitoring
+            deps_dir: services/orders
+            timeout: 25
           - suite: users
             deps_dir: services/orders
             timeout: 20

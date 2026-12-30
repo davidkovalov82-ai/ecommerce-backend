@@ -10,10 +10,10 @@ fi
 
 SUITE="${1:-}"
 case "${SUITE}" in
-  shop|gateway|logging|users|k4|k5)
+  shop|gateway|logging|monitoring|users|k4|k5)
     ;;
   *)
-    echo "Usage: $0 <shop|gateway|logging|users|k4|k5>" >&2
+    echo "Usage: $0 <shop|gateway|logging|monitoring|users|k4|k5>" >&2
     exit 2
     ;;
 esac
@@ -31,6 +31,7 @@ LOG_SERVICES=()
 
 KEYS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_${PROJECT_NAME}_XXXXXX")"
 TLS_DIR=""
+OBS_TMP_DIR=""
 TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
 TLS_HTTPS_PORT="58443"
 PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
@@ -59,6 +60,48 @@ case "${SUITE}" in
     export GRAFANA_ADMIN_USER="admin"
     export GRAFANA_ADMIN_PASSWORD="e2e-grafana-secret-${RANDOM}-ok"
     LOG_SERVICES=(loki alloy grafana)
+    ;;
+  monitoring)
+    echo "==> Validating production Prometheus config and alert rules with promtool..."
+    docker run --rm \
+      -v "${ROOT_DIR}/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+      -v "${ROOT_DIR}/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+      --entrypoint /bin/promtool prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
+    docker run --rm \
+      -v "${ROOT_DIR}/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+      --entrypoint /bin/promtool prom/prometheus:v3.2.1 check rules /etc/prometheus/rules/alerts.yml
+
+    OBS_TMP_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_obs_${PROJECT_NAME}_XXXXXX")"
+    mkdir -p "${OBS_TMP_DIR}/rules"
+    sed -e 's/scrape_interval: 15s/scrape_interval: 2s/g' \
+        -e 's/evaluation_interval: 15s/evaluation_interval: 2s/g' \
+        -e 's/scrape_timeout: 10s/scrape_timeout: 2s/g' \
+        -e 's/refresh_interval: 15s/refresh_interval: 2s/g' \
+        "${ROOT_DIR}/observability/prometheus/prometheus.yml" > "${OBS_TMP_DIR}/prometheus.yml"
+    sed -e 's/for: [0-9]*m/for: 5s/g' \
+        "${ROOT_DIR}/observability/prometheus/rules/alerts.yml" > "${OBS_TMP_DIR}/rules/alerts.yml"
+    sed -e 's/resolve_timeout: 5m/resolve_timeout: 10s/g' \
+        -e 's/group_wait: 30s/group_wait: 2s/g' \
+        -e 's/group_interval: 5m/group_interval: 5s/g' \
+        -e 's/repeat_interval: 4h/repeat_interval: 30s/g' \
+        "${ROOT_DIR}/observability/alertmanager/alertmanager.yml" > "${OBS_TMP_DIR}/alertmanager.yml"
+    cat > "${OBS_TMP_DIR}/scale-catalog.yaml" <<'YAML'
+services:
+  catalog:
+    ports: !reset []
+YAML
+
+    OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"
+    export MONITORING_SCALE_COMPOSE_FILE="${OBS_TMP_DIR}/scale-catalog.yaml"
+    COMPOSE_ARGS+=(-f "${OBS_COMPOSE}" -f "${MONITORING_SCALE_COMPOSE_FILE}")
+    export PROMETHEUS_CONFIG_FILE="${OBS_TMP_DIR}/prometheus.yml"
+    export PROMETHEUS_RULES_DIR="${OBS_TMP_DIR}/rules"
+    export ALERTMANAGER_CONFIG_FILE="${OBS_TMP_DIR}/alertmanager.yml"
+    export OBSERVABILITY_COMPOSE_PROJECT="${PROJECT_NAME}"
+    export GRAFANA_PORT="53000"
+    export GRAFANA_ADMIN_USER="admin"
+    export GRAFANA_ADMIN_PASSWORD="e2e-grafana-secret-${RANDOM}-ok"
+    LOG_SERVICES=(prometheus alertmanager grafana postgres-exporter rabbitmq payments-outbox orders-outbox)
     ;;
   users)
     LOG_SERVICES=(users-outbox catalog-user-consumer)
@@ -89,14 +132,18 @@ cleanup() {
   fi
   echo "==> Cleaning up isolated ${SUITE} E2E stack (${PROJECT_NAME})..."
   docker compose "${COMPOSE_ARGS[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}"
+  rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}" "${OBS_TMP_DIR:-}"
 }
 trap cleanup EXIT INT TERM
 
 cd "${ROOT_DIR}"
 
 echo "==> [1/2] Starting isolated ${SUITE} E2E stack (${PROJECT_NAME})..."
-docker compose "${COMPOSE_ARGS[@]}" up -d --build --wait
+if [ "${SUITE}" = "monitoring" ]; then
+  docker compose "${COMPOSE_ARGS[@]}" up -d --build --wait --scale catalog=2
+else
+  docker compose "${COMPOSE_ARGS[@]}" up -d --build --wait
+fi
 
 if [ "${SUITE}" = "gateway" ]; then
   echo "==> Starting temporary TLS gateway container (gateway/nginx.tls.conf)..."
@@ -148,7 +195,7 @@ echo "==> [2/2] Running ${SUITE} E2E verification..."
     export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"
     export GATEWAY_TLS_CERT_PATH="${TLS_DIR}/localhost.crt"
     export GATEWAY_ALLOWED_ORIGIN="${ALLOWED_ORIGIN}"
-  elif [ "${SUITE}" = "logging" ]; then
+  elif [ "${SUITE}" = "logging" ] || [ "${SUITE}" = "monitoring" ]; then
     export GATEWAY_URL="http://127.0.0.1:58000"
     export GRAFANA_URL="http://127.0.0.1:${GRAFANA_PORT}"
     export MAILPIT_URL="http://127.0.0.1:58025"
