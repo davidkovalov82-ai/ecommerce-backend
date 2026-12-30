@@ -1,0 +1,69 @@
+discovery.docker "compose_containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + coalesce(sys.env("OBSERVABILITY_COMPOSE_PROJECT"), "commerce")]
+  }
+}
+
+discovery.relabel "ecommerce_logs" {
+  targets = discovery.docker.compose_containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_ecommerce_service"]
+    regex         = ".+"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_ecommerce_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_ecommerce_component"]
+    target_label  = "component"
+  }
+
+  rule {
+    target_label = "level"
+    replacement  = "INFO"
+  }
+
+  rule {
+    regex  = "(service|component|level|__.*)"
+    action = "labelkeep"
+  }
+}
+
+loki.process "ecommerce_json" {
+  forward_to = [loki.write.loki.receiver]
+
+  // Извлекаем только низкокардинальный level в labels.
+  // request_id и user_id намеренно остаются внутри JSON-строки (не в labels).
+  stage.json {
+    expressions = {
+      level = "level",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.ecommerce_logs.output
+  forward_to = [loki.process.ecommerce_json.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

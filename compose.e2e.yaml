@@ -108,6 +108,9 @@ services:
       retries: 10
 
   payments-migrations-e2e:
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: migrations
     build:
       context: ./services/payments
       dockerfile: Dockerfile
@@ -124,6 +127,9 @@ services:
     command: ["alembic", "upgrade", "head"]
 
   notifications-migrations-e2e:
+    labels:
+      com.ecommerce.service: notifications
+      com.ecommerce.component: migrations
     build:
       context: ./services/notifications
       dockerfile: Dockerfile
@@ -140,6 +146,9 @@ services:
     command: ["alembic", "upgrade", "head"]
 
   payments-e2e:
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: api
     build:
       context: ./services/payments
       dockerfile: Dockerfile
@@ -176,6 +185,9 @@ services:
       retries: 15
 
   payments-outbox-e2e:
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: outbox
     build:
       context: ./services/payments
       dockerfile: Dockerfile
@@ -205,6 +217,9 @@ services:
       start_period: 5s
 
   orders-migrations-e2e:
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: migrations
     build:
       context: ./services/orders
       dockerfile: Dockerfile
@@ -221,6 +236,9 @@ services:
     command: sh -c "alembic upgrade head"
 
   users-migrations-e2e:
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: migrations
     build:
       context: ./services/users
       dockerfile: Dockerfile
@@ -237,6 +255,9 @@ services:
     command: sh -c "alembic upgrade head"
 
   catalog-migrations-e2e:
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: migrations
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
@@ -253,6 +274,9 @@ services:
     command: sh -c "alembic upgrade head"
 
   cart-migrations-e2e:
+    labels:
+      com.ecommerce.service: cart
+      com.ecommerce.component: migrations
     build:
       context: ./services/cart
       dockerfile: Dockerfile
@@ -269,6 +293,9 @@ services:
     command: sh -c "alembic upgrade head"
 
   users-e2e:
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: api
     build:
       context: ./services/users
       dockerfile: Dockerfile
@@ -309,6 +336,9 @@ services:
       retries: 15
 
   catalog-e2e:
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: api
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
@@ -347,6 +377,9 @@ services:
       retries: 15
 
   catalog-user-consumer-e2e:
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: user-consumer
     build:
       context: ./services/catalog
       dockerfile: Dockerfile
@@ -377,6 +410,9 @@ services:
       start_period: 5s
 
   cart-e2e:
+    labels:
+      com.ecommerce.service: cart
+      com.ecommerce.component: api
     build:
       context: ./services/cart
       dockerfile: Dockerfile
@@ -419,6 +455,9 @@ services:
       retries: 15
 
   gateway-e2e:
+    labels:
+      com.ecommerce.service: gateway
+      com.ecommerce.component: nginx
     image: nginx:1.27.5-alpine
     restart: unless-stopped
     environment:
@@ -447,6 +486,9 @@ services:
         condition: service_healthy
 
   orders-api-e2e:
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: api
     build:
       context: ./services/orders
       dockerfile: Dockerfile
@@ -490,6 +532,9 @@ services:
       retries: 15
 
   orders-outbox-e2e:
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: outbox
     build:
       context: ./services/orders
       dockerfile: Dockerfile
@@ -523,6 +568,9 @@ services:
       start_period: 5s
 
   orders-payment-consumer-e2e:
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: payment-consumer
     build:
       context: ./services/orders
       dockerfile: Dockerfile
@@ -554,6 +602,9 @@ services:
       start_period: 5s
 
   notifications-e2e:
+    labels:
+      com.ecommerce.service: notifications
+      com.ecommerce.component: worker
     build:
       context: ./services/notifications
       dockerfile: Dockerfile
@@ -592,6 +643,9 @@ services:
       start_period: 5s
 
   users-outbox-e2e:
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: outbox
     build:
       context: ./services/users
       dockerfile: Dockerfile

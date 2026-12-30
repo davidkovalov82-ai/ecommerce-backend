@@ -1,5 +1,11 @@
 name: commerce
 
+x-app-logging: &app-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:17-alpine
@@ -84,6 +90,10 @@ services:
   gateway:
     image: nginx:1.27.5-alpine
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: gateway
+      com.ecommerce.component: nginx
     environment:
       GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-}
     ports:
@@ -114,6 +124,10 @@ services:
       context: ./services/users
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -131,6 +145,10 @@ services:
       context: ./services/catalog
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -148,6 +166,10 @@ services:
       context: ./services/cart
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: cart
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -165,6 +187,10 @@ services:
       context: ./services/orders
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -182,6 +208,10 @@ services:
       context: ./services/payments
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -199,6 +229,10 @@ services:
       context: ./services/notifications
       dockerfile: Dockerfile
     restart: "no"
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: notifications
+      com.ecommerce.component: migrations
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -216,6 +250,10 @@ services:
       context: ./services/orders
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: api
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
@@ -258,6 +296,10 @@ services:
       context: ./services/orders
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: outbox
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
@@ -293,6 +335,10 @@ services:
       context: ./services/orders
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: orders
+      com.ecommerce.component: payment-consumer
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
@@ -326,6 +372,10 @@ services:
       context: ./services/payments
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: api
     depends_on:
       payments-migrate:
         condition: service_completed_successfully
@@ -354,6 +404,10 @@ services:
       context: ./services/payments
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: payments
+      com.ecommerce.component: outbox
     depends_on:
       payments-migrate:
         condition: service_completed_successfully
@@ -385,6 +439,10 @@ services:
       context: ./services/notifications
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: notifications
+      com.ecommerce.component: worker
     depends_on:
       notifications-migrate:
         condition: service_completed_successfully
@@ -422,6 +480,10 @@ services:
       context: ./services/users
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: api
     depends_on:
       users-migrate:
         condition: service_completed_successfully
@@ -459,6 +521,10 @@ services:
       context: ./services/catalog
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: api
     depends_on:
       catalog-migrate:
         condition: service_completed_successfully
@@ -492,6 +558,10 @@ services:
       context: ./services/catalog
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: catalog
+      com.ecommerce.component: user-consumer
     depends_on:
       catalog-migrate:
         condition: service_completed_successfully
@@ -523,6 +593,10 @@ services:
       context: ./services/users
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: users
+      com.ecommerce.component: outbox
     depends_on:
       users-migrate:
         condition: service_completed_successfully
@@ -554,6 +628,10 @@ services:
       context: ./services/cart
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging: *app-logging
+    labels:
+      com.ecommerce.service: cart
+      com.ecommerce.component: api
     depends_on:
       cart-migrate:
         condition: service_completed_successfully
