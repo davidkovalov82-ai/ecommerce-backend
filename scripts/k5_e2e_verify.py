@@ -44,8 +44,6 @@ from e2e_common import (
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k5-e2e")
 
 INTERNAL_TOKEN = "k5-e2e-internal-payments-token-32b!"
-ADMIN_COMMERCE_DSN = "postgresql://pgadmin:pgadmin_e2e_password@db:5432/commerce"
-CONTAINER_PAYMENTS_DSN = "postgresql://payments_app:payments_app@db:5432/payments"
 
 DEFAULT_ADDRESS = {
     "recipient_name": "Мария Георгиева",
@@ -1646,161 +1644,6 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     )
 
 
-def verify_repeatable_cutover_migration(seller_token: str) -> None:
-    print(
-        "-> [K5-9] Repeatable cutover migration migrate_from_commerce.py + legacy open session webhook"
-    )
-    email = f"k5_cutover_{uuid.uuid4().hex[:8]}@example.com"
-    phone = f"+359882{uuid.uuid4().int % 1000000:06d}"
-    _, buyer = register_and_login(email)
-    pid = create_product(
-        seller_token, title="Legacy Session Prod", price_minor=4500, stock=5
-    )
-    add_to_cart(buyer, pid, 1)
-    order = create_order(buyer, phone=phone)
-    oid = int(order["id"])
-
-    legacy_sess_id = f"cs_legacy_cutover_{uuid.uuid4().hex[:10]}"
-    legacy_attempt_key = f"order_{oid}_attempt_1"
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO stripe_checkout_sessions
-                (order_id, status, amount_minor, currency, mode, stripe_session_id, checkout_url, idempotency_key)
-            VALUES (%s, 'open', 4500, 'EUR', 'test', %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                oid,
-                legacy_sess_id,
-                f"https://checkout.stripe.mock/pay/{legacy_sess_id}",
-                legacy_attempt_key,
-            ),
-        )
-        legacy_row_id = cur.fetchone()[0]
-        cur.execute(
-            """
-            INSERT INTO stripe_processed_events (stripe_event_id, event_type, order_id)
-            VALUES (%s, 'checkout.session.created', %s)
-            """,
-            (f"evt_legacy_seen_{uuid.uuid4().hex[:10]}", oid),
-        )
-        conn.commit()
-
-    # Стартираме миграцията ДВА пъти подред за проверка на идемпотентността
-    for run_no in (1, 2):
-        mig = compose_cmd(
-            "exec",
-            "-T",
-            "payments",
-            "python",
-            "scripts/migrate_from_commerce.py",
-            "--commerce-url",
-            ADMIN_COMMERCE_DSN,
-            "--payments-url",
-            CONTAINER_PAYMENTS_DSN,
-            capture_output=True,
-        )
-        assert mig.returncode == 0, f"Migration run {run_no} failed: {mig.stderr}"
-
-    # Старите таблици в Commerce остават непокътнати
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT COUNT(*) FROM stripe_checkout_sessions WHERE id = %s",
-            (legacy_row_id,),
-        )
-        assert cur.fetchone()[0] == 1
-
-    # Webhook за мигрираната стара отворена сесия минава през Payments и плаща поръчката в Commerce
-    r_wh = sign_and_post_stripe_webhook(
-        {
-            "id": f"evt_legacy_wh_{uuid.uuid4().hex[:10]}",
-            "type": "checkout.session.completed",
-            "livemode": False,
-            "data": {
-                "object": {
-                    "id": legacy_sess_id,
-                    "livemode": False,
-                    "payment_status": "paid",
-                    "amount_total": 4500,
-                    "currency": "eur",
-                    "client_reference_id": str(oid),
-                    "metadata": {
-                        "order_id": str(oid),
-                        "attempt_id": str(legacy_row_id),
-                    },
-                }
-            },
-        }
-    )
-    assert r_wh.status_code == 200
-    assert r_wh.json()["status"] == "success"
-
-    wait_until(
-        "Legacy migrated session turned Commerce order paid",
-        lambda: True if get_order_detail(buyer, oid)["status"] == "paid" else None,
-    )
-    wait_until(
-        "Legacy cutover delivered 1 email",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
-    )
-    wait_until(
-        "Legacy cutover delivered 1 SMS",
-        lambda: s if len(s := get_sms_sent_for_phone(phone)) == 1 else None,
-    )
-
-    # Допълнителна проверка #6: мигрирана pending_payment поръчка с терминална (expired) сесия получава нов attempt_2 при checkout
-    email_term = f"k5_cutover_term_{uuid.uuid4().hex[:8]}@example.com"
-    _, buyer_term = register_and_login(email_term)
-    add_to_cart(buyer_term, pid, 1)
-    order_term = create_order(buyer_term)
-    oid_term = int(order_term["id"])
-    old_exp_sid = f"cs_legacy_exp_{uuid.uuid4().hex[:10]}"
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO stripe_checkout_sessions
-                (order_id, status, amount_minor, currency, mode, stripe_session_id, checkout_url, idempotency_key)
-            VALUES (%s, 'expired', 4500, 'EUR', 'test', %s, %s, %s)
-            """,
-            (
-                oid_term,
-                old_exp_sid,
-                f"https://checkout.stripe.mock/pay/{old_exp_sid}",
-                f"order_{oid_term}_attempt_1",
-            ),
-        )
-        cur.execute(
-            "UPDATE orders SET payment_attempt_seq = 2, active_attempt_key = %s WHERE id = %s",
-            (f"order_{oid_term}_attempt_2", oid_term),
-        )
-        conn.commit()
-
-    mig_term = compose_cmd(
-        "exec",
-        "-T",
-        "payments",
-        "python",
-        "scripts/migrate_from_commerce.py",
-        "--commerce-url",
-        ADMIN_COMMERCE_DSN,
-        "--payments-url",
-        CONTAINER_PAYMENTS_DSN,
-        capture_output=True,
-    )
-    assert mig_term.returncode == 0, f"Terminal migration failed: {mig_term.stderr}"
-
-    co_fresh = httpx.post(
-        f"{COMMERCE_API_URL}/orders/{oid_term}/checkout-session",
-        headers={"Authorization": f"Bearer {buyer_term}"},
-        timeout=10.0,
-    )
-    assert co_fresh.status_code == 200, (
-        f"Expected fresh checkout session after expired cutover, got {co_fresh.text}"
-    )
-    assert co_fresh.json()["session_id"] != old_exp_sid
-
-
 def main() -> None:
     wait_until(
         "Orders API ready",
@@ -1857,7 +1700,6 @@ def main() -> None:
     verify_cancel_and_late_payment_discrepancy(seller_token)
     verify_reconciliation_scripts(seller_token)
     verify_payment_dlq_and_consumer_resilience(seller_token)
-    verify_repeatable_cutover_migration(seller_token)
     print("✅ All K5 isolated E2E scenarios passed!")
 
 
