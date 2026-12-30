@@ -9,6 +9,7 @@ import pika
 import pika.exceptions
 
 from app.config import get_worker_settings
+from app.logging_config import build_amqp_headers, get_request_id
 
 
 class EventPublishError(Exception):
@@ -161,17 +162,27 @@ class RabbitMQEventPublisher:
             )
         self._topology_declared = True
 
-    def publish_event(self, *, routing_key: str, envelope: dict[str, Any]) -> None:
+    def publish_event(
+        self,
+        *,
+        routing_key: str,
+        envelope: dict[str, Any],
+        headers: dict[str, Any] | None = None,
+    ) -> None:
         """Публикува събитие с delivery_mode=2, mandatory=True и publisher confirm."""
         body = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
         event_id = str(envelope["event_id"])
         event_type = str(envelope["event_type"])
+        amqp_headers = (
+            headers if headers is not None else build_amqp_headers(get_request_id())
+        )
         properties = pika.BasicProperties(
             delivery_mode=pika.DeliveryMode.Persistent,
             content_type="application/json",
             message_id=event_id,
             type=event_type,
             timestamp=int(datetime.datetime.now(datetime.UTC).timestamp()),
+            headers=amqp_headers,
         )
 
         try:

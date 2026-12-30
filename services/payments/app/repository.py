@@ -8,6 +8,7 @@ from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.logging_config import get_request_id
 from app.models import (
     PaymentAttempt,
     PaymentDiscrepancy,
@@ -183,14 +184,17 @@ class PaymentRepository:
         event_type: str,
         payload: dict[str, Any],
         occurred_at: datetime.datetime,
+        request_id: str | None = None,
     ) -> int | None:
         """Записва outbox събитие за опита или поръчковото закритие идемпотентно."""
+        resolved_request_id = request_id if request_id is not None else get_request_id()
         stmt = pg_insert(PaymentOutboxEvent).values(
             event_id=event_id,
             event_version=1,
             payment_attempt_id=payment_attempt_id,
             order_id=order_id,
             event_type=event_type,
+            request_id=resolved_request_id,
             payload=payload,
             status="pending",
             occurred_at=occurred_at,

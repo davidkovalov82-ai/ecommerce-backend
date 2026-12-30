@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.contracts import ValidatedEvent
+from app.logging_config import get_request_id
 from app.models import InboxEvent, NotificationDelivery
 
 
@@ -38,6 +39,7 @@ class ClaimedDelivery:
     order_id: int | None
     shipment_id: int | None
     payload: dict[str, Any]
+    request_id: str | None = None
 
 
 class NotificationRepository:
@@ -53,6 +55,7 @@ class NotificationRepository:
         email_max_attempts: int,
         sms_max_attempts: int,
         now: datetime.datetime | None = None,
+        request_id: str | None = None,
     ) -> IngestResult:
         """В една транзакция записва входящото събитие и каналните задания идемпотентно.
 
@@ -61,6 +64,7 @@ class NotificationRepository:
         дори при едновременна повторна доставка от RabbitMQ.
         """
         current_time = now or datetime.datetime.now(datetime.UTC)
+        resolved_request_id = request_id if request_id is not None else get_request_id()
 
         inbox_stmt = (
             pg_insert(InboxEvent)
@@ -70,6 +74,7 @@ class NotificationRepository:
                 event_version=event.event_version,
                 order_id=event.order_id,
                 shipment_id=event.shipment_id,
+                request_id=resolved_request_id,
                 payload=event.payload,
                 occurred_at=event.occurred_at,
                 received_at=current_time,
@@ -258,6 +263,7 @@ class NotificationRepository:
                     order_id=ev.order_id,
                     shipment_id=ev.shipment_id,
                     payload=dict(ev.payload),
+                    request_id=ev.request_id,
                 )
             )
         return claimed

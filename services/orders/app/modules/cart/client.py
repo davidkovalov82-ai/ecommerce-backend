@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import get_cart_client_settings
+from app.logging_config import build_request_id_headers
 
 
 class CartServiceUnavailableError(Exception):
@@ -70,7 +71,7 @@ class CartClient:
         self._client.close()
 
     def _internal_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", **build_request_id_headers()}
         if self.internal_token:
             headers["X-Internal-Token"] = self.internal_token
         return headers
@@ -84,7 +85,7 @@ class CartClient:
         params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         """Препраща публична заявка към микросервиса Cart."""
-        req_headers = dict(headers or {})
+        req_headers = {**build_request_id_headers(), **dict(headers or {})}
         req_headers.pop("host", None)
         req_headers.pop("content-length", None)
 

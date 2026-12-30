@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.logging_config import get_request_id
 from app.modules.accounts.dependencies import resolve_users_client
 from app.modules.accounts.users_client import (
     UsersClient,
@@ -406,6 +407,7 @@ class OrderService:
                 event_type="order.cart_clear",
                 event_version=1,
                 order_id=order.id,
+                request_id=get_request_id(),
                 status="pending",
                 payload={
                     "order_id": order.id,
@@ -592,6 +594,7 @@ class OrderService:
                 order_id=order.id,
                 shipment_id=shipment.id,
                 event_type="shipment.shipped",
+                request_id=get_request_id(),
                 payload={
                     "customer_email": customer_email,
                     "customer_phone": customer_phone,
@@ -629,6 +632,7 @@ class OrderService:
                 event_type="order.stock_release",
                 event_version=1,
                 order_id=order.id,
+                request_id=get_request_id(),
                 status="pending",
                 payload={"order_id": order.id},
             )
@@ -706,6 +710,7 @@ class OrderService:
             occurred_at=now,
             order_id=order.id,
             event_type="order.paid",
+            request_id=get_request_id(),
             payload=payload,
             status="pending",
         )

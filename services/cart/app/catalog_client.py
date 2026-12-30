@@ -5,6 +5,7 @@ import logging
 import httpx
 
 from app.config import settings
+from app.logging_config import build_request_id_headers
 from app.schemas import ProductInternalDetails
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ class CatalogClient:
         self._client.close()
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", **build_request_id_headers()}
         if self.internal_token:
             headers["X-Internal-Token"] = self.internal_token
         return headers

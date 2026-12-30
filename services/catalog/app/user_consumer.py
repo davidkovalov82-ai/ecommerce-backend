@@ -24,6 +24,7 @@ from sqlalchemy.exc import (
 from sqlalchemy.orm import Session
 
 from app.config import get_worker_settings
+from app.logging_config import extract_request_id_from_headers, request_id_context
 from app.repository import SellerStatusRepository
 
 logger = logging.getLogger(__name__)
@@ -115,6 +116,15 @@ class RabbitMQUserEventConsumer:
         self, channel: Any, method: Any, properties: Any, body: bytes
     ) -> bool:
         """Обработва събитие за потребител идемпотентно и защитено от стари събития."""
+        incoming_request_id = extract_request_id_from_headers(
+            getattr(properties, "headers", None)
+        )
+        with request_id_context(incoming_request_id):
+            return self._handle_message_with_context(channel, method, body)
+
+    def _handle_message_with_context(
+        self, channel: Any, method: Any, body: bytes
+    ) -> bool:
         try:
             payload = json.loads(body.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:

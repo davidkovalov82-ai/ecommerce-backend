@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.logging_config import get_request_id
 from app.mailer import AccountMailer
 from app.models import (
     AccountModerationLog,
@@ -377,6 +378,7 @@ class UserService:
             event_id=event_id,
             event_type="user.blocked",
             user_id=target_user.id,
+            request_id=get_request_id(),
             payload={
                 "event_id": event_id,
                 "event_type": "user.blocked",
@@ -432,6 +434,7 @@ class UserService:
             event_id=event_id,
             event_type="user.unblocked",
             user_id=target_user.id,
+            request_id=get_request_id(),
             payload={
                 "event_id": event_id,
                 "event_type": "user.unblocked",
@@ -487,6 +490,7 @@ class UserService:
             event_id=event_id,
             event_type="user.closed",
             user_id=target_user.id,
+            request_id=get_request_id(),
             payload={
                 "event_id": event_id,
                 "event_type": "user.closed",

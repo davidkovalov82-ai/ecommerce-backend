@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import get_catalog_client_settings
+from app.logging_config import build_request_id_headers
 
 
 class CatalogServiceUnavailableError(Exception):
@@ -72,7 +73,7 @@ class CatalogClient:
         self.transport = transport
 
     def _internal_headers(self) -> dict[str, str]:
-        headers = {}
+        headers = dict(build_request_id_headers())
         if self.internal_token:
             headers["X-Internal-Token"] = self.internal_token
         return headers
@@ -234,7 +235,7 @@ class CatalogClient:
     ) -> httpx.Response:
         """Проксира публична заявка към Catalog сервиса."""
         url = f"{self.base_url}{path}"
-        filtered_headers = {}
+        filtered_headers = dict(build_request_id_headers())
         if headers:
             for k, v in headers.items():
                 if k.lower() not in ("host", "content-length"):

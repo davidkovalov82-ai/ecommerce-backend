@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
+from app.logging_config import build_request_id_headers
 
 
 class UsersServiceUnavailableError(Exception):
@@ -51,7 +52,7 @@ class UsersClient:
         self.transport = transport
 
     def _headers(self) -> dict[str, str]:
-        headers = {}
+        headers = dict(build_request_id_headers())
         if self.internal_token:
             headers["X-Internal-Token"] = self.internal_token
         return headers

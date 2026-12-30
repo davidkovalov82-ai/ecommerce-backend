@@ -21,6 +21,7 @@ from sqlalchemy.exc import (
 from sqlalchemy.orm import Session
 
 from app.config import get_payment_consumer_settings
+from app.logging_config import extract_request_id_from_headers, request_id_context
 from app.modules.catalog.client import CatalogClient
 from app.modules.orders.payment_contracts import (
     PaymentContractError,
@@ -151,7 +152,19 @@ class RabbitMQPaymentEventConsumer:
         self,
         channel: Any,
         method: Any,
-        _properties: Any,
+        properties: Any,
+        body: bytes,
+    ) -> bool:
+        incoming_request_id = extract_request_id_from_headers(
+            getattr(properties, "headers", None)
+        )
+        with request_id_context(incoming_request_id):
+            return self._handle_message_with_context(channel, method, body)
+
+    def _handle_message_with_context(
+        self,
+        channel: Any,
+        method: Any,
         body: bytes,
     ) -> bool:
         try:

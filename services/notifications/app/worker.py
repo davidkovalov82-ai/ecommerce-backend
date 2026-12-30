@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.email_sender import EmailSender, EmailSenderProtocol
+from app.logging_config import request_id_context
 from app.repository import ClaimedDelivery, NotificationRepository
 from app.sms_sender import (
     SmsSenderProtocol,
@@ -198,78 +199,85 @@ class DeliveryWorker:
             attempted_ids.add(task.delivery_id)
             stats["claimed"] += 1
 
-            try:
-                if task.channel == "email":
-                    provider_id = self._deliver_email(task)
-                elif task.channel == "sms":
-                    provider_id = self._deliver_sms(task)
-                else:
-                    raise ValueError(f"unsupported_channel:{task.channel}")
-            except Exception as exc:  # noqa: BLE001
-                safe_error = _sanitize_error_message(exc, task.payload)
-                retry_delay = (
-                    self._email_retry_delay_seconds
-                    if task.channel == "email"
-                    else self._sms_retry_delay_seconds
-                )
-                finalize_time = now if now is not None else self._clock()
-                with self._session_factory() as session:
-                    repo = NotificationRepository(session)
-                    outcome = repo.finalize_delivery_failure(
-                        task,
-                        error_message=safe_error,
-                        retry_delay_seconds=retry_delay,
-                        now=finalize_time,
-                    )
-                    session.commit()
+            with request_id_context(task.request_id):
+                outcome_kind = self._deliver_claimed_task(task, now=now)
+            stats[outcome_kind] += 1
 
-                logger.warning(
-                    "Delivery failed delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s/%s outcome=%s error=%s",
-                    task.delivery_id,
-                    task.event_id,
-                    task.order_id,
-                    task.shipment_id,
-                    task.channel,
-                    task.attempt_count,
-                    task.max_attempts,
-                    outcome,
-                    safe_error,
-                )
-                if outcome == "retry_scheduled":
-                    stats["retried"] += 1
-                elif outcome == "failed":
-                    stats["failed"] += 1
-                else:
-                    stats["stale"] += 1
-                continue
+        return stats
 
+    def _deliver_claimed_task(
+        self,
+        task: ClaimedDelivery,
+        *,
+        now: datetime.datetime | None = None,
+    ) -> str:
+        try:
+            if task.channel == "email":
+                provider_id = self._deliver_email(task)
+            elif task.channel == "sms":
+                provider_id = self._deliver_sms(task)
+            else:
+                raise ValueError(f"unsupported_channel:{task.channel}")
+        except Exception as exc:  # noqa: BLE001
+            safe_error = _sanitize_error_message(exc, task.payload)
+            retry_delay = (
+                self._email_retry_delay_seconds
+                if task.channel == "email"
+                else self._sms_retry_delay_seconds
+            )
             finalize_time = now if now is not None else self._clock()
             with self._session_factory() as session:
                 repo = NotificationRepository(session)
-                finalized = repo.finalize_delivery_success(
+                outcome = repo.finalize_delivery_failure(
                     task,
-                    provider_message_id=provider_id,
+                    error_message=safe_error,
+                    retry_delay_seconds=retry_delay,
                     now=finalize_time,
                 )
                 session.commit()
 
-            if finalized:
-                logger.info(
-                    "Delivered notification delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s reclaimed=%s provider_ref=%s",
-                    task.delivery_id,
-                    task.event_id,
-                    task.order_id,
-                    task.shipment_id,
-                    task.channel,
-                    task.attempt_count,
-                    task.reclaimed,
-                    provider_id,
-                )
-                stats["sent"] += 1
-            else:
-                stats["stale"] += 1
+            logger.warning(
+                "Delivery failed delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s/%s outcome=%s error=%s",
+                task.delivery_id,
+                task.event_id,
+                task.order_id,
+                task.shipment_id,
+                task.channel,
+                task.attempt_count,
+                task.max_attempts,
+                outcome,
+                safe_error,
+            )
+            if outcome == "retry_scheduled":
+                return "retried"
+            if outcome == "failed":
+                return "failed"
+            return "stale"
 
-        return stats
+        finalize_time = now if now is not None else self._clock()
+        with self._session_factory() as session:
+            repo = NotificationRepository(session)
+            finalized = repo.finalize_delivery_success(
+                task,
+                provider_message_id=provider_id,
+                now=finalize_time,
+            )
+            session.commit()
+
+        if finalized:
+            logger.info(
+                "Delivered notification delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s reclaimed=%s provider_ref=%s",
+                task.delivery_id,
+                task.event_id,
+                task.order_id,
+                task.shipment_id,
+                task.channel,
+                task.attempt_count,
+                task.reclaimed,
+                provider_id,
+            )
+            return "sent"
+        return "stale"
 
     def run_loop(
         self,

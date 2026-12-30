@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import settings
+from app.logging_config import build_request_id_headers
 
 
 class UsersServiceUnavailableError(Exception):
@@ -52,7 +53,7 @@ class UsersClient:
         self.transport = transport
 
     def _headers(self) -> dict[str, str]:
-        headers = {}
+        headers = dict(build_request_id_headers())
         if self.internal_token:
             headers["X-Internal-Token"] = self.internal_token
         return headers
@@ -101,7 +102,7 @@ class UsersClient:
     ) -> httpx.Response:
         """Проксира публична заявка (регистрация, вход, профил и др.) към Users сервиса."""
         url = f"{self.base_url}{path}"
-        req_headers = {}
+        req_headers = dict(build_request_id_headers())
         if headers:
             for k, v in headers.items():
                 if k.lower() not in ("host", "content-length"):

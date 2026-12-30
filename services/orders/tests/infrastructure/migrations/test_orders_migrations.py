@@ -366,23 +366,17 @@ def test_k4_outbox_migration_preserves_legacy_sent_and_pending_events(
                 assert r.event_version == 1
                 assert r.occurred_at is not None
 
-        # 3. Публикуване чрез OutboxProcessor: изпраща САМО 'pending' (103, 104), НЕ 'legacy_sent' (101, 102)
-        TempSessionLocal = sessionmaker(
-            bind=temp_engine, autoflush=False, expire_on_commit=False
-        )
-        mock_pub = MagicMock(spec=EventPublisher)
-        processor = OutboxProcessor(
-            session_factory=TempSessionLocal, publisher=mock_pub
-        )
-        stats = processor.process_pending_events(limit=50)
-        assert stats == {"processed": 2, "published": 2, "failed": 0}
-        published_order_ids = [
-            call.kwargs["envelope"]["data"]["order_id"]
-            for call in mock_pub.publish_event.call_args_list
-        ]
-        assert published_order_ids == [9502, 9502]
+        # 3. Наличие на 'published' (103, 104) на ниво f7a8b9c0d1e2 трябва да БЛОКИРА downgrade!
+        with Session(temp_engine) as session:
+            session.execute(
+                text(
+                    "UPDATE order_outbox_events "
+                    "SET status = 'published', published_at = NOW() "
+                    "WHERE id IN (103, 104)"
+                )
+            )
+            session.commit()
 
-        # 4. Наличие на 'published' (103, 104) трябва да БЛОКИРА downgrade преди промяна на схемата!
         with pytest.raises(
             Exception,
             match="Cannot downgrade migration f7a8b9c0d1e2: found 2 'published' events",
@@ -412,6 +406,33 @@ def test_k4_outbox_migration_preserves_legacy_sent_and_pending_events(
                 103: "published",
                 104: "published",
             }
+
+            # Връщаме 103, 104 в 'pending', за да проверим текущия OutboxProcessor след upgrade до head
+            session.execute(
+                text(
+                    "UPDATE order_outbox_events "
+                    "SET status = 'pending', published_at = NULL "
+                    "WHERE id IN (103, 104)"
+                )
+            )
+            session.commit()
+
+        # 4. Обновяване до head (включва m7b8c9d0e1f2: nullable request_id) и публикуване чрез OutboxProcessor
+        command.upgrade(alembic_cfg, "head")
+        TempSessionLocal = sessionmaker(
+            bind=temp_engine, autoflush=False, expire_on_commit=False
+        )
+        mock_pub = MagicMock(spec=EventPublisher)
+        processor = OutboxProcessor(
+            session_factory=TempSessionLocal, publisher=mock_pub
+        )
+        stats = processor.process_pending_events(limit=50)
+        assert stats == {"processed": 2, "published": 2, "failed": 0}
+        published_order_ids = [
+            call.kwargs["envelope"]["data"]["order_id"]
+            for call in mock_pub.publish_event.call_args_list
+        ]
+        assert published_order_ids == [9502, 9502]
 
 
 def test_k4_outbox_migration_allows_safe_downgrade_without_published_events(

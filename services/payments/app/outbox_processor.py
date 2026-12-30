@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.logging_config import request_id_context
 from app.publisher import EventPublisher, RabbitMQEventPublisher
 from app.repository import PaymentRepository
 
@@ -37,6 +38,7 @@ class OutboxProcessor:
                 datetime.datetime,
                 int,
                 int | None,
+                str | None,
                 dict[str, Any],
             ]
         ] = []
@@ -54,6 +56,7 @@ class OutboxProcessor:
                         ev.occurred_at,
                         ev.order_id,
                         ev.payment_attempt_id,
+                        ev.request_id,
                         dict(ev.payload),
                     )
                 )
@@ -68,59 +71,61 @@ class OutboxProcessor:
             occurred_at,
             order_id,
             payment_attempt_id,
+            ev_request_id,
             payload,
         ) in events_data:
-            envelope = {
-                "event_id": event_id,
-                "event_type": event_type,
-                "event_version": event_version,
-                "occurred_at": occurred_at.isoformat(),
-                "producer": "payments",
-                "data": payload,
-            }
+            with request_id_context(ev_request_id):
+                envelope = {
+                    "event_id": event_id,
+                    "event_type": event_type,
+                    "event_version": event_version,
+                    "occurred_at": occurred_at.isoformat(),
+                    "producer": "payments",
+                    "data": payload,
+                }
 
-            try:
-                self._publisher.publish_event(
-                    routing_key=event_type,
-                    envelope=envelope,
-                )
-            except Exception as exc:  # noqa: BLE001
-                err_msg = f"{type(exc).__name__}: {exc}"[:1000]
-                logger.warning(
-                    "Failed to publish payment outbox event event_id=%s event_type=%s order_id=%s payment_attempt_id=%s error=%s",
-                    event_id,
-                    event_type,
-                    order_id,
-                    payment_attempt_id,
-                    err_msg,
-                )
+                try:
+                    self._publisher.publish_event(
+                        routing_key=event_type,
+                        envelope=envelope,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = f"{type(exc).__name__}: {exc}"[:1000]
+                    logger.warning(
+                        "Failed to publish payment outbox event event_id=%s event_type=%s order_id=%s payment_attempt_id=%s error=%s",
+                        event_id,
+                        event_type,
+                        order_id,
+                        payment_attempt_id,
+                        err_msg,
+                    )
+                    with self._session_factory() as session:
+                        repo = PaymentRepository(session)
+                        event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                        if event and event.status == "pending":
+                            event.retry_count += 1
+                            event.last_error = err_msg
+                            session.commit()
+                    stats["failed"] += 1
+                    continue
+
+                now = datetime.datetime.now(datetime.UTC)
                 with self._session_factory() as session:
                     repo = PaymentRepository(session)
                     event = repo.get_outbox_event_by_id_for_update(outbox_id)
                     if event and event.status == "pending":
-                        event.retry_count += 1
-                        event.last_error = err_msg
+                        event.status = "published"
+                        event.published_at = now
+                        event.processed_at = now
+                        event.last_error = None
                         session.commit()
-                stats["failed"] += 1
-                continue
-
-            now = datetime.datetime.now(datetime.UTC)
-            with self._session_factory() as session:
-                repo = PaymentRepository(session)
-                event = repo.get_outbox_event_by_id_for_update(outbox_id)
-                if event and event.status == "pending":
-                    event.status = "published"
-                    event.published_at = now
-                    event.processed_at = now
-                    event.last_error = None
-                    session.commit()
-            logger.info(
-                "Published payment outbox event event_id=%s event_type=%s order_id=%s payment_attempt_id=%s",
-                event_id,
-                event_type,
-                order_id,
-                payment_attempt_id,
-            )
-            stats["published"] += 1
+                logger.info(
+                    "Published payment outbox event event_id=%s event_type=%s order_id=%s payment_attempt_id=%s",
+                    event_id,
+                    event_type,
+                    order_id,
+                    payment_attempt_id,
+                )
+                stats["published"] += 1
 
         return stats

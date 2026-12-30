@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 import httpx
 
 from app.config import settings
+from app.logging_config import build_request_id_headers
 
 
 class PaymentGatewayError(Exception):
@@ -118,7 +119,7 @@ class HttpPaymentsClient:
             raise PaymentsNotConfigured(
                 "PAYMENTS_INTERNAL_AUTH_TOKEN не е конфигуриран"
             )
-        return {"X-Internal-Token": self.internal_token}
+        return {"X-Internal-Token": self.internal_token, **build_request_id_headers()}
 
     def create_checkout_session(
         self,

@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.logging_config import request_id_context
 from app.modules.cart.client import CartClient
 from app.modules.cart.dependencies import resolve_cart_client
 from app.modules.catalog.client import CatalogClient
@@ -68,6 +69,7 @@ class OutboxProcessor:
                 datetime.datetime,
                 int,
                 int | None,
+                str | None,
                 dict[str, Any],
             ]
         ] = []
@@ -85,6 +87,7 @@ class OutboxProcessor:
                         ev.occurred_at,
                         ev.order_id,
                         ev.shipment_id,
+                        ev.request_id,
                         dict(ev.payload),
                     )
                 )
@@ -103,106 +106,53 @@ class OutboxProcessor:
             occurred_at,
             order_id,
             shipment_id,
+            ev_request_id,
             payload,
         ) in events_data:
-            if event_type == "order.cart_clear":
-                try:
-                    if self._cart_client:
-                        self._cart_client.clear_purchased(
-                            user_id=payload["user_id"],
-                            items=payload.get("items"),
-                            order_id=payload.get("order_id"),
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    safe_error = _sanitize_error_message(exc, payload)
-                    logger.warning(
-                        "Failed to clear cart for outbox event event_id=%s order_id=%s error=%s",
-                        event_id,
-                        order_id,
-                        safe_error,
-                    )
-                    with self._session_factory() as session:
-                        repo = OrderRepository(session)
-                        event = repo.get_outbox_event_by_id_for_update(outbox_id)
-                        if event and event.status == "pending":
-                            event.retry_count += 1
-                            event.last_error = safe_error
-                            session.commit()
-                    stats["failed"] += 1
-                    continue
-
-                now = datetime.datetime.now(datetime.UTC)
-                with self._session_factory() as session:
-                    repo = OrderRepository(session)
-                    event = repo.get_outbox_event_by_id_for_update(outbox_id)
-                    if event and event.status == "pending":
-                        event.status = "published"
-                        event.published_at = now
-                        event.processed_at = now
-                        event.last_error = None
-                        session.commit()
-                stats["published"] += 1
-                continue
-
-            if event_type == "order.stock_release":
-                try:
-                    if self._catalog_client:
-                        self._catalog_client.release_stock(
-                            order_id=payload["order_id"],
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    safe_error = _sanitize_error_message(exc, payload)
-                    logger.warning(
-                        "Failed to release stock for outbox event event_id=%s order_id=%s error=%s",
-                        event_id,
-                        order_id,
-                        safe_error,
-                    )
-                    with self._session_factory() as session:
-                        repo = OrderRepository(session)
-                        event = repo.get_outbox_event_by_id_for_update(outbox_id)
-                        if event and event.status == "pending":
-                            event.retry_count += 1
-                            event.last_error = safe_error
-                            session.commit()
-                    stats["failed"] += 1
-                    continue
-
-                now = datetime.datetime.now(datetime.UTC)
-                with self._session_factory() as session:
-                    repo = OrderRepository(session)
-                    event = repo.get_outbox_event_by_id_for_update(outbox_id)
-                    if event and event.status == "pending":
-                        event.status = "published"
-                        event.published_at = now
-                        event.processed_at = now
-                        event.last_error = None
-                        session.commit()
-                stats["published"] += 1
-                continue
-
-            envelope = {
-                "event_id": event_id,
-                "event_type": event_type,
-                "event_version": event_version,
-                "occurred_at": occurred_at.isoformat(),
-                "producer": "orders",
-                "data": payload,
-            }
-
-            try:
-                self._publisher.publish_event(
-                    routing_key=event_type,
-                    envelope=envelope,
+            with request_id_context(ev_request_id):
+                ok = self._process_single_event(
+                    outbox_id=outbox_id,
+                    event_id=event_id,
+                    event_type=event_type,
+                    event_version=event_version,
+                    occurred_at=occurred_at,
+                    order_id=order_id,
+                    shipment_id=shipment_id,
+                    payload=payload,
                 )
+                if ok:
+                    stats["published"] += 1
+                else:
+                    stats["failed"] += 1
+
+        return stats
+
+    def _process_single_event(
+        self,
+        *,
+        outbox_id: int,
+        event_id: str,
+        event_type: str,
+        event_version: int,
+        occurred_at: datetime.datetime,
+        order_id: int,
+        shipment_id: int | None,
+        payload: dict[str, Any],
+    ) -> bool:
+        if event_type == "order.cart_clear":
+            try:
+                if self._cart_client:
+                    self._cart_client.clear_purchased(
+                        user_id=payload["user_id"],
+                        items=payload.get("items"),
+                        order_id=payload.get("order_id"),
+                    )
             except Exception as exc:  # noqa: BLE001
                 safe_error = _sanitize_error_message(exc, payload)
                 logger.warning(
-                    "Failed to publish outbox event event_id=%s event_type=%s order_id=%s shipment_id=%s error=%s",
+                    "Failed to clear cart for outbox event event_id=%s order_id=%s error=%s",
                     event_id,
-                    event_type,
                     order_id,
-                    shipment_id,
                     safe_error,
                 )
                 with self._session_factory() as session:
@@ -212,8 +162,7 @@ class OutboxProcessor:
                         event.retry_count += 1
                         event.last_error = safe_error
                         session.commit()
-                stats["failed"] += 1
-                continue
+                return False
 
             now = datetime.datetime.now(datetime.UTC)
             with self._session_factory() as session:
@@ -226,12 +175,100 @@ class OutboxProcessor:
                     event.last_error = None
                     session.commit()
             logger.info(
-                "Published outbox event event_id=%s event_type=%s order_id=%s shipment_id=%s",
+                "Cleared cart for outbox event event_id=%s order_id=%s",
+                event_id,
+                order_id,
+            )
+            return True
+
+        if event_type == "order.stock_release":
+            try:
+                if self._catalog_client:
+                    self._catalog_client.release_stock(
+                        order_id=payload["order_id"],
+                    )
+            except Exception as exc:  # noqa: BLE001
+                safe_error = _sanitize_error_message(exc, payload)
+                logger.warning(
+                    "Failed to release stock for outbox event event_id=%s order_id=%s error=%s",
+                    event_id,
+                    order_id,
+                    safe_error,
+                )
+                with self._session_factory() as session:
+                    repo = OrderRepository(session)
+                    event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                    if event and event.status == "pending":
+                        event.retry_count += 1
+                        event.last_error = safe_error
+                        session.commit()
+                return False
+
+            now = datetime.datetime.now(datetime.UTC)
+            with self._session_factory() as session:
+                repo = OrderRepository(session)
+                event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                if event and event.status == "pending":
+                    event.status = "published"
+                    event.published_at = now
+                    event.processed_at = now
+                    event.last_error = None
+                    session.commit()
+            logger.info(
+                "Released stock for outbox event event_id=%s order_id=%s",
+                event_id,
+                order_id,
+            )
+            return True
+
+        envelope = {
+            "event_id": event_id,
+            "event_type": event_type,
+            "event_version": event_version,
+            "occurred_at": occurred_at.isoformat(),
+            "producer": "orders",
+            "data": payload,
+        }
+
+        try:
+            self._publisher.publish_event(
+                routing_key=event_type,
+                envelope=envelope,
+            )
+        except Exception as exc:  # noqa: BLE001
+            safe_error = _sanitize_error_message(exc, payload)
+            logger.warning(
+                "Failed to publish outbox event event_id=%s event_type=%s order_id=%s shipment_id=%s error=%s",
                 event_id,
                 event_type,
                 order_id,
                 shipment_id,
+                safe_error,
             )
-            stats["published"] += 1
+            with self._session_factory() as session:
+                repo = OrderRepository(session)
+                event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                if event and event.status == "pending":
+                    event.retry_count += 1
+                    event.last_error = safe_error
+                    session.commit()
+            return False
 
-        return stats
+        now = datetime.datetime.now(datetime.UTC)
+        with self._session_factory() as session:
+            repo = OrderRepository(session)
+            event = repo.get_outbox_event_by_id_for_update(outbox_id)
+            if event and event.status == "pending":
+                event.status = "published"
+                event.published_at = now
+                event.processed_at = now
+                event.last_error = None
+                session.commit()
+        logger.info(
+            "Published outbox event event_id=%s event_type=%s order_id=%s shipment_id=%s",
+            event_id,
+            event_type,
+            order_id,
+            shipment_id,
+        )
+        return True

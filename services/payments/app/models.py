@@ -259,6 +259,11 @@ class PaymentOutboxEvent(Base):
         default=1,
         server_default=text("1"),
     )
+    request_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+    )
     payment_attempt_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     order_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(100), nullable=False)

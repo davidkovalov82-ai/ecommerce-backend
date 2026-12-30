@@ -36,6 +36,11 @@ class InboxEvent(Base):
     event_version: Mapped[int] = mapped_column(Integer, nullable=False)
     order_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     shipment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    request_id: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+    )
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     occurred_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.contracts import EventContractError, ValidatedEvent, parse_and_validate_event
+from app.logging_config import extract_request_id_from_headers, request_id_context
 from app.repository import NotificationRepository
 
 logger = logging.getLogger(__name__)
@@ -159,10 +160,22 @@ class RabbitMQEventConsumer:
         self,
         channel: Any,
         method: Any,
-        _properties: Any,
+        properties: Any,
         body: bytes,
     ) -> bool:
         """Обработва единично AMQP съобщение: валидира -> DB commit -> basic_ack."""
+        incoming_request_id = extract_request_id_from_headers(
+            getattr(properties, "headers", None)
+        )
+        with request_id_context(incoming_request_id):
+            return self._handle_message_with_context(channel, method, body)
+
+    def _handle_message_with_context(
+        self,
+        channel: Any,
+        method: Any,
+        body: bytes,
+    ) -> bool:
         # 1. Стриктна валидация на контракта и версията; невалидните -> DLQ без повторение
         # Важно: не извеждаме в лога сурови event_id, event_type или event_version от невалидно съобщение
         try:
