@@ -13,6 +13,7 @@ from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH
 from app.logging_config import configure_logging
 from app.metrics import (
+    init_worker_metrics,
     resolve_worker_metrics_port,
     start_worker_metrics_server,
     stop_worker_metrics_server,
@@ -47,6 +48,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
+    init_worker_metrics("orders", "payment-consumer")
     metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9102))
     try:
         consumer.run(stop_event=stop_event)

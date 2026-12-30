@@ -70,10 +70,19 @@ groups:
           description: "Самое старое pending-событие в outbox сервиса {{ $labels.service }} ожидает {{ $value | humanizeDuration }} (порог 60 с). Инструкция: docs/monitoring.md#outboxstaleevents."
 
       - alert: WorkerStuck
-        expr: (time() - worker_last_success_timestamp_seconds) > 120
+        expr: (worker_last_success_timestamp_seconds > 0 and (time() - worker_last_success_timestamp_seconds) > 120) or (worker_last_success_timestamp_seconds == 0 and (time() - worker_start_timestamp_seconds) > 120)
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "Воркер {{ $labels.service }}/{{ $labels.worker }} завис"
-          description: "Последний успешный цикл воркера {{ $labels.service }}/{{ $labels.worker }} завершился {{ $value | humanizeDuration }} назад (порог 120 с). Инструкция: docs/monitoring.md#workerstuck."
+          description: "Воркер {{ $labels.service }}/{{ $labels.worker }} не завершал успешный цикл более 120 секунд (в том числе после старта). Инструкция: docs/monitoring.md#workerstuck."
+
+      - alert: NotificationDeliveryPermanentFailure
+        expr: sum by (channel) (increase(notification_deliveries_failed_total[15m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Окончательно неотправленные уведомления ({{ $labels.channel }})"
+          description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу {{ $labels.channel }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."

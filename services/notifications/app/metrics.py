@@ -22,6 +22,11 @@ WORKER_EVENTS_PROCESSED_TOTAL = Counter(
     "Total events processed by worker",
     ["service", "worker", "event_type", "result"],
 )
+WORKER_START_TIMESTAMP_SECONDS = Gauge(
+    "worker_start_timestamp_seconds",
+    "Unix timestamp when worker started",
+    ["service", "worker"],
+)
 WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS = Gauge(
     "worker_last_success_timestamp_seconds",
     "Unix timestamp of last successful worker cycle",
@@ -106,6 +111,21 @@ def stop_worker_metrics_server(server: ThreadingHTTPServer | None) -> None:
         server.server_close()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to stop worker metrics server cleanly: %s", exc)
+
+
+def init_worker_metrics(service: str, worker: str) -> None:
+    """Инициализирует стартовые метрики воркера, чтобы WorkerStuck видел зависание до первого цикла."""
+    try:
+        WORKER_START_TIMESTAMP_SECONDS.labels(service=service, worker=worker).set(
+            time.time()
+        )
+        WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS.labels(
+            service=service, worker=worker
+        ).set(0.0)
+        WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="success")
+        WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="error")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to initialize worker metrics: %s", exc)
 
 
 def record_worker_cycle(service: str, worker: str, *, success: bool) -> None:

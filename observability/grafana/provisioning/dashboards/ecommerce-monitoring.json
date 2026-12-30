@@ -331,6 +331,42 @@
         "defaults": { "unit": "bytes" },
         "overrides": []
       }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Notification Permanent Failures (15m)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 54 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (channel, reason) (increase(notification_deliveries_failed_total[15m]))",
+          "legendFormat": "{{channel}} ({{reason}})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Provider Auth Errors (SMTP / Twilio, 15m)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 54 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (channel, provider) (increase(notification_provider_auth_errors_total[15m]))",
+          "legendFormat": "{{channel}} ({{provider}})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": []
+      }
     }
   ]
 }

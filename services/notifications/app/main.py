@@ -15,6 +15,7 @@ from app.heartbeat import (
 )
 from app.logging_config import configure_logging
 from app.metrics import (
+    init_worker_metrics,
     resolve_worker_metrics_port,
     start_worker_metrics_server,
     stop_worker_metrics_server,
@@ -59,6 +60,10 @@ def run_service(
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
 
+    if not worker_only:
+        init_worker_metrics("notifications", "consumer")
+    if not consumer_only:
+        init_worker_metrics("notifications", "delivery-worker")
     metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9106))
     worker_thread: threading.Thread | None = None
     if not consumer_only and not worker_only:

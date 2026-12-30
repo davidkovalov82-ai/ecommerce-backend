@@ -141,3 +141,19 @@ def test_worker_cycle_timestamp_and_refresh_resilience() -> None:
         )._value.get()
         == 45.0
     )
+
+
+def test_init_worker_metrics_sets_cold_start_gauges() -> None:
+    metrics.init_worker_metrics("orders-cold-test", "outbox")
+    assert (
+        metrics.WORKER_START_TIMESTAMP_SECONDS.labels(
+            service="orders-cold-test", worker="outbox"
+        )._value.get()
+        > 0
+    )
+    assert (
+        metrics.WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS.labels(
+            service="orders-cold-test", worker="outbox"
+        )._value.get()
+        == 0.0
+    )
