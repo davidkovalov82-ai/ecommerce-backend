@@ -31,6 +31,7 @@ PostgreSQL (:5432)               ──► 6 изолированных БД и 
 > Смена паролей PostgreSQL и RabbitMQ в уже созданных volume: [docs/operations.md](docs/operations.md).
 > Централизованные логи, Loki/Alloy/Grafana, риск Docker socket и LogQL: [docs/logging.md](docs/logging.md).
 > Мониторинг, метрики Prometheus, дашборды Grafana, алерты Alertmanager и runbook: [docs/monitoring.md](docs/monitoring.md).
+> Уведомления (SMTP TLS/STARTTLS, Twilio, DLQ Catalog, `scripts/dlq_tool.py` и ручной smoke-тест): [docs/notifications.md](docs/notifications.md).
 
 ### Шесть независимых сервисов (`services/`)
 
@@ -41,7 +42,7 @@ PostgreSQL (:5432)               ──► 6 изолированных БД и 
 | **`services/cart`** | `8004 → 8004` | `cart` | Корзина покупателя (`GET /cart`, `PUT`/`DELETE /cart/items/{product_id}`), снимки корзины с версией каждой позиции и идемпотентная версионная очистка по `order_id` (`/internal/...`). |
 | **`services/orders`** | `8005 → 8000` | `commerce` / `commerce_app` | Оформление заказов (снимки товаров, цен и адреса доставки), идемпотентный checkout (`Idempotency-Key`), координация резервов/очистки корзины/оплаты/отмены, отправления продавцов (`/seller/shipments`), таблица расхождений `order_payment_discrepancies`. Фоновые процессы: `orders-outbox` (`scripts/process_outbox.py`), `orders-payment-consumer` (`scripts/consume_payment_events.py`), сверка `scripts/reconcile_orders.py`. |
 | **`services/payments`** | `8001 → 8001` | `payments` | Интеграция со Stripe SDK, создание Checkout Session (`/internal/payments/checkout-sessions`), отмена/истечение сессий, **единственный** приёмник `POST /webhooks/stripe`. Только этот сервис хранит `STRIPE_SECRET_KEY` и `STRIPE_WEBHOOK_SECRET`. Фоновые процессы: `payments-outbox` (`scripts/process_outbox.py`), сверка `scripts/reconcile_payments.py`. |
-| **`services/notifications`** | *(без HTTP API)* | `notifications` | Консьюмер событий из RabbitMQ (`order.paid`, `shipment.shipped`), дедупликация, доставка по независимым каналам **Email** (SMTP/Mailpit) и **SMS** (адаптер провайдера) с ретраями и DLQ. |
+| **`services/notifications`** | *(без HTTP API)* | `notifications` | Консьюмер событий из RabbitMQ (`order.paid`, `shipment.shipped`), дедупликация, доставка по независимым каналам **Email** (SMTP/Mailpit с поддержкой TLS/STARTTLS и SMTP AUTH) и **SMS** (Twilio с разделением временных и постоянных ошибок), ретраи, DLQ и инструмент `scripts/dlq_tool.py`. |
 
 ### Ключевые механизмы безопасности и надёжности
 

@@ -48,6 +48,10 @@ Prometheus (prom/prometheus:v3.2.1, хранение 7 дней в prometheus_da
 - `worker_cycles_total{service, worker, status}` (`success` / `error`);
 - `worker_events_processed_total{service, worker, event_type, result}`;
 - `worker_last_success_timestamp_seconds{service, worker}`;
+- `worker_start_timestamp_seconds{service, worker}` (момент старта процесса — позволяет `WorkerStuck` ловить зависшие воркеры, не завершившие ни одного цикла);
+- для `notifications` дополнительно:
+  - `notification_deliveries_failed_total{channel, reason}` — счётчик окончательно неудачных доставок (`auth_error`, `tls_error`, `permanent_smtp_error`, `invalid_recipient`, `config_error`, `invalid_input`, `permanent_error`, `max_attempts_exhausted`);
+  - `notification_provider_auth_errors_total{channel, provider}` — счётчик ошибок авторизации у провайдеров (`smtp`, `twilio`);
 - для outbox (`orders`, `payments`, `users`):
   - `outbox_pending_events{service}` — число ожидающих событий;
   - `outbox_oldest_pending_age_seconds{service}` — возраст самого старого ожидающего события.
@@ -135,7 +139,7 @@ Prometheus обнаруживает обе реплики автоматичес
   1. Открыть RabbitMQ Management (`http://127.0.0.1:15672`) → `Queues` и посмотреть содержимое очереди `<queue>` (не удаляйте сообщения до разбора).
   2. Найти в логах соответствующие записи с `Dead-lettering` или `request_id` (`{level="WARNING"} |= "Dead-lettering"`).
   3. Определить причину: нарушение контракта/версии события, `DataError` в БД или некорректные входные данные.
-  4. После исправления причины переотправить сообщения из DLQ в основную очередь (отдельный инструмент планируется на Этапе 5).
+  4. После исправления причины переотправить сообщения из DLQ с помощью `scripts/dlq_tool.py` (см. [docs/notifications.md](notifications.md#инструмент-разбора-и-переотправки-dlq-scriptsdlq_toolpy)). Сначала запустите команду в режиме просмотра без `--replay`, затем переотправьте с явным `--replay --limit N`.
 
 ### `OutboxStaleEvents`
 - **Условие:** `outbox_oldest_pending_age_seconds > 60` в течение `2m` (`severity: warning`).
@@ -146,16 +150,25 @@ Prometheus обнаруживает обе реплики автоматичес
   4. Для `orders-outbox` также проверить доступность внутренних HTTP-эндпоинтов `cart` и `catalog` (события `order.cart_clear`, `order.stock_release`).
 
 ### `WorkerStuck`
-- **Условие:** `time() - worker_last_success_timestamp_seconds > 120` в течение `2m` (`severity: critical`).
+- **Условие:** `(worker_last_success_timestamp_seconds > 0 and (time() - worker_last_success_timestamp_seconds) > 120) or (worker_last_success_timestamp_seconds == 0 and (time() - worker_start_timestamp_seconds) > 120)` в течение `2m` (`severity: critical`). Ветка `worker_last_success_timestamp_seconds == 0` гарантирует срабатывание и у воркера, который ни разу не завершил успешный цикл после старта.
 - **Что проверить:**
   1. Статус и healthcheck контейнера воркера: `docker compose ps <worker>`.
   2. Логи воркера: `docker compose logs --tail=100 <worker>` — повторяющиеся ошибки подключения к БД или RabbitMQ.
   3. Проверить свежесть heartbeat-файла внутри контейнера и рост `worker_cycles_total{status="error"}`.
   4. Если воркер завис без ошибок в логах, проверить зависшие I/O-вызовы (SMTP/SMS/HTTP) и перезапустить контейнер.
 
+### `NotificationDeliveryPermanentFailure`
+- **Условие:** `sum by (channel) (increase(notification_deliveries_failed_total[15m])) > 0` в течение `1m` (`severity: warning`).
+- **Что проверить:**
+  1. В Grafana открыть дашборд `Ecommerce Monitoring Overview` → панели `Notification Permanent Failures (15m)` и `Provider Auth Errors (SMTP / Twilio, 15m)`, чтобы увидеть канал (`email`/`sms`), причину (`auth_error`, `tls_error`, `permanent_smtp_error`, `invalid_recipient`, `max_attempts_exhausted`) и наличие ошибок авторизации провайдера.
+  2. В логах `notifications` (`{service="notifications"} |= "Delivery failed"` или `level="ERROR"`) проверить `error_kind`, `order_id`, `event_id` и код ответа провайдера (секреты и контакты редактируются).
+  3. При `auth_error` или `tls_error` проверить `SMTP_SECURITY`, `SMTP_USERNAME`/`SMTP_PASSWORD`, срок действия CA/сертификата либо `SMS_ACCOUNT_SID`/`SMS_AUTH_TOKEN` (см. [docs/notifications.md](notifications.md)).
+  4. При `invalid_recipient` / `permanent_smtp_error` убедиться, что адрес/номер клиента валиден, и не повторять отправку вслепую.
+  5. При `max_attempts_exhausted` проверить доступность SMTP/Twilio и логи предыдущих попыток.
+
 ## Проверки
 
-Проверка конфигурации Prometheus, правил алертов и Alertmanager:
+Проверка конфигурации Prometheus, правил алертов, unit-тестов правил (`promtool test rules`) и Alertmanager:
 
 ```bash
 docker run --rm \
@@ -166,6 +179,11 @@ docker run --rm \
 docker run --rm \
   -v "$(pwd)/observability/prometheus/rules:/etc/prometheus/rules:ro" \
   --entrypoint /bin/promtool prom/prometheus:v3.2.1 check rules /etc/prometheus/rules/alerts.yml
+
+docker run --rm \
+  -v "$(pwd)/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+  -v "$(pwd)/observability/prometheus/tests:/etc/prometheus/tests:ro" \
+  --entrypoint /bin/promtool prom/prometheus:v3.2.1 test rules /etc/prometheus/tests/alerts_test.yml
 
 docker run --rm \
   -v "$(pwd)/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
