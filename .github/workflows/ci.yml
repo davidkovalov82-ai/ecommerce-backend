@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -487,10 +488,32 @@ jobs:
       - name: Run users tests
         run: uv run --locked pytest -q
 
-  k4-e2e-checks:
-    name: k4-e2e-checks
+  e2e-checks:
+    name: e2e (${{ matrix.suite }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: shop
+            deps_dir: services/orders
+            timeout: 20
+          - suite: gateway
+            deps_dir: services/orders
+            timeout: 20
+          - suite: logging
+            deps_dir: services/orders
+            timeout: 25
+          - suite: users
+            deps_dir: services/orders
+            timeout: 20
+          - suite: k4
+            deps_dir: services/notifications
+            timeout: 20
+          - suite: k5
+            deps_dir: services/orders
+            timeout: 20
 
     steps:
       - name: Checkout repository
@@ -504,177 +527,9 @@ jobs:
       - name: Install Python
         run: uv python install 3.13
 
-      - name: Install locked notifications dependencies for E2E runner
-        working-directory: services/notifications
+      - name: Install locked dependencies for E2E runner
+        working-directory: ${{ matrix.deps_dir }}
         run: uv sync --locked --dev --python 3.13
 
-      - name: Run isolated K4 E2E suite from repository root
-        run: make test-k4-e2e
-
-  k5-e2e-checks:
-    name: k5-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for K5 E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated K5 E2E suite from repository root
-        run: make test-k5-e2e
-
-  users-e2e-checks:
-    name: users-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Users E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Users E2E suite from repository root
-        run: make test-users-e2e
-
-  orders-e2e-checks:
-    name: orders-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Orders E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Orders E2E suite from repository root
-        run: make test-orders-e2e
-
-  catalog-e2e-checks:
-    name: catalog-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Catalog E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Catalog E2E suite from repository root
-        run: make test-catalog-e2e
-
-  cart-e2e-checks:
-    name: cart-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Cart E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Cart E2E suite from repository root
-        run: make test-cart-e2e
-
-  gateway-e2e-checks:
-    name: gateway-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Gateway E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Gateway E2E suite from repository root
-        run: make test-gateway-e2e
-
-  logging-e2e-checks:
-    name: logging-e2e-checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          version: "0.13.6"
-
-      - name: Install Python
-        run: uv python install 3.13
-
-      - name: Install locked orders dependencies for Logging E2E runner
-        working-directory: services/orders
-        run: uv sync --locked --dev --python 3.13
-
-      - name: Run isolated Logging E2E suite from repository root
-        run: make test-logging-e2e
+      - name: Run isolated E2E suite (${{ matrix.suite }})
+        run: bash scripts/run_e2e.sh ${{ matrix.suite }}
