@@ -140,6 +140,8 @@ services:
       CART_APP_USER: ${CART_DB_USER:-cart}
       CART_APP_PASSWORD: ${CART_DB_PASSWORD:?Set CART_DB_PASSWORD in .env}
       CART_DB_NAME: cart
+      PG_EXPORTER_USER: ${POSTGRES_EXPORTER_USER:-postgres_exporter}
+      PG_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:-}
     restart: "no"
     volumes:
       - ./scripts/postgres_db_init.sh:/usr/local/bin/postgres_db_init.sh:ro
@@ -161,6 +163,8 @@ services:
       retries: 10
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
+      - ./observability/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./observability/rabbitmq/20-prometheus.conf:/etc/rabbitmq/conf.d/20-prometheus.conf:ro
 
   mailpit:
     image: axllent/mailpit:latest

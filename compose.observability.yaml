@@ -4,11 +4,35 @@ x-obs-logging: &obs-logging
     max-size: "10m"
     max-file: "3"
 
+x-obs-common: &obs-common
+  restart: unless-stopped
+  logging: *obs-logging
+
 services:
+  db-init:
+    environment:
+      PG_EXPORTER_USER: ${POSTGRES_EXPORTER_USER:-postgres_exporter}
+      PG_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?Set POSTGRES_EXPORTER_PASSWORD in .env}
+
+  postgres-exporter:
+    <<: *obs-common
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_URI: db:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_EXPORTER_USER:-postgres_exporter}
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD:?Set POSTGRES_EXPORTER_PASSWORD in .env}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9187/ >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   loki:
+    <<: *obs-common
     image: grafana/loki:3.4.2
-    restart: unless-stopped
-    logging: *obs-logging
     command: ["-config.file=/etc/loki/local-config.yaml"]
     volumes:
       - ./observability/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
@@ -20,9 +44,8 @@ services:
       retries: 15
 
   alloy:
+    <<: *obs-common
     image: grafana/alloy:v1.8.1
-    restart: unless-stopped
-    logging: *obs-logging
     environment:
       OBSERVABILITY_COMPOSE_PROJECT: ${OBSERVABILITY_COMPOSE_PROJECT:-commerce}
     command:
@@ -46,9 +69,8 @@ services:
       retries: 10
 
   grafana:
+    <<: *obs-common
     image: grafana/grafana:11.6.0
-    restart: unless-stopped
-    logging: *obs-logging
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
