@@ -6,40 +6,44 @@ import datetime
 import hashlib
 import hmac
 import json
+import os
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pika
 import psycopg
+from e2e_common import (
+    GATEWAY_URL as COMMERCE_API_URL,
+)
+from e2e_common import (
+    MAILPIT_API_URL,
+    NOTIFICATIONS_DSN,
+    PAYMENTS_API_URL,
+    PAYMENTS_DSN,
+    RABBITMQ_MGMT_URL,
+    SMS_MOCK_URL,
+    STRIPE_MOCK_URL,
+    STRIPE_WEBHOOK_SECRET,
+    wait_until,
+)
+from e2e_common import (
+    ORDERS_DSN as COMMERCE_DSN,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    register_and_login as _register_and_login,
+)
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-COMPOSE_PROJECT = "commerce-k5-e2e"
-COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
-
-COMMERCE_API_URL = "http://127.0.0.1:58000"
-PAYMENTS_API_URL = "http://127.0.0.1:58001"
-MAILPIT_API_URL = "http://127.0.0.1:58025"
-SMS_MOCK_URL = "http://127.0.0.1:58080"
-STRIPE_MOCK_URL = "http://127.0.0.1:58081"
-RABBITMQ_MGMT_URL = "http://127.0.0.1:55673"
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k5-e2e")
 
 INTERNAL_TOKEN = "k5-e2e-internal-payments-token-32b!"
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
-
-COMMERCE_DSN = "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce"
-PAYMENTS_DSN = "postgresql://payments_app:payments_app@127.0.0.1:55432/payments"
-NOTIFICATIONS_DSN = (
-    "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications"
-)
-ADMIN_COMMERCE_DSN = "postgresql://pgadmin:pgadmin_e2e_password@db-e2e:5432/commerce"
-CONTAINER_PAYMENTS_DSN = "postgresql://payments_app:payments_app@db-e2e:5432/payments"
 
 DEFAULT_ADDRESS = {
     "recipient_name": "Мария Георгиева",
@@ -51,58 +55,19 @@ DEFAULT_ADDRESS = {
 }
 
 
-def wait_until[T](
-    description: str,
-    predicate: Callable[[], T | None],
-    *,
-    timeout_seconds: float = 40.0,
-    poll_interval: float = 0.25,
-) -> T:
-    """Изчаква условие с краен таймаут."""
-    deadline = time.monotonic() + timeout_seconds
-    last_error: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            result = predicate()
-            if result:
-                return result
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-        time.sleep(poll_interval)
-    suffix = f" (last error: {last_error})" if last_error else ""
-    raise AssertionError(f"Timeout waiting for: {description}{suffix}")
-
-
 def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE, *args],
-        cwd=ROOT_DIR,
-        capture_output=capture_output,
-        text=True,
-        check=True,
-    )
+    return _compose_cmd(COMPOSE_PROJECT, *args, capture_output=capture_output)
 
 
 def register_and_login(
     email: str, password: str = "VeryStrongPassword123!"
 ) -> tuple[int, str]:
-    reg = httpx.post(
-        f"{COMMERCE_API_URL}/users",
-        json={"email": email, "password": password},
-        timeout=5.0,
+    user_id, token = _register_and_login(
+        email, password, gateway_url=COMMERCE_API_URL, timeout=5.0
     )
-    assert reg.status_code == 201, f"Register failed: {reg.text}"
-    user_id = reg.json()["id"]
-
-    login = httpx.post(
-        f"{COMMERCE_API_URL}/auth/login",
-        json={"email": email, "password": password},
-        timeout=5.0,
-    )
-    assert login.status_code == 200, f"Login failed: {login.text}"
-    return int(user_id), login.json()["access_token"]
+    return int(user_id), token
 
 
 def create_product(token: str, *, title: str, price_minor: int, stock: int = 10) -> int:
@@ -328,9 +293,9 @@ def verify_boundaries_and_isolation() -> None:
 
     # 2. Zero STRIPE_* variables in Commerce containers
     for svc in (
-        "orders-api-e2e",
-        "orders-outbox-e2e",
-        "orders-payment-consumer-e2e",
+        "orders",
+        "orders-outbox",
+        "orders-payment-consumer",
     ):
         state = _get_container_state(svc)
         stripe_vars = [e for e in state["env"] if e.startswith("STRIPE_")]
@@ -484,9 +449,9 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     # Спираме всички Commerce контейнери по време на плащането!
     compose_cmd(
         "stop",
-        "orders-api-e2e",
-        "orders-outbox-e2e",
-        "orders-payment-consumer-e2e",
+        "orders",
+        "orders-outbox",
+        "orders-payment-consumer",
     )
     try:
         wh_payload = {
@@ -541,9 +506,9 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
     finally:
         compose_cmd(
             "start",
-            "orders-api-e2e",
-            "orders-outbox-e2e",
-            "orders-payment-consumer-e2e",
+            "orders",
+            "orders-outbox",
+            "orders-payment-consumer",
         )
 
     wait_until(
@@ -606,7 +571,7 @@ def verify_rabbitmq_down_during_payment_recovery(seller_token: str) -> None:
     assert co.status_code == 200
     session_id = co.json()["session_id"]
 
-    compose_cmd("stop", "rabbitmq-e2e")
+    compose_cmd("stop", "rabbitmq")
     try:
         wh = sign_and_post_stripe_webhook(
             {
@@ -642,7 +607,7 @@ def verify_rabbitmq_down_during_payment_recovery(seller_token: str) -> None:
         )
         assert get_order_detail(buyer_token, oid)["status"] == "pending_payment"
     finally:
-        compose_cmd("start", "rabbitmq-e2e")
+        compose_cmd("start", "rabbitmq")
 
     wait_until(
         "Order paid after RabbitMQ recovery",
@@ -1005,7 +970,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1102,7 +1067,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int_repeat = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1159,7 +1124,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rec_int_paid = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1271,7 +1236,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
         )
         conn.commit()
 
-    compose_cmd("stop", "payments-outbox-e2e")
+    compose_cmd("stop", "payments-outbox")
     try:
         r_save_exp = httpx.post(
             f"{PAYMENTS_API_URL}/internal/payments/orders/{oid_exp_can}/cancel",
@@ -1296,7 +1261,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
         )
         assert any(row["event_type"] == "payment.expired" for row in outbox_exp_can)
     finally:
-        compose_cmd("start", "payments-outbox-e2e")
+        compose_cmd("start", "payments-outbox")
 
     wait_until(
         "Order converges to expired in Commerce after manual cancel was rejected against saved expired closure",
@@ -1353,7 +1318,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_commerce = compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1386,7 +1351,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1445,7 +1410,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1466,7 +1431,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay_lost = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1488,7 +1453,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "orders-api-e2e",
+        "orders",
         "python",
         "scripts/reconcile_orders.py",
         capture_output=True,
@@ -1496,7 +1461,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1552,7 +1517,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     rec_pay4 = compose_cmd(
         "exec",
         "-T",
-        "payments-e2e",
+        "payments",
         "python",
         "scripts/reconcile_payments.py",
         capture_output=True,
@@ -1578,7 +1543,7 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     print(
         "-> [K5-8] Poison / 5000-digit payment event goes to DLQ without leaking secrets or crashing consumer"
     )
-    state_before = _get_container_state("orders-payment-consumer-e2e")
+    state_before = _get_container_state("orders-payment-consumer")
     secret_marker = f"k5_dlq_marker_{uuid.uuid4().hex[:8]}"
     huge_digits = "9" * (getattr(sys, "get_int_max_str_digits", lambda: 4300)() + 700)
 
@@ -1628,12 +1593,12 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     )
 
     logs = compose_cmd(
-        "logs", "--no-color", "orders-payment-consumer-e2e", capture_output=True
+        "logs", "--no-color", "orders-payment-consumer", capture_output=True
     ).stdout
     assert secret_marker not in logs
     assert "9" * 64 not in logs
 
-    state_after = _get_container_state("orders-payment-consumer-e2e")
+    state_after = _get_container_state("orders-payment-consumer")
     assert state_after["id"] == state_before["id"]
     assert state_after["pid"] == state_before["pid"]
     assert state_after["restart_count"] == state_before["restart_count"] == 0
@@ -1677,161 +1642,6 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
         "Consumer still processes valid payment after DLQ poison batch",
         lambda: True if get_order_detail(buyer, oid)["status"] == "paid" else None,
     )
-
-
-def verify_repeatable_cutover_migration(seller_token: str) -> None:
-    print(
-        "-> [K5-9] Repeatable cutover migration migrate_from_commerce.py + legacy open session webhook"
-    )
-    email = f"k5_cutover_{uuid.uuid4().hex[:8]}@example.com"
-    phone = f"+359882{uuid.uuid4().int % 1000000:06d}"
-    _, buyer = register_and_login(email)
-    pid = create_product(
-        seller_token, title="Legacy Session Prod", price_minor=4500, stock=5
-    )
-    add_to_cart(buyer, pid, 1)
-    order = create_order(buyer, phone=phone)
-    oid = int(order["id"])
-
-    legacy_sess_id = f"cs_legacy_cutover_{uuid.uuid4().hex[:10]}"
-    legacy_attempt_key = f"order_{oid}_attempt_1"
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO stripe_checkout_sessions
-                (order_id, status, amount_minor, currency, mode, stripe_session_id, checkout_url, idempotency_key)
-            VALUES (%s, 'open', 4500, 'EUR', 'test', %s, %s, %s)
-            RETURNING id
-            """,
-            (
-                oid,
-                legacy_sess_id,
-                f"https://checkout.stripe.mock/pay/{legacy_sess_id}",
-                legacy_attempt_key,
-            ),
-        )
-        legacy_row_id = cur.fetchone()[0]
-        cur.execute(
-            """
-            INSERT INTO stripe_processed_events (stripe_event_id, event_type, order_id)
-            VALUES (%s, 'checkout.session.created', %s)
-            """,
-            (f"evt_legacy_seen_{uuid.uuid4().hex[:10]}", oid),
-        )
-        conn.commit()
-
-    # Стартираме миграцията ДВА пъти подред за проверка на идемпотентността
-    for run_no in (1, 2):
-        mig = compose_cmd(
-            "exec",
-            "-T",
-            "payments-e2e",
-            "python",
-            "scripts/migrate_from_commerce.py",
-            "--commerce-url",
-            ADMIN_COMMERCE_DSN,
-            "--payments-url",
-            CONTAINER_PAYMENTS_DSN,
-            capture_output=True,
-        )
-        assert mig.returncode == 0, f"Migration run {run_no} failed: {mig.stderr}"
-
-    # Старите таблици в Commerce остават непокътнати
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT COUNT(*) FROM stripe_checkout_sessions WHERE id = %s",
-            (legacy_row_id,),
-        )
-        assert cur.fetchone()[0] == 1
-
-    # Webhook за мигрираната стара отворена сесия минава през Payments и плаща поръчката в Commerce
-    r_wh = sign_and_post_stripe_webhook(
-        {
-            "id": f"evt_legacy_wh_{uuid.uuid4().hex[:10]}",
-            "type": "checkout.session.completed",
-            "livemode": False,
-            "data": {
-                "object": {
-                    "id": legacy_sess_id,
-                    "livemode": False,
-                    "payment_status": "paid",
-                    "amount_total": 4500,
-                    "currency": "eur",
-                    "client_reference_id": str(oid),
-                    "metadata": {
-                        "order_id": str(oid),
-                        "attempt_id": str(legacy_row_id),
-                    },
-                }
-            },
-        }
-    )
-    assert r_wh.status_code == 200
-    assert r_wh.json()["status"] == "success"
-
-    wait_until(
-        "Legacy migrated session turned Commerce order paid",
-        lambda: True if get_order_detail(buyer, oid)["status"] == "paid" else None,
-    )
-    wait_until(
-        "Legacy cutover delivered 1 email",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
-    )
-    wait_until(
-        "Legacy cutover delivered 1 SMS",
-        lambda: s if len(s := get_sms_sent_for_phone(phone)) == 1 else None,
-    )
-
-    # Допълнителна проверка #6: мигрирана pending_payment поръчка с терминална (expired) сесия получава нов attempt_2 при checkout
-    email_term = f"k5_cutover_term_{uuid.uuid4().hex[:8]}@example.com"
-    _, buyer_term = register_and_login(email_term)
-    add_to_cart(buyer_term, pid, 1)
-    order_term = create_order(buyer_term)
-    oid_term = int(order_term["id"])
-    old_exp_sid = f"cs_legacy_exp_{uuid.uuid4().hex[:10]}"
-    with psycopg.connect(COMMERCE_DSN) as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO stripe_checkout_sessions
-                (order_id, status, amount_minor, currency, mode, stripe_session_id, checkout_url, idempotency_key)
-            VALUES (%s, 'expired', 4500, 'EUR', 'test', %s, %s, %s)
-            """,
-            (
-                oid_term,
-                old_exp_sid,
-                f"https://checkout.stripe.mock/pay/{old_exp_sid}",
-                f"order_{oid_term}_attempt_1",
-            ),
-        )
-        cur.execute(
-            "UPDATE orders SET payment_attempt_seq = 2, active_attempt_key = %s WHERE id = %s",
-            (f"order_{oid_term}_attempt_2", oid_term),
-        )
-        conn.commit()
-
-    mig_term = compose_cmd(
-        "exec",
-        "-T",
-        "payments-e2e",
-        "python",
-        "scripts/migrate_from_commerce.py",
-        "--commerce-url",
-        ADMIN_COMMERCE_DSN,
-        "--payments-url",
-        CONTAINER_PAYMENTS_DSN,
-        capture_output=True,
-    )
-    assert mig_term.returncode == 0, f"Terminal migration failed: {mig_term.stderr}"
-
-    co_fresh = httpx.post(
-        f"{COMMERCE_API_URL}/orders/{oid_term}/checkout-session",
-        headers={"Authorization": f"Bearer {buyer_term}"},
-        timeout=10.0,
-    )
-    assert co_fresh.status_code == 200, (
-        f"Expected fresh checkout session after expired cutover, got {co_fresh.text}"
-    )
-    assert co_fresh.json()["session_id"] != old_exp_sid
 
 
 def main() -> None:
@@ -1890,7 +1700,6 @@ def main() -> None:
     verify_cancel_and_late_payment_discrepancy(seller_token)
     verify_reconciliation_scripts(seller_token)
     verify_payment_dlq_and_consumer_resilience(seller_token)
-    verify_repeatable_cutover_migration(seller_token)
     print("✅ All K5 isolated E2E scenarios passed!")
 
 

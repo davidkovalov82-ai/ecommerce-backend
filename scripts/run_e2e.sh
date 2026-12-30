@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="${HOME}/.local/bin:${PATH}"
+if [ -z "${DOCKER_CONFIG:-}" ] && [ ! -d "${HOME}/.docker/cli-plugins" ]; then
+  mkdir -p /tmp/docker/cli-plugins
+  ln -sf /Applications/Docker.app/Contents/Resources/cli-plugins/docker-compose /tmp/docker/cli-plugins/docker-compose 2>/dev/null || true
+  export DOCKER_CONFIG=/tmp/docker
+fi
+
+SUITE="${1:-}"
+case "${SUITE}" in
+  shop|gateway|logging|users|k4|k5)
+    ;;
+  *)
+    echo "Usage: $0 <shop|gateway|logging|users|k4|k5>" >&2
+    exit 2
+    ;;
+esac
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_NAME="commerce-${SUITE}-e2e"
+BASE_COMPOSE="${ROOT_DIR}/compose.yaml"
+E2E_COMPOSE="${ROOT_DIR}/compose.e2e.yaml"
+E2E_ENV="${ROOT_DIR}/e2e.env"
+
+COMPOSE_ARGS=(-p "${PROJECT_NAME}" --env-file "${E2E_ENV}" -f "${BASE_COMPOSE}" -f "${E2E_COMPOSE}")
+UV_DIR="${ROOT_DIR}/services/orders"
+VERIFY_SCRIPT="${ROOT_DIR}/scripts/${SUITE}_e2e_verify.py"
+LOG_SERVICES=()
+
+KEYS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_${PROJECT_NAME}_XXXXXX")"
+TLS_DIR=""
+TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
+TLS_HTTPS_PORT="58443"
+PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
+PROD_RL_PORT="58090"
+
+bash "${ROOT_DIR}/scripts/prepare_e2e_keys.sh" "${KEYS_DIR}"
+export USERS_E2E_JWT_PRIVATE_KEY_PATH="${KEYS_DIR}/jwt_private.pem"
+export USERS_E2E_JWT_PUBLIC_KEY_PATH="${KEYS_DIR}/jwt_public.pem"
+
+case "${SUITE}" in
+  shop)
+    LOG_SERVICES=(gateway orders orders-payment-consumer orders-outbox cart catalog payments notifications)
+    ;;
+  gateway)
+    ALLOWED_ORIGIN="http://allowed.example.test"
+    TLS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_tls_${PROJECT_NAME}_XXXXXX")"
+    bash "${ROOT_DIR}/scripts/generate_gateway_tls_cert.sh" "${TLS_DIR}"
+    export GATEWAY_CORS_ALLOWED_ORIGINS="${ALLOWED_ORIGIN}"
+    LOG_SERVICES=(gateway)
+    ;;
+  logging)
+    OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"
+    COMPOSE_ARGS+=(-f "${OBS_COMPOSE}")
+    export OBSERVABILITY_COMPOSE_PROJECT="${PROJECT_NAME}"
+    export GRAFANA_PORT="53000"
+    export GRAFANA_ADMIN_USER="admin"
+    export GRAFANA_ADMIN_PASSWORD="e2e-grafana-secret-${RANDOM}-ok"
+    LOG_SERVICES=(loki alloy grafana)
+    ;;
+  users)
+    LOG_SERVICES=(users-outbox catalog-user-consumer)
+    ;;
+  k4)
+    UV_DIR="${ROOT_DIR}/services/notifications"
+    LOG_SERVICES=(notifications orders-outbox payments-outbox)
+    ;;
+  k5)
+    LOG_SERVICES=(payments payments-outbox orders orders-payment-consumer)
+    ;;
+esac
+
+cleanup() {
+  local exit_code=$?
+  if [ "${exit_code}" -ne 0 ]; then
+    echo "==> Failure detected (exit code: ${exit_code}). Dumping logs for ${SUITE}..."
+    if [ "${SUITE}" = "gateway" ]; then
+      docker logs "${TLS_CONTAINER_NAME}" 2>&1 || true
+      docker logs "${PROD_RL_CONTAINER_NAME}" 2>&1 || true
+    fi
+    for svc in "${LOG_SERVICES[@]}"; do
+      docker compose "${COMPOSE_ARGS[@]}" logs "${svc}" || true
+    done
+  fi
+  if [ "${SUITE}" = "gateway" ]; then
+    docker rm -f "${TLS_CONTAINER_NAME}" "${PROD_RL_CONTAINER_NAME}" >/dev/null 2>&1 || true
+  fi
+  echo "==> Cleaning up isolated ${SUITE} E2E stack (${PROJECT_NAME})..."
+  docker compose "${COMPOSE_ARGS[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}"
+}
+trap cleanup EXIT INT TERM
+
+cd "${ROOT_DIR}"
+
+echo "==> [1/2] Starting isolated ${SUITE} E2E stack (${PROJECT_NAME})..."
+docker compose "${COMPOSE_ARGS[@]}" up -d --build --wait
+
+if [ "${SUITE}" = "gateway" ]; then
+  echo "==> Starting temporary TLS gateway container (gateway/nginx.tls.conf)..."
+  docker run -d --name "${TLS_CONTAINER_NAME}" \
+    --network "${PROJECT_NAME}_default" \
+    -p "127.0.0.1:${TLS_HTTPS_PORT}:443" \
+    -e "GATEWAY_CORS_ALLOWED_ORIGINS=${ALLOWED_ORIGIN}" \
+    -v "${ROOT_DIR}/gateway/nginx.tls.conf:/etc/nginx/nginx.conf:ro" \
+    -v "${ROOT_DIR}/gateway/conf:/etc/nginx/gateway:ro" \
+    -v "${ROOT_DIR}/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+    -v "${TLS_DIR}:/etc/nginx/certs:ro" \
+    nginx:1.27.5-alpine >/dev/null
+
+  for _ in $(seq 1 30); do
+    if curl -fsS --cacert "${TLS_DIR}/localhost.crt" "https://127.0.0.1:${TLS_HTTPS_PORT}/gateway/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  echo "==> Starting temporary prod-config HTTP gateway container (gateway/nginx.conf)..."
+  docker run -d --name "${PROD_RL_CONTAINER_NAME}" \
+    --network "${PROJECT_NAME}_default" \
+    -p "127.0.0.1:${PROD_RL_PORT}:80" \
+    -e "GATEWAY_CORS_ALLOWED_ORIGINS=${ALLOWED_ORIGIN}" \
+    -v "${ROOT_DIR}/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
+    -v "${ROOT_DIR}/gateway/conf:/etc/nginx/gateway:ro" \
+    -v "${ROOT_DIR}/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+    nginx:1.27.5-alpine >/dev/null
+
+  for _ in $(seq 1 30); do
+    if curl -fsS "http://127.0.0.1:${PROD_RL_PORT}/gateway/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+fi
+
+echo "==> [2/2] Running ${SUITE} E2E verification..."
+(
+  cd "${UV_DIR}"
+  export COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
+  export COMPOSE_BASE_FILE="${BASE_COMPOSE}"
+  export COMPOSE_FILE="${E2E_COMPOSE}"
+  export COMPOSE_ENV_FILE="${E2E_ENV}"
+  if [ "${SUITE}" = "gateway" ]; then
+    export GATEWAY_URL="http://127.0.0.1:58000"
+    export GATEWAY_PROD_URL="http://127.0.0.1:${PROD_RL_PORT}"
+    export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"
+    export GATEWAY_TLS_CERT_PATH="${TLS_DIR}/localhost.crt"
+    export GATEWAY_ALLOWED_ORIGIN="${ALLOWED_ORIGIN}"
+  elif [ "${SUITE}" = "logging" ]; then
+    export GATEWAY_URL="http://127.0.0.1:58000"
+    export GRAFANA_URL="http://127.0.0.1:${GRAFANA_PORT}"
+    export MAILPIT_URL="http://127.0.0.1:58025"
+  fi
+  uv run --locked python "${VERIFY_SCRIPT}"
+)
+
+if [ "${SUITE}" = "users" ]; then
+  echo "==> Verifying Users restart preserves profile updates..."
+  TEST_USER_EMAIL=$(docker compose "${COMPOSE_ARGS[@]}" exec -T db psql -U users_app -d users -tAc \
+    "SELECT email FROM users ORDER BY id ASC LIMIT 1;")
+
+  if [ -n "${TEST_USER_EMAIL}" ]; then
+    docker compose "${COMPOSE_ARGS[@]}" exec -T db psql -U users_app -d users \
+      -c "UPDATE users SET display_name = 'Preserved Seller Profile' WHERE email = '${TEST_USER_EMAIL}';"
+
+    docker compose "${COMPOSE_ARGS[@]}" restart users
+
+    echo "    Waiting for Users service to become healthy after restart..."
+    USERS_CID=$(docker compose "${COMPOSE_ARGS[@]}" ps -q users)
+    until [ -n "${USERS_CID}" ] && [ "$(docker inspect --format='{{json .State.Health.Status}}' "${USERS_CID}" 2>/dev/null)" = '"healthy"' ]; do
+      sleep 1
+      USERS_CID=$(docker compose "${COMPOSE_ARGS[@]}" ps -q users)
+    done
+
+    UPDATED_NAME=$(docker compose "${COMPOSE_ARGS[@]}" exec -T db psql -U users_app -d users -tAc \
+      "SELECT display_name FROM users WHERE email = '${TEST_USER_EMAIL}';")
+
+    if [ "${UPDATED_NAME}" != "Preserved Seller Profile" ]; then
+      echo "ERROR: Profile change was overwritten after Users restart! Got: '${UPDATED_NAME}'"
+      exit 1
+    fi
+    echo "==> Profile preserved across Users restart ('${UPDATED_NAME}')."
+  fi
+fi
+
+echo "==> [DONE] ${SUITE} E2E suite completed successfully."

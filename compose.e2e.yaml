@@ -1,87 +1,50 @@
+# Надстройка для изолированного E2E-стенда:
+#   docker compose --env-file e2e.env -f compose.yaml -f compose.e2e.yaml up -d --build --wait
 name: commerce-e2e
 
+x-e2e-fast-api-hc: &e2e-fast-api-hc
+  interval: 2s
+  timeout: 5s
+  retries: 15
+
+x-e2e-fast-worker-hc: &e2e-fast-worker-hc
+  interval: 2s
+  timeout: 3s
+  retries: 15
+  start_period: 5s
+
 services:
-  db-e2e:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: pgadmin
-      POSTGRES_PASSWORD: pgadmin_e2e_password
-      POSTGRES_DB: postgres
-    ports:
+  db:
+    ports: !override
       - "127.0.0.1:55432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pgadmin -d postgres"]
       interval: 2s
       timeout: 3s
       retries: 15
-    volumes:
-      - postgres_e2e_data:/var/lib/postgresql/data
 
-  db-init-e2e:
-    image: postgres:17-alpine
-    depends_on:
-      db-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      POSTGRES_USER: pgadmin
-      POSTGRES_PASSWORD: pgadmin_e2e_password
-      POSTGRES_DB: postgres
-      COMMERCE_APP_USER: commerce_app
-      COMMERCE_APP_PASSWORD: commerce_app
-      COMMERCE_DB_NAME: commerce
-      NOTIF_APP_USER: notifications_app
-      NOTIF_APP_PASSWORD: notifications_app
-      NOTIF_DB_NAME: notifications
-      PAYMENTS_APP_USER: payments_app
-      PAYMENTS_APP_PASSWORD: payments_app
-      PAYMENTS_DB_NAME: payments
-      USERS_APP_USER: users_app
-      USERS_APP_PASSWORD: users_app
-      USERS_DB_NAME: users
-      CATALOG_APP_USER: catalog_app
-      CATALOG_APP_PASSWORD: catalog_app
-      CATALOG_DB_NAME: catalog
-      CART_APP_USER: cart_app
-      CART_APP_PASSWORD: cart_app
-      CART_DB_NAME: cart
-    restart: "no"
-    volumes:
-      - ./scripts/postgres_db_init.sh:/usr/local/bin/postgres_db_init.sh:ro
-    command: ["sh", "/usr/local/bin/postgres_db_init.sh"]
-
-  rabbitmq-e2e:
-    image: rabbitmq:4-management-alpine
-    environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
-    ports:
+  rabbitmq:
+    ports: !override
       - "127.0.0.1:55672:5672"
       - "127.0.0.1:55673:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 2s
       timeout: 5s
       retries: 20
-    volumes:
-      - rabbitmq_e2e_data:/var/lib/rabbitmq
 
-  mailpit-e2e:
-    image: axllent/mailpit:latest
-    ports:
+  mailpit:
+    ports: !override
       - "127.0.0.1:51025:1025"
       - "127.0.0.1:58025:8025"
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit_e2e_data:/data
     healthcheck:
-      test: ["CMD", "/mailpit", "readyz"]
       interval: 2s
       timeout: 3s
       retries: 10
-    volumes:
-      - mailpit_e2e_data:/data
-    environment:
-      MP_DATABASE: /data/mailpit.db
 
-  sms-mock-e2e:
+  sms-mock:
     image: python:3.13-slim
     volumes:
       - ./scripts/e2e_sms_mock.py:/app/e2e_sms_mock.py:ro
@@ -94,7 +57,7 @@ services:
       timeout: 3s
       retries: 10
 
-  stripe-mock-e2e:
+  stripe-mock:
     image: python:3.13-slim
     volumes:
       - ./scripts/e2e_stripe_mock.py:/app/e2e_stripe_mock.py:ro
@@ -107,576 +70,95 @@ services:
       timeout: 3s
       retries: 10
 
-  payments-migrations-e2e:
-    labels:
-      com.ecommerce.service: payments
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/payments
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: payments_app
-      DB_PASSWORD: payments_app
-      DB_NAME: payments
-    command: ["alembic", "upgrade", "head"]
-
-  notifications-migrations-e2e:
-    labels:
-      com.ecommerce.service: notifications
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/notifications
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: notifications_app
-      DB_PASSWORD: notifications_app
-      DB_NAME: notifications
-    command: ["alembic", "upgrade", "head"]
-
-  payments-e2e:
-    labels:
-      com.ecommerce.service: payments
-      com.ecommerce.component: api
-    build:
-      context: ./services/payments
-      dockerfile: Dockerfile
-    depends_on:
-      payments-migrations-e2e:
-        condition: service_completed_successfully
-      stripe-mock-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: payments_app
-      DB_PASSWORD: payments_app
-      DB_NAME: payments
-      PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
-      STRIPE_MODE: test
-      STRIPE_SECRET_KEY: sk_test_k5_e2e_mock_key_1234567890
-      STRIPE_WEBHOOK_SECRET: whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok
-      STRIPE_API_BASE: http://stripe-mock-e2e:8081
-      STRIPE_TIMEOUT_SECONDS: "2.0"
-      STRIPE_SUCCESS_URL: http://127.0.0.1:58000/orders/{order_id}?payment=success
-      STRIPE_CANCEL_URL: http://127.0.0.1:58000/orders/{order_id}?payment=cancelled
-    ports:
-      - "127.0.0.1:58001:8001"
-    networks:
-      default:
-        aliases:
-          - payments
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/ready', timeout=3)"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-
-  payments-outbox-e2e:
-    labels:
-      com.ecommerce.service: payments
-      com.ecommerce.component: outbox
-    build:
-      context: ./services/payments
-      dockerfile: Dockerfile
-    depends_on:
-      payments-migrations-e2e:
-        condition: service_completed_successfully
-      payments-e2e:
-        condition: service_healthy
-      rabbitmq-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: payments_app
-      DB_PASSWORD: payments_app
-      DB_NAME: payments
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-    command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
-
-  orders-migrations-e2e:
-    labels:
-      com.ecommerce.service: orders
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/orders
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: commerce_app
-      DB_PASSWORD: commerce_app
-      DB_NAME: commerce
-    command: sh -c "alembic upgrade head"
-
-  users-migrations-e2e:
-    labels:
-      com.ecommerce.service: users
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/users
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: users_app
-      DB_PASSWORD: users_app
-      DB_NAME: users
-    command: sh -c "alembic upgrade head"
-
-  catalog-migrations-e2e:
-    labels:
-      com.ecommerce.service: catalog
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/catalog
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: catalog_app
-      DB_PASSWORD: catalog_app
-      DB_NAME: catalog
-    command: sh -c "alembic upgrade head"
-
-  cart-migrations-e2e:
-    labels:
-      com.ecommerce.service: cart
-      com.ecommerce.component: migrations
-    build:
-      context: ./services/cart
-      dockerfile: Dockerfile
-    restart: "no"
-    depends_on:
-      db-init-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: cart_app
-      DB_PASSWORD: cart_app
-      DB_NAME: cart
-    command: sh -c "alembic upgrade head"
-
-  users-e2e:
-    labels:
-      com.ecommerce.service: users
-      com.ecommerce.component: api
-    build:
-      context: ./services/users
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      users-migrations-e2e:
-        condition: service_completed_successfully
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: users_app
-      DB_PASSWORD: users_app
-      DB_NAME: users
-      JWT_ALGORITHM: RS256
-      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: "15"
-      JWT_ISSUER: ecommerce-users
-      JWT_AUDIENCE: ecommerce
-      JWT_PRIVATE_KEY_PATH: jwt_private.pem
-      JWT_PUBLIC_KEY_PATH: jwt_public.pem
-      INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
-      SMTP_HOST: mailpit-e2e
-      SMTP_PORT: "1025"
-      SMTP_FROM: noreply@example.com
-    ports:
-      - "127.0.0.1:58002:8002"
-    volumes:
-      - ${USERS_E2E_JWT_PRIVATE_KEY_PATH}:/app/jwt_private.pem:ro
-      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
-    networks:
-      default:
-        aliases:
-          - users
-    command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8002 --no-access-log"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health/ready', timeout=3)"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-
-  catalog-e2e:
-    labels:
-      com.ecommerce.service: catalog
-      com.ecommerce.component: api
-    build:
-      context: ./services/catalog
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      catalog-migrations-e2e:
-        condition: service_completed_successfully
-      users-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: catalog_app
-      DB_PASSWORD: catalog_app
-      DB_NAME: catalog
-      JWT_ALGORITHM: RS256
-      JWT_ISSUER: ecommerce-users
-      JWT_AUDIENCE: ecommerce
-      JWT_PUBLIC_KEY_PATH: jwt_public.pem
-      INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-      USERS_BASE_URL: http://users-e2e:8002
-      USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
-    ports:
-      - "127.0.0.1:58003:8003"
-    volumes:
-      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
-    networks:
-      default:
-        aliases:
-          - catalog
-    command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8003 --no-access-log"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health/ready', timeout=3)"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-
-  catalog-user-consumer-e2e:
-    labels:
-      com.ecommerce.service: catalog
-      com.ecommerce.component: user-consumer
-    build:
-      context: ./services/catalog
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      catalog-migrations-e2e:
-        condition: service_completed_successfully
-      catalog-e2e:
-        condition: service_healthy
-      rabbitmq-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: catalog_app
-      DB_PASSWORD: catalog_app
-      DB_NAME: catalog
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-    command: sh -c "python scripts/consume_user_events.py --daemon"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
-
-  cart-e2e:
-    labels:
-      com.ecommerce.service: cart
-      com.ecommerce.component: api
-    build:
-      context: ./services/cart
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    depends_on:
-      cart-migrations-e2e:
-        condition: service_completed_successfully
-      users-e2e:
-        condition: service_healthy
-      catalog-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: cart_app
-      DB_PASSWORD: cart_app
-      DB_NAME: cart
-      JWT_ALGORITHM: RS256
-      JWT_ISSUER: ecommerce-users
-      JWT_AUDIENCE: ecommerce
-      JWT_PUBLIC_KEY_PATH: jwt_public.pem
-      INTERNAL_AUTH_TOKEN: ecommerce-cart-internal-secret
-      USERS_BASE_URL: http://users-e2e:8002
-      USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
-      CATALOG_BASE_URL: http://catalog:8003
-      CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-    ports:
-      - "127.0.0.1:58004:8004"
-    volumes:
-      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
-    networks:
-      default:
-        aliases:
-          - cart
-    command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8004 --no-access-log"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health/ready', timeout=3)"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-
-  gateway-e2e:
-    labels:
-      com.ecommerce.service: gateway
-      com.ecommerce.component: nginx
-    image: nginx:1.27.5-alpine
-    restart: unless-stopped
-    environment:
-      NGINX_ENTRYPOINT_QUIET_LOGS: "1"
-      GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-}
-    ports:
+  gateway:
+    ports: !override
       - "127.0.0.1:58000:80"
-    volumes:
+    volumes: !override
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
       - ./gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/gateway/health"]
       interval: 2s
       timeout: 3s
       retries: 15
-    depends_on:
-      users-e2e:
-        condition: service_healthy
-      catalog-e2e:
-        condition: service_healthy
-      cart-e2e:
-        condition: service_healthy
-      orders-api-e2e:
-        condition: service_healthy
-      payments-e2e:
-        condition: service_healthy
 
-  orders-api-e2e:
-    labels:
-      com.ecommerce.service: orders
-      com.ecommerce.component: api
-    build:
-      context: ./services/orders
-      dockerfile: Dockerfile
-    depends_on:
-      orders-migrations-e2e:
-        condition: service_completed_successfully
-      users-e2e:
-        condition: service_healthy
-      catalog-e2e:
-        condition: service_healthy
-      cart-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: commerce_app
-      DB_PASSWORD: commerce_app
-      DB_NAME: commerce
-      USERS_BASE_URL: http://users-e2e:8002
-      USERS_INTERNAL_AUTH_TOKEN: ecommerce-users-internal-secret
-      CATALOG_BASE_URL: http://catalog-e2e:8003
-      CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-      CART_BASE_URL: http://cart-e2e:8004
-      CART_INTERNAL_AUTH_TOKEN: ecommerce-cart-internal-secret
-      JWT_PUBLIC_KEY_PATH: jwt_public.pem
-      PAYMENTS_BASE_URL: http://payments-e2e:8001
-      PAYMENTS_INTERNAL_AUTH_TOKEN: k5-e2e-internal-payments-token-32b!
-    volumes:
-      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
-    ports:
+  users:
+    ports: !override
+      - "127.0.0.1:58002:8002"
+    volumes: !override
+      - ${USERS_E2E_JWT_PRIVATE_KEY_PATH:?Set USERS_E2E_JWT_PRIVATE_KEY_PATH}:/app/jwt_private.pem:ro
+      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
+
+  catalog:
+    ports: !override
+      - "127.0.0.1:58003:8003"
+    volumes: !override
+      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
+
+  cart:
+    ports: !override
+      - "127.0.0.1:58004:8004"
+    volumes: !override
+      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
+
+  orders:
+    ports: !override
       - "127.0.0.1:58005:8000"
-    networks:
-      default:
-        aliases:
-          - orders
-    command: sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
-      interval: 2s
-      timeout: 5s
-      retries: 15
+    volumes: !override
+      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
+    healthcheck: *e2e-fast-api-hc
 
-  orders-outbox-e2e:
-    labels:
-      com.ecommerce.service: orders
-      com.ecommerce.component: outbox
-    build:
-      context: ./services/orders
-      dockerfile: Dockerfile
+  payments:
     depends_on:
-      orders-migrations-e2e:
-        condition: service_completed_successfully
-      orders-api-e2e:
-        condition: service_healthy
-      rabbitmq-e2e:
+      stripe-mock:
         condition: service_healthy
     environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: commerce_app
-      DB_PASSWORD: commerce_app
-      DB_NAME: commerce
-      CART_BASE_URL: http://cart-e2e:8004
-      CART_INTERNAL_AUTH_TOKEN: ecommerce-cart-internal-secret
-      CATALOG_BASE_URL: http://catalog-e2e:8003
-      CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-    command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
+      STRIPE_API_BASE: http://stripe-mock:8081
+      STRIPE_TIMEOUT_SECONDS: "2.0"
+    ports: !override
+      - "127.0.0.1:58001:8001"
+    healthcheck: *e2e-fast-api-hc
 
-  orders-payment-consumer-e2e:
-    labels:
-      com.ecommerce.service: orders
-      com.ecommerce.component: payment-consumer
-    build:
-      context: ./services/orders
-      dockerfile: Dockerfile
+  notifications:
     depends_on:
-      orders-migrations-e2e:
-        condition: service_completed_successfully
-      orders-api-e2e:
-        condition: service_healthy
-      rabbitmq-e2e:
+      sms-mock:
         condition: service_healthy
     environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: commerce_app
-      DB_PASSWORD: commerce_app
-      DB_NAME: commerce
-      CATALOG_BASE_URL: http://catalog-e2e:8003
-      CATALOG_INTERNAL_AUTH_TOKEN: ecommerce-catalog-internal-secret
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-    command: sh -c "python scripts/consume_payment_events.py --daemon"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
-
-  notifications-e2e:
-    labels:
-      com.ecommerce.service: notifications
-      com.ecommerce.component: worker
-    build:
-      context: ./services/notifications
-      dockerfile: Dockerfile
-    depends_on:
-      notifications-migrations-e2e:
-        condition: service_completed_successfully
-      rabbitmq-e2e:
-        condition: service_healthy
-      sms-mock-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: notifications_app
-      DB_PASSWORD: notifications_app
-      DB_NAME: notifications
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
-      SMTP_HOST: mailpit-e2e
-      SMTP_PORT: "1025"
-      SMTP_FROM: noreply@example.com
-      SMS_MODE: test
-      SMS_API_BASE_URL: http://sms-mock-e2e:8080
       EMAIL_RETRY_DELAY_SECONDS: "1"
       SMS_RETRY_DELAY_SECONDS: "1"
       DELIVERY_LEASE_SECONDS: "30"
       WORKER_POLL_INTERVAL_SECONDS: "0.25"
-    command: ["python", "-m", "app.main"]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/notifications_consumer_heartbeat', 120) and is_heartbeat_fresh('/tmp/notifications_worker_heartbeat', 120) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
+    healthcheck: *e2e-fast-worker-hc
 
-  users-outbox-e2e:
-    labels:
-      com.ecommerce.service: users
-      com.ecommerce.component: outbox
-    build:
-      context: ./services/users
-      dockerfile: Dockerfile
-    restart: unless-stopped
+  orders-outbox:
     depends_on:
-      users-migrations-e2e:
-        condition: service_completed_successfully
-      users-e2e:
+      orders:
         condition: service_healthy
-      rabbitmq-e2e:
-        condition: service_healthy
-    environment:
-      DB_HOST: db-e2e
-      DB_PORT: "5432"
-      DB_USER: users_app
-      DB_PASSWORD: users_app
-      DB_NAME: users
-      RABBITMQ_HOST: rabbitmq-e2e
-      RABBITMQ_PORT: "5672"
-      RABBITMQ_USER: guest
-      RABBITMQ_PASSWORD: guest
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import sys; from app.heartbeat import is_heartbeat_fresh; sys.exit(0 if is_heartbeat_fresh('/tmp/worker_heartbeat', 60) else 1)"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 5s
+    healthcheck: *e2e-fast-worker-hc
+
+  orders-payment-consumer:
+    depends_on:
+      orders:
+        condition: service_healthy
+    healthcheck: *e2e-fast-worker-hc
+
+  payments-outbox:
+    depends_on:
+      payments:
+        condition: service_healthy
+    command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
+    healthcheck: *e2e-fast-worker-hc
+
+  users-outbox:
+    depends_on:
+      users:
+        condition: service_healthy
+    command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
+    healthcheck: *e2e-fast-worker-hc
+
+  catalog-user-consumer:
+    healthcheck: *e2e-fast-worker-hc
 
 volumes:
-  postgres_e2e_data:
-  rabbitmq_e2e_data:
   mailpit_e2e_data:

@@ -38,31 +38,35 @@ os.environ["RABBITMQ_USER"] = "guest"
 os.environ["RABBITMQ_PASSWORD"] = "guest"
 
 from app.models import NotificationDelivery
-
-COMPOSE_PROJECT = "commerce-k4-e2e"
-COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
-
-COMMERCE_API_URL = "http://127.0.0.1:58000"
-PAYMENTS_API_URL = "http://127.0.0.1:58001"
-MAILPIT_API_URL = "http://127.0.0.1:58025"
-SMS_MOCK_URL = "http://127.0.0.1:58080"
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
-
-COMMERCE_DSN = "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce"
-PAYMENTS_DSN = "postgresql://payments_app:payments_app@127.0.0.1:55432/payments"
-NOTIFICATIONS_DSN = (
-    "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications"
+from e2e_common import (
+    DEFAULT_SHIPPING_ADDRESS as DEFAULT_ADDRESS,
 )
-NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:55432/notifications"
+from e2e_common import (
+    GATEWAY_URL as COMMERCE_API_URL,
+)
+from e2e_common import (
+    MAILPIT_API_URL,
+    NOTIFICATIONS_DSN,
+    PAYMENTS_API_URL,
+    PAYMENTS_DSN,
+    SMS_MOCK_URL,
+    STRIPE_WEBHOOK_SECRET,
+)
+from e2e_common import (
+    ORDERS_DSN as COMMERCE_DSN,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    register_and_login as _register_and_login,
+)
+from e2e_common import (
+    wait_until as _wait_until,
+)
 
-DEFAULT_ADDRESS = {
-    "recipient_name": "Иван Петров",
-    "phone": "+359888100200",
-    "country_code": "BG",
-    "city": "Sofia",
-    "postal_code": "1000",
-    "address_line1": "ul. Graf Ignatiev 10",
-}
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k4-e2e")
+NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:55432/notifications"
 
 
 def wait_until[T](
@@ -72,47 +76,24 @@ def wait_until[T](
     timeout_seconds: float = 35.0,
     poll_interval: float = 0.25,
 ) -> T:
-    """Изчаква условие с краен таймаут без безкрайни цикли."""
-    deadline = time.monotonic() + timeout_seconds
-    last_error: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            result = predicate()
-            if result:
-                return result
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-        time.sleep(poll_interval)
-    suffix = f" (last error: {last_error})" if last_error else ""
-    raise AssertionError(f"Timeout waiting for: {description}{suffix}")
+    return _wait_until(
+        description,
+        predicate,
+        timeout_seconds=timeout_seconds,
+        poll_interval=poll_interval,
+    )
 
 
 def compose_cmd(*args: str) -> None:
-    subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE, *args],
-        cwd=ROOT_DIR,
-        check=True,
-    )
+    _compose_cmd(COMPOSE_PROJECT, *args)
 
 
 def register_and_login(
     email: str, password: str = "VeryStrongPassword123!"
 ) -> tuple[int, str]:
-    reg = httpx.post(
-        f"{COMMERCE_API_URL}/users",
-        json={"email": email, "password": password},
-        timeout=5.0,
+    return _register_and_login(
+        email, password, gateway_url=COMMERCE_API_URL, timeout=5.0
     )
-    assert reg.status_code == 201, f"User register failed: {reg.text}"
-    user_id = reg.json()["id"]
-
-    login = httpx.post(
-        f"{COMMERCE_API_URL}/auth/login",
-        json={"email": email, "password": password},
-        timeout=5.0,
-    )
-    assert login.status_code == 200, f"Login failed: {login.text}"
-    return user_id, login.json()["access_token"]
 
 
 def create_product(token: str, *, title: str, price_minor: int, stock: int = 10) -> int:
@@ -357,7 +338,7 @@ def verify_scenario_1(seller_token: str) -> None:
     print(
         "-> [Scenario 1] Notifications stopped -> payment succeeds -> starts -> email & SMS delivered once"
     )
-    compose_cmd("stop", "notifications-e2e")
+    compose_cmd("stop", "notifications")
 
     email = f"s1_{uuid.uuid4().hex[:8]}@example.com"
     phone = f"+359881{uuid.uuid4().int % 1000000:06d}"
@@ -380,7 +361,7 @@ def verify_scenario_1(seller_token: str) -> None:
     assert len(get_sms_sent_for_phone(phone)) == 0
 
     # Пускаме Notifications без второ плащане или webhook
-    compose_cmd("start", "notifications-e2e")
+    compose_cmd("start", "notifications")
 
     msgs = wait_until(
         "Scenario 1 Mailpit email delivered",
@@ -407,30 +388,20 @@ def verify_scenario_2(seller_token: str) -> None:
     pid = create_product(seller_token, title="E2E Item S2", price_minor=4200)
     add_to_cart(buyer_token, pid, 1)
 
-    # Спираме orders-outbox-e2e, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
-    compose_cmd("stop", "orders-outbox-e2e")
-    outbox_cid = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "-f",
-            COMPOSE_FILE,
-            "ps",
-            "-a",
-            "-q",
-            "orders-outbox-e2e",
-        ],
-        cwd=ROOT_DIR,
+    # Спираме orders-outbox, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
+    compose_cmd("stop", "orders-outbox")
+    outbox_cid = _compose_cmd(
+        COMPOSE_PROJECT,
+        "ps",
+        "-a",
+        "-q",
+        "orders-outbox",
         capture_output=True,
-        text=True,
-        check=True,
     ).stdout.strip()
-    assert outbox_cid, "orders-outbox-e2e container not found"
+    assert outbox_cid, "orders-outbox container not found"
     try:
         order_id, _ = create_order_and_pay_via_stripe_webhook(buyer_token, phone=phone)
-        compose_cmd("stop", "rabbitmq-e2e")
+        compose_cmd("stop", "rabbitmq")
     finally:
         # Стартираме само контейнера без depends_on, за да остане RabbitMQ спрян
         subprocess.run(["docker", "start", outbox_cid], check=True)
@@ -450,7 +421,7 @@ def verify_scenario_2(seller_token: str) -> None:
     assert len(get_mailpit_messages(email)) == 0
 
     # Възстановяваме RabbitMQ
-    compose_cmd("start", "rabbitmq-e2e")
+    compose_cmd("start", "rabbitmq")
     wait_until(
         "Scenario 2 RabbitMQ healthy and outbox published with same event_id",
         lambda: (
@@ -476,8 +447,8 @@ def verify_scenario_3(seller_token: str) -> None:
     print(
         "-> [Scenario 3] Notifications commits DB then drops connection BEFORE ack -> real RabbitMQ redelivers -> 1 task per channel"
     )
-    # Спираме контейнера notifications-e2e, за да изпълним реален consumer с прекъсване на TCP преди ack
-    compose_cmd("stop", "notifications-e2e")
+    # Спираме контейнера notifications, за да изпълним реален consumer с прекъсване на TCP преди ack
+    compose_cmd("stop", "notifications")
     try:
         # Уверяваме се, че опашката е празна преди сценария
         wait_until(
@@ -564,9 +535,9 @@ consumer.consume_available(max_messages=10, idle_timeout_seconds=1.0)
             ),
         )
     finally:
-        compose_cmd("start", "notifications-e2e")
+        compose_cmd("start", "notifications")
 
-    # След рестарта notifications-e2e приема redelivery от RabbitMQ и доставя точно веднъж
+    # След рестарта notifications приема redelivery от RabbitMQ и доставя точно веднъж
     wait_until(
         "Scenario 3 Mailpit email delivered once",
         lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
@@ -607,7 +578,7 @@ def verify_scenario_4(seller_token: str) -> None:
     print(
         "-> [Scenario 4] SMTP down -> SMS succeeds independently -> SMTP recovers -> only email retries"
     )
-    compose_cmd("stop", "mailpit-e2e")
+    compose_cmd("stop", "mailpit")
 
     email = f"s4_{uuid.uuid4().hex[:8]}@example.com"
     phone = f"+359884{uuid.uuid4().int % 1000000:06d}"
@@ -660,7 +631,7 @@ def verify_scenario_4(seller_token: str) -> None:
         assert len(get_sms_sent_for_phone(phone)) == 1
 
         # Възстановяваме SMTP (Mailpit)
-        compose_cmd("start", "mailpit-e2e")
+        compose_cmd("start", "mailpit")
 
         def _email_recovered_sms_not_repeated() -> bool:
             with notif_sf() as s:
@@ -787,22 +758,12 @@ def verify_scenario_5() -> None:
 
 
 def _get_service_container_state(service_name: str) -> dict[str, Any]:
-    cid_res = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "-f",
-            COMPOSE_FILE,
-            "ps",
-            "-q",
-            service_name,
-        ],
-        cwd=ROOT_DIR,
+    cid_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "ps",
+        "-q",
+        service_name,
         capture_output=True,
-        text=True,
-        check=True,
     )
     cid = cid_res.stdout.strip()
     assert cid, f"Container id not found for {service_name}"
@@ -836,7 +797,7 @@ def verify_dlq_and_legacy_no_phone() -> None:
     print(
         "-> [Bonus] Unknown event_version / 5000-digit int -> DLQ, same consumer processes next valid message without leaks"
     )
-    consumer_state_before = _get_service_container_state("notifications-e2e")
+    consumer_state_before = _get_service_container_state("notifications")
     params = pika.ConnectionParameters(
         host="127.0.0.1",
         port=55672,
@@ -1003,22 +964,12 @@ def verify_dlq_and_legacy_no_phone() -> None:
     assert any(marker_contact in body for body in dlq_payloads), (
         "Expected poison object payload in notifications.events.dlq"
     )
-    logs_res = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "-f",
-            COMPOSE_FILE,
-            "logs",
-            "--no-color",
-            "notifications-e2e",
-        ],
-        cwd=ROOT_DIR,
+    logs_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "logs",
+        "--no-color",
+        "notifications",
         capture_output=True,
-        text=True,
-        check=True,
     )
     assert marker_contact not in logs_res.stdout
     assert marker_5k not in logs_res.stdout
@@ -1028,7 +979,7 @@ def verify_dlq_and_legacy_no_phone() -> None:
         "Legacy event email delivered",
         lambda: m if len(m := get_mailpit_messages(legacy_email)) == 1 else None,
     )
-    consumer_state_after = _get_service_container_state("notifications-e2e")
+    consumer_state_after = _get_service_container_state("notifications")
     assert consumer_state_after["id"] == consumer_state_before["id"]
     assert consumer_state_after["pid"] == consumer_state_before["pid"]
     assert (

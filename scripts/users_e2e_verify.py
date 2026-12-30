@@ -17,28 +17,28 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 import uuid
 
 import httpx
 import psycopg
+from e2e_common import (
+    CATALOG_DSN,
+    USERS_API_URL,
+    USERS_DSN,
+    wait_for_http_ok,
+)
+from e2e_common import (
+    GATEWAY_URL as COMMERCE_API_URL,
+)
+from e2e_common import (
+    ORDERS_DSN as COMMERCE_DSN,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
 
-COMMERCE_API_URL = os.environ.get("COMMERCE_API_URL", "http://127.0.0.1:58000")
-USERS_API_URL = os.environ.get("USERS_API_URL", "http://127.0.0.1:58002")
-
-COMMERCE_DSN = os.environ.get(
-    "COMMERCE_DSN",
-    "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce",
-)
-USERS_DSN = os.environ.get(
-    "USERS_DSN",
-    "postgresql://users_app:users_app@127.0.0.1:55432/users",
-)
-CATALOG_DSN = os.environ.get(
-    "CATALOG_DSN",
-    "postgresql://catalog_app:catalog_app@127.0.0.1:55432/catalog",
-)
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-users-e2e")
 
 ORDER_PAYLOAD = {
     "shipping_address": {
@@ -55,26 +55,19 @@ ORDER_PAYLOAD = {
 
 def wait_for_services(timeout_seconds: float = 30.0) -> None:
     """Изчаква Commerce и Users API да бъдат достъпни."""
-    start = time.time()
     print(
         f"==> Waiting for Commerce ({COMMERCE_API_URL}) and Users ({USERS_API_URL}) to be ready..."
     )
-    while time.time() - start < timeout_seconds:
-        try:
-            r_c = httpx.get(f"{COMMERCE_API_URL}/health", timeout=2.0)
-            r_u = httpx.get(f"{USERS_API_URL}/health", timeout=2.0)
-            r_gw_u = httpx.get(f"{COMMERCE_API_URL}/auth/public-key", timeout=2.0)
-            if (
-                r_c.status_code == 200
-                and r_u.status_code == 200
-                and r_gw_u.status_code == 200
-            ):
-                print("==> Both services are ready.")
-                return
-        except (httpx.HTTPError, httpx.StreamError):
-            pass
-        time.sleep(1.0)
-    raise TimeoutError(f"Services not ready within {timeout_seconds} seconds")
+    wait_for_http_ok(
+        [
+            ("gateway", f"{COMMERCE_API_URL}/health"),
+            ("users", f"{USERS_API_URL}/health"),
+            ("public-key", f"{COMMERCE_API_URL}/auth/public-key"),
+        ],
+        timeout_seconds=timeout_seconds,
+        poll_interval=1.0,
+    )
+    print("==> Both services are ready.")
 
 
 def main() -> None:
@@ -391,15 +384,7 @@ def main() -> None:
     print(
         "==> Step 4D: Users stopped -> Public catalog readable locally, Checkout returns 503"
     )
-    compose_cmd = ["docker", "compose"]
-    proj = os.environ.get("COMPOSE_PROJECT_NAME")
-    cfile = os.environ.get("COMPOSE_FILE")
-    if proj:
-        compose_cmd.extend(["-p", proj])
-    if cfile:
-        compose_cmd.extend(["-f", cfile])
-
-    subprocess.run([*compose_cmd, "stop", "users-e2e"], check=True)
+    _compose_cmd(COMPOSE_PROJECT, "stop", "users")
     time.sleep(1.0)
 
     try:
@@ -430,7 +415,7 @@ def main() -> None:
             "    Users down verified: Catalog list & card 200 OK locally; Checkout returns 503 USERS_SERVICE_UNAVAILABLE."
         )
     finally:
-        subprocess.run([*compose_cmd, "start", "users-e2e"], check=True)
+        _compose_cmd(COMPOSE_PROJECT, "start", "users")
         wait_for_services()
         print("    Users restarted and healthy.")
 
@@ -498,7 +483,9 @@ def main() -> None:
         json={"email": seller_2_email, "password": "SecurePassword123!"},
         timeout=10.0,
     )
-    assert r_s2.status_code == 201, f"Failed seller2 registration: {r_s2.status_code} {r_s2.text}"
+    assert r_s2.status_code == 201, (
+        f"Failed seller2 registration: {r_s2.status_code} {r_s2.text}"
+    )
     s2_id = r_s2.json()["id"]
     t_s2 = httpx.post(
         f"{COMMERCE_API_URL}/auth/login",
