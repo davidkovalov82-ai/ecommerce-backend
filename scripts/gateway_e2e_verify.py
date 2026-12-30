@@ -1,7 +1,5 @@
 """Изолированная E2E-проверка API Gateway (Этап 2)."""
 
-import hashlib
-import hmac
 import json
 import os
 import re
@@ -12,32 +10,31 @@ import time
 from pathlib import Path
 
 import httpx
+from e2e_common import (
+    GATEWAY_URL,
+    STRIPE_WEBHOOK_SECRET,
+    sign_stripe_payload,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    wait_until as _wait_until,
+)
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-gateway-e2e")
-COMPOSE_ENV_FILE = os.environ.get("COMPOSE_ENV_FILE", str(ROOT_DIR / "e2e.env"))
-COMPOSE_BASE_FILE = os.environ.get("COMPOSE_BASE_FILE", str(ROOT_DIR / "compose.yaml"))
-COMPOSE_FILE = os.environ.get("COMPOSE_FILE", str(ROOT_DIR / "compose.e2e.yaml"))
-GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:58000")
 GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:58090")
 GATEWAY_TLS_URL = os.environ.get("GATEWAY_TLS_URL", "https://127.0.0.1:58443")
 TLS_CERT_PATH = os.environ.get("GATEWAY_TLS_CERT_PATH", "")
 ALLOWED_ORIGIN = os.environ.get("GATEWAY_ALLOWED_ORIGIN", "http://allowed.example.test")
 DISALLOWED_ORIGIN = "https://evil.example.test"
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
-        cwd=ROOT_DIR,
-        capture_output=capture_output,
-        text=True,
-        check=True,
-    )
+    return _compose_cmd(COMPOSE_PROJECT, *args, capture_output=capture_output)
 
 
 def assert_security_headers(resp: httpx.Response, context: str) -> None:
@@ -59,24 +56,8 @@ def assert_security_headers(resp: httpx.Response, context: str) -> None:
     )
 
 
-def sign_stripe_payload(payload: bytes, secret: str) -> str:
-    ts = int(time.time())
-    signed = f"{ts}.".encode() + payload
-    digest = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    return f"t={ts},v1={digest}"
-
-
 def wait_until(desc: str, fn, timeout: float = 30.0) -> None:
-    deadline = time.time() + timeout
-    last_err = None
-    while time.time() < deadline:
-        try:
-            if fn():
-                return
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-        time.sleep(0.5)
-    raise AssertionError(f"Timeout waiting for {desc}: {last_err}")
+    _wait_until(desc, fn, timeout_seconds=timeout, poll_interval=0.5)
 
 
 def verify_request_id() -> None:

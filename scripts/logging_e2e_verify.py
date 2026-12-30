@@ -1,32 +1,40 @@
 """Изолированная E2E-проверка централизованных логов (Этап 3: JSON, request_id, маскирование, Loki/Alloy/Grafana)."""
 
-import hashlib
-import hmac
 import json
 import os
 import subprocess
 import sys
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
 import httpx
+from e2e_common import (
+    DEFAULT_SHIPPING_ADDRESS as SHIPPING_ADDRESS,
+)
+from e2e_common import (
+    GATEWAY_URL,
+    ROOT_DIR,
+    sign_stripe_event,
+)
+from e2e_common import (
+    MAILPIT_API_URL as MAILPIT_URL,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    register_and_login as _register_and_login,
+)
+from e2e_common import (
+    wait_until as _wait_until,
+)
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-logging-e2e")
-COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
-COMPOSE_FILES = [
-    str(ROOT_DIR / "compose.yaml"),
-    str(ROOT_DIR / "compose.e2e.yaml"),
-    str(ROOT_DIR / "compose.observability.yaml"),
-]
-GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:58000")
+OBS_COMPOSE_FILE = str(ROOT_DIR / "compose.observability.yaml")
 GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://127.0.0.1:53000")
 GRAFANA_USER = os.environ.get("GRAFANA_ADMIN_USER", "admin")
 GRAFANA_PASSWORD = os.environ["GRAFANA_ADMIN_PASSWORD"]
-MAILPIT_URL = os.environ.get("MAILPIT_URL", "http://127.0.0.1:58025")
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
 
 EXPECTED_SERVICES = {
     "gateway",
@@ -40,52 +48,20 @@ EXPECTED_SERVICES = {
 ALLOWED_LABELS = {"service", "component", "level", "service_name"}
 FORBIDDEN_LABELS = {"request_id", "user_id", "email", "order_id"}
 
-SHIPPING_ADDRESS = {
-    "recipient_name": "Ivan Petrov",
-    "phone": "+359888776655",
-    "country_code": "BG",
-    "city": "Sofia",
-    "postal_code": "1000",
-    "address_line1": "ul. Graf Ignatiev 10",
-}
-
 
 def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    cmd = ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE]
-    for f in COMPOSE_FILES:
-        cmd.extend(["-f", f])
-    cmd.extend(args)
-    return subprocess.run(
-        cmd,
-        cwd=ROOT_DIR,
+    return _compose_cmd(
+        COMPOSE_PROJECT,
+        *args,
+        extra_files=(OBS_COMPOSE_FILE,),
         capture_output=capture_output,
-        text=True,
-        check=True,
     )
 
 
 def wait_until(desc: str, fn: Any, timeout: float = 45.0, interval: float = 1.0) -> Any:
-    deadline = time.time() + timeout
-    last_err: Exception | None = None
-    while time.time() < deadline:
-        try:
-            res = fn()
-            if res:
-                return res
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-        time.sleep(interval)
-    raise AssertionError(f"Timeout waiting for {desc}: {last_err}")
-
-
-def sign_stripe_event(event_payload: dict[str, Any]) -> tuple[bytes, str]:
-    body = json.dumps(event_payload).encode()
-    ts = int(time.time())
-    signed = f"{ts}.".encode() + body
-    sig = hmac.new(STRIPE_WEBHOOK_SECRET.encode(), signed, hashlib.sha256).hexdigest()
-    return body, f"t={ts},v1={sig}"
+    return _wait_until(desc, fn, timeout_seconds=timeout, poll_interval=interval)
 
 
 def loki_query(
@@ -156,22 +132,7 @@ def verify_grafana_auth_and_provisioning(client: httpx.Client) -> None:
 def register_and_login(
     client: httpx.Client, email: str, password: str
 ) -> tuple[int, str]:
-    r_reg = client.post(
-        f"{GATEWAY_URL}/users",
-        json={"email": email, "password": password},
-    )
-    assert r_reg.status_code == 201, (
-        f"Register failed: {r_reg.status_code} {r_reg.text}"
-    )
-    user_id = r_reg.json()["id"]
-    r_login = client.post(
-        f"{GATEWAY_URL}/auth/login",
-        json={"email": email, "password": password},
-    )
-    assert r_login.status_code == 200, (
-        f"Login failed: {r_login.status_code} {r_login.text}"
-    )
-    return user_id, r_login.json()["access_token"]
+    return _register_and_login(email, password, gateway_url=GATEWAY_URL, client=client)
 
 
 def main() -> None:

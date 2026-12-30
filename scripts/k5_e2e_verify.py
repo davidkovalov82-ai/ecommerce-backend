@@ -6,40 +6,44 @@ import datetime
 import hashlib
 import hmac
 import json
+import os
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pika
 import psycopg
+from e2e_common import (
+    GATEWAY_URL as COMMERCE_API_URL,
+)
+from e2e_common import (
+    MAILPIT_API_URL,
+    NOTIFICATIONS_DSN,
+    PAYMENTS_API_URL,
+    PAYMENTS_DSN,
+    RABBITMQ_MGMT_URL,
+    SMS_MOCK_URL,
+    STRIPE_MOCK_URL,
+    STRIPE_WEBHOOK_SECRET,
+    wait_until,
+)
+from e2e_common import (
+    ORDERS_DSN as COMMERCE_DSN,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    register_and_login as _register_and_login,
+)
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-COMPOSE_PROJECT = "commerce-k5-e2e"
-COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
-COMPOSE_BASE_FILE = str(ROOT_DIR / "compose.yaml")
-COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
-
-COMMERCE_API_URL = "http://127.0.0.1:58000"
-PAYMENTS_API_URL = "http://127.0.0.1:58001"
-MAILPIT_API_URL = "http://127.0.0.1:58025"
-SMS_MOCK_URL = "http://127.0.0.1:58080"
-STRIPE_MOCK_URL = "http://127.0.0.1:58081"
-RABBITMQ_MGMT_URL = "http://127.0.0.1:55673"
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k5-e2e")
 
 INTERNAL_TOKEN = "k5-e2e-internal-payments-token-32b!"
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
-
-COMMERCE_DSN = "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce"
-PAYMENTS_DSN = "postgresql://payments_app:payments_app@127.0.0.1:55432/payments"
-NOTIFICATIONS_DSN = (
-    "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications"
-)
 ADMIN_COMMERCE_DSN = "postgresql://pgadmin:pgadmin_e2e_password@db:5432/commerce"
 CONTAINER_PAYMENTS_DSN = "postgresql://payments_app:payments_app@db:5432/payments"
 
@@ -53,58 +57,19 @@ DEFAULT_ADDRESS = {
 }
 
 
-def wait_until[T](
-    description: str,
-    predicate: Callable[[], T | None],
-    *,
-    timeout_seconds: float = 40.0,
-    poll_interval: float = 0.25,
-) -> T:
-    """Изчаква условие с краен таймаут."""
-    deadline = time.monotonic() + timeout_seconds
-    last_error: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            result = predicate()
-            if result:
-                return result
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-        time.sleep(poll_interval)
-    suffix = f" (last error: {last_error})" if last_error else ""
-    raise AssertionError(f"Timeout waiting for: {description}{suffix}")
-
-
 def compose_cmd(
     *args: str, capture_output: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
-        cwd=ROOT_DIR,
-        capture_output=capture_output,
-        text=True,
-        check=True,
-    )
+    return _compose_cmd(COMPOSE_PROJECT, *args, capture_output=capture_output)
 
 
 def register_and_login(
     email: str, password: str = "VeryStrongPassword123!"
 ) -> tuple[int, str]:
-    reg = httpx.post(
-        f"{COMMERCE_API_URL}/users",
-        json={"email": email, "password": password},
-        timeout=5.0,
+    user_id, token = _register_and_login(
+        email, password, gateway_url=COMMERCE_API_URL, timeout=5.0
     )
-    assert reg.status_code == 201, f"Register failed: {reg.text}"
-    user_id = reg.json()["id"]
-
-    login = httpx.post(
-        f"{COMMERCE_API_URL}/auth/login",
-        json={"email": email, "password": password},
-        timeout=5.0,
-    )
-    assert login.status_code == 200, f"Login failed: {login.text}"
-    return int(user_id), login.json()["access_token"]
+    return int(user_id), token
 
 
 def create_product(token: str, *, title: str, price_minor: int, stock: int = 10) -> int:

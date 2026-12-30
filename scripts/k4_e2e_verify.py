@@ -38,33 +38,35 @@ os.environ["RABBITMQ_USER"] = "guest"
 os.environ["RABBITMQ_PASSWORD"] = "guest"
 
 from app.models import NotificationDelivery
-
-COMPOSE_PROJECT = "commerce-k4-e2e"
-COMPOSE_ENV_FILE = str(ROOT_DIR / "e2e.env")
-COMPOSE_BASE_FILE = str(ROOT_DIR / "compose.yaml")
-COMPOSE_FILE = str(ROOT_DIR / "compose.e2e.yaml")
-
-COMMERCE_API_URL = "http://127.0.0.1:58000"
-PAYMENTS_API_URL = "http://127.0.0.1:58001"
-MAILPIT_API_URL = "http://127.0.0.1:58025"
-SMS_MOCK_URL = "http://127.0.0.1:58080"
-STRIPE_WEBHOOK_SECRET = "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok"
-
-COMMERCE_DSN = "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce"
-PAYMENTS_DSN = "postgresql://payments_app:payments_app@127.0.0.1:55432/payments"
-NOTIFICATIONS_DSN = (
-    "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications"
+from e2e_common import (
+    DEFAULT_SHIPPING_ADDRESS as DEFAULT_ADDRESS,
 )
-NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:55432/notifications"
+from e2e_common import (
+    GATEWAY_URL as COMMERCE_API_URL,
+)
+from e2e_common import (
+    MAILPIT_API_URL,
+    NOTIFICATIONS_DSN,
+    PAYMENTS_API_URL,
+    PAYMENTS_DSN,
+    SMS_MOCK_URL,
+    STRIPE_WEBHOOK_SECRET,
+)
+from e2e_common import (
+    ORDERS_DSN as COMMERCE_DSN,
+)
+from e2e_common import (
+    compose_cmd as _compose_cmd,
+)
+from e2e_common import (
+    register_and_login as _register_and_login,
+)
+from e2e_common import (
+    wait_until as _wait_until,
+)
 
-DEFAULT_ADDRESS = {
-    "recipient_name": "Иван Петров",
-    "phone": "+359888100200",
-    "country_code": "BG",
-    "city": "Sofia",
-    "postal_code": "1000",
-    "address_line1": "ul. Graf Ignatiev 10",
-}
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k4-e2e")
+NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:55432/notifications"
 
 
 def wait_until[T](
@@ -74,47 +76,24 @@ def wait_until[T](
     timeout_seconds: float = 35.0,
     poll_interval: float = 0.25,
 ) -> T:
-    """Изчаква условие с краен таймаут без безкрайни цикли."""
-    deadline = time.monotonic() + timeout_seconds
-    last_error: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            result = predicate()
-            if result:
-                return result
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-        time.sleep(poll_interval)
-    suffix = f" (last error: {last_error})" if last_error else ""
-    raise AssertionError(f"Timeout waiting for: {description}{suffix}")
+    return _wait_until(
+        description,
+        predicate,
+        timeout_seconds=timeout_seconds,
+        poll_interval=poll_interval,
+    )
 
 
 def compose_cmd(*args: str) -> None:
-    subprocess.run(
-        ["docker", "compose", "-p", COMPOSE_PROJECT, "--env-file", COMPOSE_ENV_FILE, "-f", COMPOSE_BASE_FILE, "-f", COMPOSE_FILE, *args],
-        cwd=ROOT_DIR,
-        check=True,
-    )
+    _compose_cmd(COMPOSE_PROJECT, *args)
 
 
 def register_and_login(
     email: str, password: str = "VeryStrongPassword123!"
 ) -> tuple[int, str]:
-    reg = httpx.post(
-        f"{COMMERCE_API_URL}/users",
-        json={"email": email, "password": password},
-        timeout=5.0,
+    return _register_and_login(
+        email, password, gateway_url=COMMERCE_API_URL, timeout=5.0
     )
-    assert reg.status_code == 201, f"User register failed: {reg.text}"
-    user_id = reg.json()["id"]
-
-    login = httpx.post(
-        f"{COMMERCE_API_URL}/auth/login",
-        json={"email": email, "password": password},
-        timeout=5.0,
-    )
-    assert login.status_code == 200, f"Login failed: {login.text}"
-    return user_id, login.json()["access_token"]
 
 
 def create_product(token: str, *, title: str, price_minor: int, stock: int = 10) -> int:
@@ -411,27 +390,13 @@ def verify_scenario_2(seller_token: str) -> None:
 
     # Спираме orders-outbox, за да заплатим поръчката и да спрем RabbitMQ преди публикуване
     compose_cmd("stop", "orders-outbox")
-    outbox_cid = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "--env-file",
-            COMPOSE_ENV_FILE,
-            "-f",
-            COMPOSE_BASE_FILE,
-            "-f",
-            COMPOSE_FILE,
-            "ps",
-            "-a",
-            "-q",
-            "orders-outbox",
-        ],
-        cwd=ROOT_DIR,
+    outbox_cid = _compose_cmd(
+        COMPOSE_PROJECT,
+        "ps",
+        "-a",
+        "-q",
+        "orders-outbox",
         capture_output=True,
-        text=True,
-        check=True,
     ).stdout.strip()
     assert outbox_cid, "orders-outbox container not found"
     try:
@@ -793,26 +758,12 @@ def verify_scenario_5() -> None:
 
 
 def _get_service_container_state(service_name: str) -> dict[str, Any]:
-    cid_res = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "--env-file",
-            COMPOSE_ENV_FILE,
-            "-f",
-            COMPOSE_BASE_FILE,
-            "-f",
-            COMPOSE_FILE,
-            "ps",
-            "-q",
-            service_name,
-        ],
-        cwd=ROOT_DIR,
+    cid_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "ps",
+        "-q",
+        service_name,
         capture_output=True,
-        text=True,
-        check=True,
     )
     cid = cid_res.stdout.strip()
     assert cid, f"Container id not found for {service_name}"
@@ -1013,26 +964,12 @@ def verify_dlq_and_legacy_no_phone() -> None:
     assert any(marker_contact in body for body in dlq_payloads), (
         "Expected poison object payload in notifications.events.dlq"
     )
-    logs_res = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "--env-file",
-            COMPOSE_ENV_FILE,
-            "-f",
-            COMPOSE_BASE_FILE,
-            "-f",
-            COMPOSE_FILE,
-            "logs",
-            "--no-color",
-            "notifications",
-        ],
-        cwd=ROOT_DIR,
+    logs_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "logs",
+        "--no-color",
+        "notifications",
         capture_output=True,
-        text=True,
-        check=True,
     )
     assert marker_contact not in logs_res.stdout
     assert marker_5k not in logs_res.stdout
