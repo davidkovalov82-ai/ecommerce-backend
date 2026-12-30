@@ -98,7 +98,7 @@ Prometheus обнаруживает обе реплики автоматичес
 Правила хранятся в [observability/prometheus/rules/alerts.yml](../observability/prometheus/rules/alerts.yml).
 
 ### `ServiceDown`
-- **Условие:** `up == 0` в течение `1m` (`severity: critical`).
+- **Условие:** `up == 0` или отсутствие цели сервиса в Docker DNS (`absent(up{job=..., service=...})`) в течение `1m` (`severity: critical`). Это необходимо, так как при остановке контейнера Docker удаляет его A-запись из встроенного DNS и метрика `up` исчезает вместо перехода в `0`.
 - **Что проверить:**
   1. Статус контейнера и healthcheck: `docker compose -f compose.yaml -f compose.observability.yaml ps <service>`.
   2. Последние логи сервиса: `docker compose logs --tail=100 <service>` (или в Grafana → `Ecommerce Centralized Logs`).

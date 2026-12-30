@@ -2,13 +2,27 @@ groups:
   - name: ecommerce-alerts
     rules:
       - alert: ServiceDown
-        expr: up == 0
+        expr: |
+          up == 0
+          or absent(up{job="users", service="users"})
+          or absent(up{job="catalog", service="catalog"})
+          or absent(up{job="cart", service="cart"})
+          or absent(up{job="orders", service="orders"})
+          or absent(up{job="payments", service="payments"})
+          or absent(up{job="orders-outbox", service="orders"})
+          or absent(up{job="orders-payment-consumer", service="orders"})
+          or absent(up{job="payments-outbox", service="payments"})
+          or absent(up{job="users-outbox", service="users"})
+          or absent(up{job="catalog-user-consumer", service="catalog"})
+          or absent(up{job="notifications", service="notifications"})
+          or absent(up{job="rabbitmq", service="rabbitmq"})
+          or absent(up{job="postgres-exporter", service="postgres"})
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: "Сервис {{ $labels.job }} недоступен"
-          description: "Цель {{ $labels.instance }} (job={{ $labels.job }}, service={{ $labels.service }}) недоступна для Prometheus более 1 минуты. Инструкция: docs/monitoring.md#servicedown."
+          description: "Сервис {{ $labels.job }} (service={{ $labels.service }}{{ if $labels.instance }}, instance={{ $labels.instance }}{{ end }}) недоступен для Prometheus более 1 минуты. Инструкция: docs/monitoring.md#servicedown."
 
       - alert: PostgresDown
         expr: pg_up == 0
