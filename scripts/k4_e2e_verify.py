@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import hmac
 import json
 import os
+import socketserver
+import ssl
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import pika
 import psycopg
+from prometheus_client.parser import text_string_to_metric_families
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
@@ -37,7 +43,9 @@ os.environ["RABBITMQ_PORT"] = "55672"
 os.environ["RABBITMQ_USER"] = "guest"
 os.environ["RABBITMQ_PASSWORD"] = "guest"
 
-from app.models import NotificationDelivery
+from app.email_sender import EmailDeliveryError, EmailSender
+from app.models import InboxEvent, NotificationDelivery
+from app.worker import DeliveryWorker
 from e2e_common import (
     DEFAULT_SHIPPING_ADDRESS as DEFAULT_ADDRESS,
 )
@@ -1021,6 +1029,780 @@ def verify_dlq_and_legacy_no_phone() -> None:
         engine.dispose()
 
 
+def _generate_e2e_smtp_cert(cert_dir: Path) -> tuple[Path, Path]:
+    cert_path = cert_dir / "smtp.crt"
+    key_path = cert_dir / "smtp.key"
+    cfg_path = cert_dir / "openssl.cnf"
+    cfg_path.write_text(
+        "[req]\n"
+        "distinguished_name = dn\n"
+        "x509_extensions = v3_ext\n"
+        "prompt = no\n"
+        "[dn]\n"
+        "CN = 127.0.0.1\n"
+        "[v3_ext]\n"
+        "basicConstraints = CA:TRUE\n"
+        "subjectAltName = IP:127.0.0.1,DNS:localhost\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            "2",
+            "-config",
+            str(cfg_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert_path, key_path
+
+
+class _LocalSmtpServer:
+    def __init__(
+        self,
+        *,
+        cert_path: Path,
+        key_path: Path,
+        implicit_tls: bool,
+        username: str,
+        password: str,
+        rcpt_code_sequence: list[int] | None = None,
+    ) -> None:
+        self.implicit_tls = implicit_tls
+        self.username = username
+        self.password = password
+        self.rcpt_codes = list(rcpt_code_sequence or [])
+        self.received_messages: list[str] = []
+        self._lock = threading.Lock()
+        self.ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ssl_ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+
+        outer = self
+
+        class _Handler(socketserver.StreamRequestHandler):
+            def handle(self) -> None:
+                sock = self.connection
+                rfile = self.rfile
+                wfile = self.wfile
+
+                def _send(line: str) -> None:
+                    wfile.write((line + "\r\n").encode("utf-8"))
+                    wfile.flush()
+
+                _send("220 localhost ESMTP ready")
+                authenticated = False
+                in_tls = outer.implicit_tls
+                while True:
+                    raw = rfile.readline()
+                    if not raw:
+                        break
+                    cmd_line = raw.decode("utf-8", errors="replace").strip()
+                    upper = cmd_line.upper()
+                    if upper.startswith(("EHLO", "HELO")):
+                        _send("250-localhost")
+                        if not outer.implicit_tls and not in_tls:
+                            _send("250-STARTTLS")
+                        _send("250 AUTH PLAIN")
+                    elif upper == "STARTTLS" and not outer.implicit_tls:
+                        _send("220 Ready to start TLS")
+                        sock = outer.ssl_ctx.wrap_socket(sock, server_side=True)
+                        rfile = sock.makefile("rb")
+                        wfile = sock.makefile("wb")
+                        in_tls = True
+                    elif upper.startswith("AUTH PLAIN"):
+                        parts = cmd_line.split(" ", 2)
+                        if len(parts) < 3:
+                            _send("334 ")
+                            token_b64 = rfile.readline().decode("utf-8").strip()
+                        else:
+                            token_b64 = parts[2].strip()
+                        try:
+                            decoded = base64.b64decode(token_b64).decode("utf-8")
+                            _authz, user, pwd = decoded.split("\x00")
+                        except Exception:  # noqa: BLE001
+                            user, pwd = "", ""
+                        if user == outer.username and pwd == outer.password:
+                            authenticated = True
+                            _send("235 2.7.0 Authentication successful")
+                        else:
+                            _send("535 5.7.8 Authentication credentials invalid")
+                    elif upper.startswith("MAIL FROM:"):
+                        if not authenticated:
+                            _send("530 5.7.0 Authentication required")
+                        else:
+                            _send("250 2.1.0 OK")
+                    elif upper.startswith("RCPT TO:"):
+                        with outer._lock:
+                            code = outer.rcpt_codes.pop(0) if outer.rcpt_codes else 250
+                        if code == 250:
+                            _send("250 2.1.5 OK")
+                        else:
+                            _send(f"{code} simulated recipient failure")
+                    elif upper == "DATA":
+                        _send("354 End data with <CR><LF>.<CR><LF>")
+                        chunks: list[str] = []
+                        while True:
+                            data_line = rfile.readline().decode(
+                                "utf-8", errors="replace"
+                            )
+                            if not data_line or data_line in (".\r\n", ".\n"):
+                                break
+                            chunks.append(data_line)
+                        with outer._lock:
+                            outer.received_messages.append("".join(chunks))
+                        _send("250 2.0.0 Ok: queued")
+                    elif upper == "QUIT":
+                        _send("221 2.0.0 Bye")
+                        break
+                    else:
+                        _send("500 Unknown command")
+
+        class _Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self._server = _Server(("127.0.0.1", 0), _Handler)
+        if self.implicit_tls:
+            self._server.socket = self.ssl_ctx.wrap_socket(
+                self._server.socket, server_side=True
+            )
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def _wait_delivery_status(
+    notif_sf: sessionmaker[Any],
+    *,
+    order_id: int,
+    channel: str,
+    expected_status: str,
+) -> NotificationDelivery:
+    def _check() -> NotificationDelivery | None:
+        with notif_sf() as s:
+            row = s.execute(
+                select(NotificationDelivery)
+                .join(InboxEvent, NotificationDelivery.event_id == InboxEvent.event_id)
+                .where(
+                    InboxEvent.order_id == order_id,
+                    NotificationDelivery.channel == channel,
+                )
+            ).scalar_one_or_none()
+            if row is not None and row.status == expected_status:
+                return row
+            return None
+
+    return wait_until(
+        f"Delivery order_id={order_id} channel={channel} -> {expected_status}",
+        _check,
+        timeout_seconds=35.0,
+    )
+
+
+def verify_stage5_smtp_tls_and_errors() -> None:
+    print(
+        "-> [Stage 5 SMTP] Verifying local TLS/STARTTLS, auth/cert errors, and 451 vs 550 retry policy..."
+    )
+    smtp_user = "e2e-mailer"
+    smtp_secret = "super-smtp-secret-e2e-999"
+
+    # Credentials without encryption must fail immediately
+    try:
+        EmailSender(
+            host="127.0.0.1",
+            port=51025,
+            security="none",
+            username=smtp_user,
+            password=smtp_secret,
+        )
+        raise AssertionError("Expected ValueError for SMTP creds with security=none")
+    except ValueError as exc:
+        assert "forbidden when SMTP_SECURITY=none" in str(exc)
+
+    with tempfile.TemporaryDirectory(prefix="stage5_smtp_e2e_") as tmp_dir:
+        cert_path, key_path = _generate_e2e_smtp_cert(Path(tmp_dir))
+
+        for security in ("tls", "starttls"):
+            with _LocalSmtpServer(
+                cert_path=cert_path,
+                key_path=key_path,
+                implicit_tls=(security == "tls"),
+                username=smtp_user,
+                password=smtp_secret,
+            ) as srv:
+                sender = EmailSender(
+                    host="127.0.0.1",
+                    port=srv.port,
+                    from_email="noreply@example.com",
+                    security=security,  # type: ignore[arg-type]
+                    username=smtp_user,
+                    password=smtp_secret,
+                    ca_file=str(cert_path),
+                    timeout=5.0,
+                )
+                sender.send_order_paid_email(
+                    to_email=f"tls-{security}@example.com",
+                    order_id=991001,
+                    total_minor=1234,
+                    currency="EUR",
+                )
+                assert len(srv.received_messages) == 1
+
+                bad_auth_sender = EmailSender(
+                    host="127.0.0.1",
+                    port=srv.port,
+                    from_email="noreply@example.com",
+                    security=security,  # type: ignore[arg-type]
+                    username=smtp_user,
+                    password="wrong-smtp-password-e2e",
+                    ca_file=str(cert_path),
+                    timeout=5.0,
+                )
+                try:
+                    bad_auth_sender.send_order_paid_email(
+                        to_email="buyer@example.com",
+                        order_id=991002,
+                        total_minor=1234,
+                        currency="EUR",
+                    )
+                    raise AssertionError("Expected auth_error for wrong SMTP password")
+                except EmailDeliveryError as exc:
+                    assert exc.retryable is False
+                    assert exc.error_kind == "auth_error"
+                    assert "wrong-smtp-password-e2e" not in str(exc)
+
+                untrusted_sender = EmailSender(
+                    host="127.0.0.1",
+                    port=srv.port,
+                    from_email="noreply@example.com",
+                    security=security,  # type: ignore[arg-type]
+                    username=smtp_user,
+                    password=smtp_secret,
+                    ca_file=None,
+                    timeout=5.0,
+                )
+                try:
+                    untrusted_sender.send_order_paid_email(
+                        to_email="buyer@example.com",
+                        order_id=991003,
+                        total_minor=1234,
+                        currency="EUR",
+                    )
+                    raise AssertionError("Expected tls_error for untrusted SMTP cert")
+                except EmailDeliveryError as exc:
+                    assert exc.retryable is False
+                    assert exc.error_kind == "tls_error"
+
+        # Pause container worker briefly so local DeliveryWorker exclusively processes our 451/550 rows
+        engine = create_engine(NOTIFICATIONS_SQLALCHEMY_URL, pool_pre_ping=True)
+        notif_sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+        try:
+
+            def _no_active_deliveries() -> bool | None:
+                with notif_sf() as s:
+                    row = s.execute(
+                        select(NotificationDelivery.id).where(
+                            NotificationDelivery.status.in_(("pending", "processing"))
+                        )
+                    ).first()
+                    return True if row is None else None
+
+            wait_until(
+                "No pending/processing email deliveries before pausing notifications",
+                _no_active_deliveries,
+                timeout_seconds=15.0,
+            )
+            compose_cmd("stop", "notifications")
+            try:
+                now = datetime.datetime.now(datetime.UTC)
+                temp_event_id = str(uuid.uuid4())
+                perm_event_id = str(uuid.uuid4())
+
+                # 451 (temporary) -> retried once -> 250 sent without duplicate
+                with _LocalSmtpServer(
+                    cert_path=cert_path,
+                    key_path=key_path,
+                    implicit_tls=False,
+                    username=smtp_user,
+                    password=smtp_secret,
+                    rcpt_code_sequence=[451, 250],
+                ) as srv_temp:
+                    with notif_sf() as s:
+                        s.add(
+                            InboxEvent(
+                                event_id=temp_event_id,
+                                event_type="order.paid",
+                                event_version=1,
+                                order_id=992001,
+                                payload={
+                                    "order_id": 992001,
+                                    "customer_email": "retry451@example.com",
+                                    "total_minor": 1500,
+                                    "currency": "EUR",
+                                },
+                                occurred_at=now,
+                            )
+                        )
+                        s.add(
+                            NotificationDelivery(
+                                event_id=temp_event_id,
+                                channel="email",
+                                status="pending",
+                                max_attempts=3,
+                                next_retry_at=now,
+                            )
+                        )
+                        s.commit()
+
+                    worker_temp = DeliveryWorker(
+                        notif_sf,
+                        email_sender=EmailSender(
+                            host="127.0.0.1",
+                            port=srv_temp.port,
+                            from_email="noreply@example.com",
+                            security="starttls",
+                            username=smtp_user,
+                            password=smtp_secret,
+                            ca_file=str(cert_path),
+                            timeout=5.0,
+                        ),
+                        email_retry_delay_seconds=0,
+                        delivery_lease_seconds=30,
+                        provider_timeout_seconds=5.0,
+                    )
+                    stats_1 = worker_temp.process_once(limit=10)
+                    assert stats_1["retried"] == 1 and stats_1["sent"] == 0, stats_1
+                    stats_2 = worker_temp.process_once(limit=10)
+                    assert stats_2["sent"] == 1, stats_2
+                    assert len(srv_temp.received_messages) == 1
+                    with notif_sf() as s:
+                        row = s.execute(
+                            select(NotificationDelivery).where(
+                                NotificationDelivery.event_id == temp_event_id,
+                                NotificationDelivery.channel == "email",
+                            )
+                        ).scalar_one()
+                        assert row.status == "sent" and row.attempt_count == 2
+
+                # 550 (permanent) -> failed on attempt 1, zero retries
+                with _LocalSmtpServer(
+                    cert_path=cert_path,
+                    key_path=key_path,
+                    implicit_tls=True,
+                    username=smtp_user,
+                    password=smtp_secret,
+                    rcpt_code_sequence=[550, 250],
+                ) as srv_perm:
+                    with notif_sf() as s:
+                        s.add(
+                            InboxEvent(
+                                event_id=perm_event_id,
+                                event_type="order.paid",
+                                event_version=1,
+                                order_id=992002,
+                                payload={
+                                    "order_id": 992002,
+                                    "customer_email": "perm550@example.com",
+                                    "total_minor": 1500,
+                                    "currency": "EUR",
+                                },
+                                occurred_at=now,
+                            )
+                        )
+                        s.add(
+                            NotificationDelivery(
+                                event_id=perm_event_id,
+                                channel="email",
+                                status="pending",
+                                max_attempts=5,
+                                next_retry_at=now,
+                            )
+                        )
+                        s.commit()
+
+                    worker_perm = DeliveryWorker(
+                        notif_sf,
+                        email_sender=EmailSender(
+                            host="127.0.0.1",
+                            port=srv_perm.port,
+                            from_email="noreply@example.com",
+                            security="tls",
+                            username=smtp_user,
+                            password=smtp_secret,
+                            ca_file=str(cert_path),
+                            timeout=5.0,
+                        ),
+                        email_retry_delay_seconds=0,
+                        delivery_lease_seconds=30,
+                        provider_timeout_seconds=5.0,
+                    )
+                    stats_p = worker_perm.process_once(limit=10)
+                    assert stats_p["failed"] == 1 and stats_p["retried"] == 0, stats_p
+                    assert len(srv_perm.received_messages) == 0
+                    with notif_sf() as s:
+                        row = s.execute(
+                            select(NotificationDelivery).where(
+                                NotificationDelivery.event_id == perm_event_id,
+                                NotificationDelivery.channel == "email",
+                            )
+                        ).scalar_one()
+                        assert row.status == "failed" and row.attempt_count == 1
+            finally:
+                compose_cmd("start", "notifications")
+                wait_until(
+                    "notifications container restarted and running",
+                    lambda: (
+                        True
+                        if _get_service_container_state("notifications").get("pid", 0)
+                        > 0
+                        else None
+                    ),
+                    timeout_seconds=20.0,
+                )
+        finally:
+            engine.dispose()
+
+
+def _scrape_notifications_metrics() -> dict[
+    tuple[str, tuple[tuple[str, str], ...]], float
+]:
+    res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "exec",
+        "-T",
+        "notifications",
+        "python",
+        "-c",
+        (
+            "import urllib.request; "
+            "print(urllib.request.urlopen('http://127.0.0.1:9106/metrics', timeout=3).read().decode())"
+        ),
+        capture_output=True,
+    )
+    samples: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
+    for family in text_string_to_metric_families(res.stdout):
+        for sample in family.samples:
+            key = (sample.name, tuple(sorted(sample.labels.items())))
+            samples[key] = float(sample.value)
+    return samples
+
+
+def verify_stage5_twilio_error_split_metrics_and_logs(seller_token: str) -> None:
+    print(
+        "-> [Stage 5 Twilio] Verifying 429 retry (no duplicate), 400/401 non-retry, metrics, and ERROR auth logs..."
+    )
+    engine = create_engine(NOTIFICATIONS_SQLALCHEMY_URL, pool_pre_ping=True)
+    notif_sf = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    try:
+        try:
+            product_id = create_product(
+                seller_token, title="Stage5 Twilio Item", price_minor=1900, stock=10
+            )
+            _, buyer_token = register_and_login(
+                f"stage5_twilio_{uuid.uuid4().hex[:8]}@example.com"
+            )
+
+            # 1) 429 transient -> retries and delivers once without duplicate
+            httpx.post(
+                f"{SMS_MOCK_URL}/_control",
+                json={"reset": True, "fail_once_status": 429, "error_code": 20429},
+                timeout=3.0,
+            ).raise_for_status()
+            phone_429 = f"+359881{uuid.uuid4().int % 1000000:06d}"
+            add_to_cart(buyer_token, product_id, 1)
+            order_429, _ = create_order_and_pay_via_stripe_webhook(
+                buyer_token, phone=phone_429
+            )
+            row_429 = _wait_delivery_status(
+                notif_sf, order_id=order_429, channel="sms", expected_status="sent"
+            )
+            assert row_429.attempt_count >= 2, (
+                f"Expected retry on 429, got attempt_count={row_429.attempt_count}"
+            )
+            sms_429 = get_sms_sent_for_phone(phone_429)
+            assert len(sms_429) == 1, f"Expected 1 SMS after 429 retry, got {sms_429}"
+
+            # 2) 400 invalid number -> permanent failure on attempt 1, email still sent
+            httpx.post(
+                f"{SMS_MOCK_URL}/_control",
+                json={"reset": True, "status_code": 400, "error_code": 21211},
+                timeout=3.0,
+            ).raise_for_status()
+            phone_400 = f"+359882{uuid.uuid4().int % 1000000:06d}"
+            add_to_cart(buyer_token, product_id, 1)
+            order_400, _ = create_order_and_pay_via_stripe_webhook(
+                buyer_token, phone=phone_400
+            )
+            row_400 = _wait_delivery_status(
+                notif_sf, order_id=order_400, channel="sms", expected_status="failed"
+            )
+            assert row_400.attempt_count == 1
+            assert "twilio_http_400" in (row_400.last_error or "")
+            _wait_delivery_status(
+                notif_sf, order_id=order_400, channel="email", expected_status="sent"
+            )
+
+            # 3) 401 auth error -> permanent failure on attempt 1, visible in metrics & ERROR logs
+            httpx.post(
+                f"{SMS_MOCK_URL}/_control",
+                json={"reset": True, "status_code": 401, "error_code": 20003},
+                timeout=3.0,
+            ).raise_for_status()
+            phone_401 = f"+359883{uuid.uuid4().int % 1000000:06d}"
+            add_to_cart(buyer_token, product_id, 1)
+            order_401, _ = create_order_and_pay_via_stripe_webhook(
+                buyer_token, phone=phone_401
+            )
+            row_401 = _wait_delivery_status(
+                notif_sf, order_id=order_401, channel="sms", expected_status="failed"
+            )
+            assert row_401.attempt_count == 1
+            assert "twilio_http_401" in (row_401.last_error or "")
+            _wait_delivery_status(
+                notif_sf, order_id=order_401, channel="email", expected_status="sent"
+            )
+        finally:
+            httpx.post(
+                f"{SMS_MOCK_URL}/_control", json={"reset": True}, timeout=3.0
+            ).raise_for_status()
+
+        metrics_map = _scrape_notifications_metrics()
+        auth_err_val = metrics_map.get(
+            (
+                "notification_provider_auth_errors_total",
+                (("channel", "sms"), ("provider", "twilio")),
+            ),
+            0.0,
+        )
+        perm_auth_val = metrics_map.get(
+            (
+                "notification_deliveries_failed_total",
+                (("channel", "sms"), ("reason", "auth_error")),
+            ),
+            0.0,
+        )
+        perm_invalid_val = metrics_map.get(
+            (
+                "notification_deliveries_failed_total",
+                (("channel", "sms"), ("reason", "invalid_recipient")),
+            ),
+            0.0,
+        )
+        assert auth_err_val >= 1.0, (
+            f"Expected twilio auth error metric >= 1, got {auth_err_val}"
+        )
+        assert perm_auth_val >= 1.0, (
+            f"Expected permanent auth_error metric >= 1, got {perm_auth_val}"
+        )
+        assert perm_invalid_val >= 1.0, (
+            f"Expected permanent invalid_recipient metric >= 1, got {perm_invalid_val}"
+        )
+
+        logs_res = _compose_cmd(
+            COMPOSE_PROJECT,
+            "logs",
+            "--no-color",
+            "notifications",
+            capture_output=True,
+        )
+        assert "Twilio authentication failed status=401" in logs_res.stdout
+        assert "ERROR" in logs_res.stdout
+        for forbidden_secret in (
+            "sk_test_k5_e2e_mock_key_1234567890",
+            "whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok",
+            "super-smtp-secret-e2e-999",
+            "wrong-smtp-password-e2e",
+        ):
+            assert forbidden_secret not in logs_res.stdout
+    finally:
+        engine.dispose()
+
+
+def verify_stage5_dlq_tool_notifications() -> None:
+    print(
+        "-> [Stage 5 DLQ Tool] Verifying read-only inspect masking and idempotent replay..."
+    )
+    tool_path = str(ROOT_DIR / "scripts" / "dlq_tool.py")
+
+    # 1) Read-only inspect on real notifications.events.dlq keeps all poison messages in DLQ
+    before_count = get_rabbitmq_queue_count("notifications.events.dlq")
+    assert before_count >= 1
+    inspect_main = subprocess.run(
+        [
+            sys.executable,
+            tool_path,
+            "--queue",
+            "notifications",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "55672",
+            "--limit",
+            "10",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert inspect_main.returncode == 0, (
+        f"dlq_tool inspect failed (rc={inspect_main.returncode}): "
+        f"stdout={inspect_main.stdout!r} stderr={inspect_main.stderr!r}"
+    )
+    assert "remain in DLQ" in inspect_main.stdout
+    assert get_rabbitmq_queue_count("notifications.events.dlq") == before_count
+
+    # 2) Replay an already-ingested valid order.paid event via isolated temp DLQ -> zero duplicates
+    with psycopg.connect(NOTIFICATIONS_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT event_id, event_type, event_version, occurred_at, payload
+            FROM inbox_events
+            WHERE event_type = 'order.paid'
+              AND payload->>'customer_email' IS NOT NULL
+              AND payload->>'customer_phone' IS NOT NULL
+            ORDER BY received_at DESC
+            LIMIT 1
+            """
+        )
+        row = cur.fetchone()
+    assert row is not None, "Expected at least one order.paid inbox event"
+    event_id, event_type, event_version, occurred_at, payload = row
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    raw_email = str(payload["customer_email"])
+    raw_phone = str(payload["customer_phone"])
+
+    emails_before = len(get_mailpit_messages(raw_email))
+    sms_before = len(get_sms_sent_for_phone(raw_phone))
+
+    temp_dlq = f"notifications.events.dlq.e2e_{uuid.uuid4().hex[:8]}"
+    params = pika.ConnectionParameters(
+        host="127.0.0.1",
+        port=55672,
+        credentials=pika.PlainCredentials("guest", "guest"),
+        connection_attempts=1,
+        socket_timeout=3.0,
+    )
+    conn = pika.BlockingConnection(params)
+    try:
+        ch = conn.channel()
+        ch.queue_declare(queue=temp_dlq, durable=True)
+        dup_body = json.dumps(
+            {
+                "event_id": event_id,
+                "event_type": event_type,
+                "event_version": event_version,
+                "occurred_at": occurred_at.isoformat(),
+                "producer": "commerce",
+                "data": payload,
+            }
+        ).encode("utf-8")
+        ch.basic_publish(
+            exchange="",
+            routing_key=temp_dlq,
+            body=dup_body,
+            properties=pika.BasicProperties(
+                delivery_mode=2,
+                content_type="application/json",
+                message_id=event_id,
+                type=event_type,
+            ),
+            mandatory=True,
+        )
+    finally:
+        conn.close()
+
+    try:
+        inspect_dup = subprocess.run(
+            [
+                sys.executable,
+                tool_path,
+                "--queue",
+                temp_dlq,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "55672",
+                "--limit",
+                "5",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert inspect_dup.returncode == 0, (
+            f"dlq_tool inspect_dup failed (rc={inspect_dup.returncode}): "
+            f"stdout={inspect_dup.stdout!r} stderr={inspect_dup.stderr!r}"
+        )
+        assert raw_email not in inspect_dup.stdout, "Email leaked in dlq_tool output!"
+        assert raw_phone not in inspect_dup.stdout, "Phone leaked in dlq_tool output!"
+        assert get_rabbitmq_queue_count(temp_dlq) == 1
+
+        replay_res = subprocess.run(
+            [
+                sys.executable,
+                tool_path,
+                "--queue",
+                temp_dlq,
+                "--target-queue",
+                "notifications.events",
+                "--replay",
+                "--limit",
+                "1",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "55672",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert replay_res.returncode == 0, (
+            f"dlq_tool replay failed (rc={replay_res.returncode}): "
+            f"stdout={replay_res.stdout!r} stderr={replay_res.stderr!r}"
+        )
+        assert "replayed=1" in replay_res.stdout
+        assert raw_email not in replay_res.stdout
+        assert raw_phone not in replay_res.stdout
+        assert get_rabbitmq_queue_count(temp_dlq) == 0
+
+        wait_until(
+            "notifications.events drained after idempotent replay",
+            lambda: (
+                True if get_rabbitmq_queue_count("notifications.events") == 0 else None
+            ),
+            timeout_seconds=15.0,
+        )
+        time.sleep(1.0)
+        assert len(get_mailpit_messages(raw_email)) == emails_before
+        assert len(get_sms_sent_for_phone(raw_phone)) == sms_before
+    finally:
+        conn = pika.BlockingConnection(params)
+        try:
+            conn.channel().queue_delete(queue=temp_dlq)
+        finally:
+            conn.close()
+
+
 def main() -> None:
     wait_until(
         "Orders API ready",
@@ -1068,6 +1850,9 @@ def main() -> None:
     verify_scenario_4(shared_seller_token)
     verify_scenario_5()
     verify_dlq_and_legacy_no_phone()
+    verify_stage5_smtp_tls_and_errors()
+    verify_stage5_twilio_error_split_metrics_and_logs(shared_seller_token)
+    verify_stage5_dlq_tool_notifications()
     print("✅ All K4 isolated E2E scenarios passed!")
 
 
