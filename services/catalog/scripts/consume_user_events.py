@@ -12,6 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH
 from app.logging_config import configure_logging
+from app.metrics import (
+    resolve_worker_metrics_port,
+    start_worker_metrics_server,
+    stop_worker_metrics_server,
+)
 from app.user_consumer import RabbitMQUserEventConsumer
 
 configure_logging("catalog", "user-consumer")
@@ -42,9 +47,11 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
+    metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9105))
     try:
         consumer.run(stop_event=stop_event)
     finally:
+        stop_worker_metrics_server(metrics_server)
         db.close()
 
 

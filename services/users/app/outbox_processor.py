@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.logging_config import request_id_context
+from app.metrics import record_worker_event
 from app.publisher import EventPublisher, EventPublishError, RabbitMQUserEventPublisher
 from app.repository import UserRepository
 
@@ -71,6 +72,7 @@ class OutboxProcessor:
                         )
                         session.commit()
                     processed += 1
+                    record_worker_event("users", "outbox", event_type, "success")
                 except EventPublishError as exc:
                     logger.error(
                         "Failed to publish user outbox event %s (%s): %s",
@@ -79,6 +81,7 @@ class OutboxProcessor:
                         exc,
                     )
                     failed += 1
+                    record_worker_event("users", "outbox", event_type, "failed")
                     break
 
         return {"processed": processed, "failed": failed}

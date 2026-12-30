@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.logging_config import request_id_context
+from app.metrics import record_worker_event
 from app.modules.cart.client import CartClient
 from app.modules.cart.dependencies import resolve_cart_client
 from app.modules.catalog.client import CatalogClient
@@ -122,8 +123,10 @@ class OutboxProcessor:
                 )
                 if ok:
                     stats["published"] += 1
+                    record_worker_event("orders", "outbox", event_type, "success")
                 else:
                     stats["failed"] += 1
+                    record_worker_event("orders", "outbox", event_type, "failed")
 
         return stats
 

@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
 import time
+from collections.abc import Callable
+from http.server import ThreadingHTTPServer
 from typing import Any
 
 from fastapi import FastAPI, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
+    Gauge,
     Histogram,
+    MetricsHandler,
     generate_latest,
 )
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -126,3 +133,160 @@ def register_metrics(app: FastAPI, service_name: str) -> None:
     @app.get("/metrics", include_in_schema=False)
     def metrics_endpoint() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+WORKER_CYCLES_TOTAL = Counter(
+    "worker_cycles_total",
+    "Total worker loop cycles",
+    ["service", "worker", "status"],
+)
+WORKER_EVENTS_PROCESSED_TOTAL = Counter(
+    "worker_events_processed_total",
+    "Total events processed by worker",
+    ["service", "worker", "event_type", "result"],
+)
+WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS = Gauge(
+    "worker_last_success_timestamp_seconds",
+    "Unix timestamp of last successful worker cycle",
+    ["service", "worker"],
+)
+OUTBOX_PENDING_EVENTS = Gauge(
+    "outbox_pending_events",
+    "Number of pending events waiting in outbox table",
+    ["service"],
+)
+OUTBOX_OLDEST_PENDING_AGE_SECONDS = Gauge(
+    "outbox_oldest_pending_age_seconds",
+    "Age in seconds of the oldest pending outbox event",
+    ["service"],
+)
+
+
+class _QuietMetricsHandler(MetricsHandler):
+    """HTTP-обработчик Prometheus без текстовых access-логов в stderr."""
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+def resolve_worker_metrics_port(default_port: int) -> int:
+    """Читает METRICS_PORT из окружения (0 отключает сервер метрик)."""
+    raw = os.environ.get("METRICS_PORT")
+    if raw is None or not raw.strip():
+        return default_port
+    try:
+        port = int(raw.strip())
+    except ValueError:
+        logger.warning(
+            "Invalid METRICS_PORT=%r; falling back to default %s",
+            raw,
+            default_port,
+        )
+        return default_port
+    if port < 0 or port > 65535:
+        logger.warning(
+            "Out-of-range METRICS_PORT=%s; falling back to default %s",
+            port,
+            default_port,
+        )
+        return default_port
+    return port
+
+
+def start_worker_metrics_server(
+    port: int | None,
+    host: str = "0.0.0.0",
+) -> ThreadingHTTPServer | None:
+    """Запускает внутренний HTTP-сервер метрик в daemon-потоке; сбой не останавливает воркер."""
+    if port is None or port <= 0:
+        return None
+    try:
+        server = ThreadingHTTPServer((host, port), _QuietMetricsHandler)
+        thread = threading.Thread(
+            target=server.serve_forever,
+            name="worker-metrics-server",
+            daemon=True,
+        )
+        thread.start()
+        logger.info("Started worker metrics server on %s:%s", host, port)
+        return server
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to start worker metrics server on %s:%s: %s",
+            host,
+            port,
+            exc,
+        )
+        return None
+
+
+def stop_worker_metrics_server(server: ThreadingHTTPServer | None) -> None:
+    """Аккуратно останавливает HTTP-сервер метрик воркера."""
+    if server is None:
+        return
+    try:
+        server.shutdown()
+        server.server_close()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to stop worker metrics server cleanly: %s", exc)
+
+
+def record_worker_cycle(service: str, worker: str, *, success: bool) -> None:
+    """Фиксирует завершённый цикл воркера и время последнего успешного цикла."""
+    try:
+        status = "success" if success else "error"
+        WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status=status).inc()
+        if success:
+            WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS.labels(
+                service=service,
+                worker=worker,
+            ).set(time.time())
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record worker cycle metric: %s", exc)
+
+
+def record_worker_event(
+    service: str,
+    worker: str,
+    event_type: str,
+    result: str,
+) -> None:
+    """Фиксирует обработанное событие воркером."""
+    try:
+        WORKER_EVENTS_PROCESSED_TOTAL.labels(
+            service=service,
+            worker=worker,
+            event_type=event_type,
+            result=result,
+        ).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record worker event metric: %s", exc)
+
+
+def set_outbox_metrics(
+    service: str,
+    pending_count: int,
+    oldest_age_seconds: float,
+) -> None:
+    """Обновляет gauges числа ожидающих outbox-событий и возраста старейшего."""
+    try:
+        OUTBOX_PENDING_EVENTS.labels(service=service).set(max(0, pending_count))
+        OUTBOX_OLDEST_PENDING_AGE_SECONDS.labels(service=service).set(
+            max(0.0, oldest_age_seconds)
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to set outbox metrics: %s", exc)
+
+
+def refresh_outbox_metrics(
+    session_factory: Callable[[], Session],
+    service: str,
+    stats_query: Callable[[Session], tuple[int, float]],
+) -> None:
+    """Читает состояние outbox из БД и обновляет gauges; ошибки не останавливают воркер."""
+    try:
+        with session_factory() as session:
+            pending_count, oldest_age_seconds = stats_query(session)
+        set_outbox_metrics(service, pending_count, oldest_age_seconds)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to refresh outbox metrics for %s: %s", service, exc)

@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.logging_config import request_id_context
+from app.metrics import record_worker_event
 from app.publisher import EventPublisher, RabbitMQEventPublisher
 from app.repository import PaymentRepository
 
@@ -107,6 +108,7 @@ class OutboxProcessor:
                             event.last_error = err_msg
                             session.commit()
                     stats["failed"] += 1
+                    record_worker_event("payments", "outbox", event_type, "failed")
                     continue
 
                 now = datetime.datetime.now(datetime.UTC)
@@ -127,5 +129,6 @@ class OutboxProcessor:
                     payment_attempt_id,
                 )
                 stats["published"] += 1
+                record_worker_event("payments", "outbox", event_type, "success")
 
         return stats

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.email_sender import EmailSender, EmailSenderProtocol
 from app.logging_config import request_id_context
+from app.metrics import record_worker_cycle, record_worker_event
 from app.repository import ClaimedDelivery, NotificationRepository
 from app.sms_sender import (
     SmsSenderProtocol,
@@ -202,6 +203,12 @@ class DeliveryWorker:
             with request_id_context(task.request_id):
                 outcome_kind = self._deliver_claimed_task(task, now=now)
             stats[outcome_kind] += 1
+            record_worker_event(
+                "notifications",
+                "delivery-worker",
+                task.event_type,
+                outcome_kind,
+            )
 
         return stats
 
@@ -300,6 +307,7 @@ class DeliveryWorker:
                 stats = self.process_once(limit=batch_size)
                 if heartbeat_path:
                     write_heartbeat(heartbeat_path)
+                record_worker_cycle("notifications", "delivery-worker", success=True)
                 if stats["claimed"] > 0:
                     continue
             except Exception as exc:  # noqa: BLE001
@@ -307,4 +315,5 @@ class DeliveryWorker:
                     "DeliveryWorker loop error=%s",
                     _sanitize_error_message(exc, {}),
                 )
+                record_worker_cycle("notifications", "delivery-worker", success=False)
             stop_event.wait(interval)

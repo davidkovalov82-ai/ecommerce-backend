@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.contracts import EventContractError, ValidatedEvent, parse_and_validate_event
 from app.logging_config import extract_request_id_from_headers, request_id_context
+from app.metrics import record_worker_cycle, record_worker_event
 from app.repository import NotificationRepository
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,7 @@ class RabbitMQEventConsumer:
                 exc.reason,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("notifications", "consumer", "invalid", "dlq")
             return True
 
         # 2. Запис в една PostgreSQL транзакция на inbox_events и notification_deliveries
@@ -209,6 +211,7 @@ class RabbitMQEventConsumer:
                 _sanitize_error(exc),
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("notifications", "consumer", event.event_type, "dlq")
             return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
@@ -220,6 +223,9 @@ class RabbitMQEventConsumer:
                 _sanitize_error(exc),
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            record_worker_event(
+                "notifications", "consumer", event.event_type, "requeued"
+            )
             return False
 
         logger.info(
@@ -247,6 +253,7 @@ class RabbitMQEventConsumer:
             self._before_ack_hook(event, channel, method)
 
         channel.basic_ack(delivery_tag=method.delivery_tag)
+        record_worker_event("notifications", "consumer", event.event_type, "success")
         return True
 
     def consume_available(
@@ -317,6 +324,7 @@ class RabbitMQEventConsumer:
                     self.exchange,
                 )
                 self._touch_heartbeat()
+                record_worker_cycle("notifications", "consumer", success=True)
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -327,15 +335,20 @@ class RabbitMQEventConsumer:
                         break
                     if method is None:
                         self._touch_heartbeat()
+                        record_worker_cycle("notifications", "consumer", success=True)
                         continue
                     if self._handle_message(channel, method, properties, body):
                         self._touch_heartbeat()
+                        record_worker_cycle("notifications", "consumer", success=True)
+                    else:
+                        record_worker_cycle("notifications", "consumer", success=False)
 
                 if channel is not None and channel.is_open:
                     channel.cancel()
             except (pika.exceptions.AMQPError, OSError, TimeoutError) as exc:
                 if stop_event is not None and stop_event.is_set():
                     break
+                record_worker_cycle("notifications", "consumer", success=False)
                 logger.warning(
                     "RabbitMQ consumer connection lost error=%s; retrying in %.1fs",
                     _sanitize_error(exc),

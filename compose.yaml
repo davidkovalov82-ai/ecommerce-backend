@@ -301,6 +301,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*orders-db-env, *rabbitmq-env]
+      METRICS_PORT: "9101"
       CART_BASE_URL: ${CART_BASE_URL:-http://cart:8004}
       CART_INTERNAL_AUTH_TOKEN: ${CART_INTERNAL_AUTH_TOKEN:?Set CART_INTERNAL_AUTH_TOKEN in .env}
       CATALOG_BASE_URL: ${CATALOG_BASE_URL:-http://catalog:8003}
@@ -323,6 +324,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*orders-db-env, *rabbitmq-env]
+      METRICS_PORT: "9102"
       CATALOG_BASE_URL: ${CATALOG_BASE_URL:-http://catalog:8003}
       CATALOG_INTERNAL_AUTH_TOKEN: ${CATALOG_INTERNAL_AUTH_TOKEN:?Set CATALOG_INTERNAL_AUTH_TOKEN in .env}
     command: sh -c "python scripts/consume_payment_events.py --daemon"
@@ -365,6 +367,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*payments-db-env, *rabbitmq-env]
+      METRICS_PORT: "9103"
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 1.0"
     healthcheck: *worker-healthcheck
 
@@ -381,6 +384,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*notifications-db-env, *rabbitmq-env, *smtp-env]
+      METRICS_PORT: "9106"
       SMS_MODE: ${SMS_MODE:-test}
       SMS_API_BASE_URL: ${SMS_API_BASE_URL:-}
       SMS_ACCOUNT_SID: ${SMS_ACCOUNT_SID:-}
@@ -453,6 +457,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*catalog-db-env, *rabbitmq-env]
+      METRICS_PORT: "9105"
     command: sh -c "python scripts/consume_user_events.py --daemon"
     healthcheck: *worker-healthcheck
 
@@ -471,6 +476,7 @@ services:
         condition: service_healthy
     environment:
       <<: [*users-db-env, *rabbitmq-env]
+      METRICS_PORT: "9104"
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 1.0"
     healthcheck: *worker-healthcheck
 
