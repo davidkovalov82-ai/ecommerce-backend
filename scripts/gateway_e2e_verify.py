@@ -86,10 +86,12 @@ def verify_request_id() -> None:
     assert r_gen.status_code == 200
     assert_security_headers(r_gen, "products-generated-rid")
 
-    # 2. Корректный ID сохраняется
+    # 2. Корректный ID сохраняется (query string не должен попадать в access log)
     valid_id = "req_Valid-12345678"
     r_keep = httpx.get(
-        f"{GATEWAY_URL}/products", headers={"X-Request-ID": valid_id}, timeout=5.0
+        f"{GATEWAY_URL}/products?secret_param=do_not_log",
+        headers={"X-Request-ID": valid_id},
+        timeout=5.0,
     )
     assert r_keep.status_code == 200
     assert r_keep.headers.get("X-Request-ID") == valid_id
@@ -107,12 +109,35 @@ def verify_request_id() -> None:
         )
         assert_security_headers(r_bad, "products-bad-rid")
 
-    # 4. Присутствует в access log gateway
+    # 4. Присутствует в JSON access log gateway без query string
     logs = compose_cmd("logs", "--no-color", "gateway-e2e", capture_output=True).stdout
-    assert f'request_id="{valid_id}"' in logs, (
-        f'Expected request_id="{valid_id}" in gateway access logs'
+    assert "do_not_log" not in logs, "Query string leaked into gateway access logs!"
+    assert "secret_param" not in logs, (
+        "Query string key leaked into gateway access logs!"
     )
-    print("   OK: X-Request-ID verified (generated, kept, replaced, logged).")
+    matched_entry = None
+    for raw_line in logs.splitlines():
+        json_part = raw_line.split("|", 1)[-1].strip()
+        if not json_part.startswith("{"):
+            continue
+        try:
+            entry = json.loads(json_part)
+        except json.JSONDecodeError:
+            continue
+        if entry.get("request_id") == valid_id:
+            matched_entry = entry
+            break
+    assert matched_entry is not None, (
+        f"Expected JSON log entry with request_id={valid_id!r} in gateway access logs"
+    )
+    assert matched_entry["service"] == "gateway"
+    assert matched_entry["path"] == "/products"
+    assert matched_entry["status"] == 200
+    assert "request_time" in matched_entry
+    assert "upstream" in matched_entry
+    print(
+        "   OK: X-Request-ID verified (generated, kept, replaced, logged as JSON without query string)."
+    )
 
 
 def verify_internal_blocked() -> None:
