@@ -31,6 +31,7 @@ _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 _STRIPE_KEY_RE = re.compile(
     r"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{6,}\b|\bwhsec_[A-Za-z0-9_]{6,}\b"
 )
+_STRIPE_SIG_RE = re.compile(r"(?i)(stripe-signature\s*[:=]\s*)[^\s\"';}]+")
 _SENSITIVE_FIELD_NAMES = (
     r"current_password|new_password|password|passwd|pwd|"
     r"access_token|refresh_token|reset_token|auth_token|reset_code|"
@@ -198,6 +199,7 @@ def redact_sensitive_text(text: str) -> str:
     out = _BEARER_RE.sub(r"\1 [REDACTED]", out)
     out = _JWT_RE.sub("[REDACTED_JWT]", out)
     out = _STRIPE_KEY_RE.sub("[REDACTED_STRIPE_KEY]", out)
+    out = _STRIPE_SIG_RE.sub(r"\1[REDACTED]", out)
     out = _JSON_SENSITIVE_RE.sub(r'\1"[REDACTED]"', out)
     out = _KV_SENSITIVE_RE.sub(r"\g<prefix>[REDACTED]", out)
     out = _EMAIL_RE.sub(_mask_email_match, out)
