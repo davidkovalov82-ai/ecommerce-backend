@@ -13,7 +13,7 @@ from app.config import get_api_settings
 from app.db import db
 from app.logging_config import RequestLoggingMiddleware, configure_logging
 
-configure_logging("cart", "api")
+configure_logging("cart", "api", only_if_unconfigured=True)
 
 
 def _sanitize_error_input(value: Any) -> Any:

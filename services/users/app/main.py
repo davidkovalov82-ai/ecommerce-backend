@@ -10,7 +10,7 @@ from app.config import get_api_settings
 from app.db import db
 from app.logging_config import RequestLoggingMiddleware, configure_logging
 
-configure_logging("users", "api")
+configure_logging("users", "api", only_if_unconfigured=True)
 
 
 @asynccontextmanager

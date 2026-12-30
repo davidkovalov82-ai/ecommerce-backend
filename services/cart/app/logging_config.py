@@ -21,6 +21,7 @@ REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 HEALTH_PATHS = frozenset({"/health", "/health/live", "/health/ready"})
 
 _request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+_configured_component: str | None = None
 
 _PEM_KEY_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -262,8 +263,12 @@ def configure_logging(
     component: str,
     *,
     level: str | None = None,
+    only_if_unconfigured: bool = False,
 ) -> None:
     """Настраивает корневой логгер и сторонние логгеры на однострочный JSON в stdout."""
+    global _configured_component
+    if only_if_unconfigured and _configured_component is not None:
+        return
     effective_level = _resolve_log_level(level)
     root = logging.getLogger()
     root.setLevel(effective_level)
@@ -274,6 +279,7 @@ def configure_logging(
     handler.setLevel(effective_level)
     handler.setFormatter(JsonLogFormatter(service=service, component=component))
     root.handlers = [*preserved, handler]
+    _configured_component = f"{service}:{component}"
 
     for logger_name in (
         "uvicorn",
