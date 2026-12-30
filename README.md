@@ -47,7 +47,8 @@ PostgreSQL (:5432)               ──► 6 изолированных БД и 
 - **Асимметричный JWT (`RS256`)**: `Users` подписывает access-токены приватным ключом (`jwt_private.pem`, срок действия по умолчанию 15 минут). `Catalog`, `Cart` и `Orders` проверяют подпись публичным ключом (`jwt_public.pem`), а актуальный статус, роль и `token_version` проверяют через внутренний контракт `Users`. При недоступности `Users` защищённые операции не разрешаются автоматически.
 - **Межсервисная авторизация (`X-Internal-Token`)**: внутренние эндпоинты `/internal/...` защищены отдельными токенами (`USERS_INTERNAL_AUTH_TOKEN`, `CATALOG_INTERNAL_AUTH_TOKEN`, `CART_INTERNAL_AUTH_TOKEN`, `PAYMENTS_INTERNAL_AUTH_TOKEN`). Пустой токен не отключает проверку.
 - **Приоритетный маршрут на Gateway**: путь `/users/me/products` исторически начинается с `/users`, поэтому в [gateway/nginx.conf](gateway/nginx.conf) он явно выделен через `location ^~ /users/me/products` и направляется в `Catalog`, а не в `Users`.
-- **Transactional Outbox / Inbox**: публикация событий в RabbitMQ и обработка входящих платежей/уведомлений выполняются без удержания DB-блокировок во время сетевого I/O; события дедуплицируются, а некорректные сообщения направляются в DLQ.
+- **Transactional Outbox / Inbox**: публикация событий в RabbitMQ и обработка входящих платежей/уведомлений выполняются без удержания DB-блокировок во время сетевого I/O (Stripe, SMTP, внутренние HTTP-вызовы выполняются вне открытых транзакций с `FOR UPDATE`); события дедуплицируются, а некорректные сообщения направляются в DLQ.
+- **Исторические снимки и целостность данных**: `order_items` хранит неизменяемые снимки названия и цены товара на момент оформления заказа, а денежные суммы везде представлены целыми числами в минимальных единицах валюты (без `float`).
 - **Изоляция БД**: скрипт [scripts/postgres_db_init.sh](scripts/postgres_db_init.sh) создаёт отдельные базы и роли без прав superuser для каждого из 6 сервисов.
 
 ---
@@ -203,19 +204,19 @@ cd services/<name> && uv run --locked ruff format .
 
 ### Изолированные E2E-проверки ([Makefile](Makefile))
 
-Все команды ниже запускают отдельный временный стек на основе [compose.e2e.yaml](compose.e2e.yaml) со своими портами и временными RSA-ключами (ключи автоматически удаляются по завершении), **не трогая рабочий Compose и его volumes**:
+Все команды ниже запускают единый раннер [scripts/run_e2e.sh](scripts/run_e2e.sh) поверх `compose.yaml` + [compose.e2e.yaml](compose.e2e.yaml) с фиктивными значениями из [e2e.env](e2e.env) (корневой `.env` не требуется) и временными RSA-ключами (удаляются автоматически), **не трогая рабочий Compose и его volumes**:
 
 ```bash
-make test-logging-e2e         # Этап 3: Централизованные логи (JSON, request_id, маскирование, Loki/Alloy/Grafana)
+make test-shop-e2e            # K6.2 + K6.3 + K6.4: Catalog (конкурентность), Cart, Orders (полный цикл + изоляция БД)
 make test-gateway-e2e         # Этап 2: API Gateway (X-Request-ID, rate limit, XFF, CORS, ошибки, /gateway/health, TLS)
-make test-orders-e2e          # Полный цикл K6.4 (все 6 сервисов + Nginx Gateway)
-make test-cart-e2e            # K6.3: жизненный цикл корзины и версионная очистка при checkout
-make test-catalog-e2e         # K6.2: каталог, резервы и конкурентность
-make test-users-e2e           # Связь Orders -> Users и авторизация
+make test-logging-e2e         # Этап 3: Централизованные логи (JSON, request_id, маскирование, Loki/Alloy/Grafana)
+make test-users-e2e           # Связь Orders -> Users, авторизация и сохранение профиля после рестарта
 make test-k4-e2e              # K4: outbox, RabbitMQ, Mailpit/SMS, redelivery, DLQ, multi-seller
-make test-k5-e2e              # K5: Payments, сбои Orders/RabbitMQ, потерянный ответ Stripe, сверка
+make test-k5-e2e              # K5: Payments, сбои Orders/RabbitMQ, потерянный ответ Stripe, сверка, DLQ
 make test-notifications-retry # Алиас к make test-k4-e2e
 ```
+
+Прямой запуск через скрипт: `bash scripts/run_e2e.sh <shop|gateway|logging|users|k4|k5>`.
 
 ---
 
@@ -240,9 +241,9 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`GET /health`** — проверка состояния сервиса.
 - **`GET /products`** — список активных товаров (`limit`, `offset`).
 - **`GET /products/{product_id}`** — детали активного товара (`404`, если отсутствует или `active: false`).
-- **`POST /products`** — создание товара (любой авторизованный пользователь; владелец записывается из токена). Поля: `title`, `price_minor` (целое >= 0), `currency` (`"EUR"`), `stock` (целое >= 0), `active`.
-- **`PATCH /products/{product_id}`** — частичное обновление своего товара.
-- **`GET /users/me/products`** — список товаров текущего продавца (на Gateway выделен приоритетным `^~`).
+- **`POST /products`** — создание товара (любой авторизованный пользователь; `seller_id` выставляется сервером из токена, явная передача `seller_id` в `POST`/`PATCH` отклоняется с `422`). Поля: `title`, `price_minor` (целое >= 0), `currency` (`"EUR"`), `stock` (целое >= 0), `active`.
+- **`PATCH /products/{product_id}`** — частичное обновление своего товара (в том числе неактивного; для чужого и несуществующего товара ответ одинаковый — `404`).
+- **`GET /users/me/products`** — список товаров текущего продавца, включая неактивные (на Gateway выделен приоритетным `^~`).
 - **`GET /categories`** — список категорий.
 - **`POST /categories`**, **`PATCH /categories/{category_id}`**, **`DELETE /categories/{category_id}`** — управление категориями (только `admin`).
 - **`/internal/...`** — внутреннее получение товаров (в т. ч. batch), резервирование и освобождение остатков (требует `X-Internal-Token`).

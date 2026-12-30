@@ -64,27 +64,6 @@
 - По подразбиране в Docker Compose: `SMTP_HOST=mailpit`, `SMTP_PORT=1025`, `SMTP_FROM=noreply@example.com`.
 - Локално за разработка/тестове се свързва към Mailpit на `localhost:1025`, а получените писма могат да се преглеждат в Web UI на `http://localhost:8025`.
 
-## Пренос на акаунти от Commerce (K6.1)
-Скриптът `scripts/migrate_from_commerce.py` реализира безопасен и идемпотентен пренос на потребители, одит логове за модерация и токени за ресет от Commerce към Users.
-
-### Условия за финален пренос (Cutover):
-1. **Промените по акаунти в Commerce са спрени**: всякакви промени по потребители (регистрация, вход, смяна/възстановяване на парола, административна модерация) в Commerce трябва да бъдат временно преустановени.
-2. **Записът в Users все още не е отворен**: публичният достъп за запис и промени в новия Users сервис се открива едва след успешно приключване на финалния пренос.
-3. **Изолирани бази данни**: всички предварителни репетиции, проверки и тестове се изпълняват **само върху напълно изолирани тестови бази данни**.
-
-- **Dry-run симулация** (по подразбиране, без промени по целевата база):
-  ```bash
-  uv run --locked python scripts/migrate_from_commerce.py --commerce-url "$COMMERCE_DATABASE_URL" --dry-run
-  ```
-- **Прилагане на преноса** (транзакционен запис със синхронизация на PostgreSQL sequences):
-  ```bash
-  uv run --locked python scripts/migrate_from_commerce.py --commerce-url "$COMMERCE_DATABASE_URL" --apply
-  ```
-- **Интеграционен тест на преноса** (на изолирани PostgreSQL бази):
-  ```bash
-  uv run --locked pytest tests/test_migrate_from_commerce.py
-  ```
-
 ## Стартиране с Docker Compose
 ```bash
 docker compose up -d users
