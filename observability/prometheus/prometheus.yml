@@ -1,0 +1,176 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: prometheus
+          component: monitoring
+
+  - job_name: users
+    dns_sd_configs:
+      - names: ["users"]
+        type: A
+        port: 8002
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: users
+      - target_label: component
+        replacement: api
+
+  - job_name: catalog
+    dns_sd_configs:
+      - names: ["catalog"]
+        type: A
+        port: 8003
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: catalog
+      - target_label: component
+        replacement: api
+
+  - job_name: cart
+    dns_sd_configs:
+      - names: ["cart"]
+        type: A
+        port: 8004
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: cart
+      - target_label: component
+        replacement: api
+
+  - job_name: orders
+    dns_sd_configs:
+      - names: ["orders"]
+        type: A
+        port: 8000
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: orders
+      - target_label: component
+        replacement: api
+
+  - job_name: payments
+    dns_sd_configs:
+      - names: ["payments"]
+        type: A
+        port: 8001
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: payments
+      - target_label: component
+        replacement: api
+
+  - job_name: orders-outbox
+    dns_sd_configs:
+      - names: ["orders-outbox"]
+        type: A
+        port: 9101
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: orders
+      - target_label: component
+        replacement: outbox
+
+  - job_name: orders-payment-consumer
+    dns_sd_configs:
+      - names: ["orders-payment-consumer"]
+        type: A
+        port: 9102
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: orders
+      - target_label: component
+        replacement: payment-consumer
+
+  - job_name: payments-outbox
+    dns_sd_configs:
+      - names: ["payments-outbox"]
+        type: A
+        port: 9103
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: payments
+      - target_label: component
+        replacement: outbox
+
+  - job_name: users-outbox
+    dns_sd_configs:
+      - names: ["users-outbox"]
+        type: A
+        port: 9104
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: users
+      - target_label: component
+        replacement: outbox
+
+  - job_name: catalog-user-consumer
+    dns_sd_configs:
+      - names: ["catalog-user-consumer"]
+        type: A
+        port: 9105
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: catalog
+      - target_label: component
+        replacement: user-consumer
+
+  - job_name: notifications
+    dns_sd_configs:
+      - names: ["notifications"]
+        type: A
+        port: 9106
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: notifications
+      - target_label: component
+        replacement: worker
+
+  - job_name: rabbitmq
+    dns_sd_configs:
+      - names: ["rabbitmq"]
+        type: A
+        port: 15692
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: rabbitmq
+      - target_label: component
+        replacement: broker
+
+  - job_name: postgres-exporter
+    dns_sd_configs:
+      - names: ["postgres-exporter"]
+        type: A
+        port: 9187
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: postgres
+      - target_label: component
+        replacement: exporter

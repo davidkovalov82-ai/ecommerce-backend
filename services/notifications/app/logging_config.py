@@ -19,6 +19,8 @@ REQUEST_ID_HEADER = "X-Request-ID"
 AMQP_REQUEST_ID_HEADER = "x-request-id"
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 HEALTH_PATHS = frozenset({"/health", "/health/live", "/health/ready"})
+METRICS_PATHS = frozenset({"/metrics"})
+SILENT_ACCESS_LOG_PATHS = HEALTH_PATHS | METRICS_PATHS
 
 _request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 _configured_component: str | None = None
@@ -366,7 +368,7 @@ class RequestLoggingMiddleware:
             raise
         else:
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
-            if path in HEALTH_PATHS and status_code < 400:
+            if path in SILENT_ACCESS_LOG_PATHS and status_code < 400:
                 return
             if status_code >= 500:
                 log_fn = self._logger.error

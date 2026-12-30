@@ -18,6 +18,7 @@ from app.api import (
 from app.config import get_api_settings
 from app.db import db
 from app.logging_config import RequestLoggingMiddleware, configure_logging
+from app.metrics import register_metrics
 
 configure_logging("catalog", "api", only_if_unconfigured=True)
 
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(RequestLoggingMiddleware, service_name="catalog")
+    register_metrics(app, "catalog")
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

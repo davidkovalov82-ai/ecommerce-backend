@@ -28,6 +28,8 @@ CATALOG_APP_PASSWORD="${CATALOG_APP_PASSWORD:?CATALOG_APP_PASSWORD must be set}"
 CART_DB_NAME="${CART_DB_NAME:-cart}"
 CART_APP_USER="${CART_APP_USER:-cart}"
 CART_APP_PASSWORD="${CART_APP_PASSWORD:?CART_APP_PASSWORD must be set}"
+PG_EXPORTER_USER="${PG_EXPORTER_USER:-postgres_exporter}"
+PG_EXPORTER_PASSWORD="${PG_EXPORTER_PASSWORD:-}"
 
 ensure_role() {
   role_name="$1"
@@ -83,12 +85,40 @@ GRANT CONNECT, TEMP ON DATABASE :"db_name" TO :"target_owner";
 SQL
 }
 
+ensure_monitor_role() {
+  role_name="$1"
+  role_password="$2"
+  psql -h "$DB_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+    -v role_name="$role_name" -At -o "$tmp_dir/check_monitor_role.txt" <<'SQL'
+SELECT 1 FROM pg_roles WHERE rolname = :'role_name';
+SQL
+  if [ "$(tr -d '[:space:]' < "$tmp_dir/check_monitor_role.txt")" != "1" ]; then
+    psql -h "$DB_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+      -v role_name="$role_name" -v role_password="$role_password" <<'SQL'
+CREATE ROLE :"role_name" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'role_password';
+SQL
+  else
+    psql -h "$DB_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+      -v role_name="$role_name" -v role_password="$role_password" <<'SQL'
+ALTER ROLE :"role_name" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD :'role_password';
+SQL
+  fi
+  psql -h "$DB_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+    -v role_name="$role_name" <<'SQL'
+GRANT pg_monitor TO :"role_name";
+GRANT CONNECT ON DATABASE postgres TO :"role_name";
+SQL
+}
+
 ensure_role "$COMMERCE_APP_USER" "$COMMERCE_APP_PASSWORD"
 ensure_role "$NOTIF_APP_USER" "$NOTIF_APP_PASSWORD"
 ensure_role "$PAYMENTS_APP_USER" "$PAYMENTS_APP_PASSWORD"
 ensure_role "$USERS_APP_USER" "$USERS_APP_PASSWORD"
 ensure_role "$CATALOG_APP_USER" "$CATALOG_APP_PASSWORD"
 ensure_role "$CART_APP_USER" "$CART_APP_PASSWORD"
+if [ -n "$PG_EXPORTER_PASSWORD" ]; then
+  ensure_monitor_role "$PG_EXPORTER_USER" "$PG_EXPORTER_PASSWORD"
+fi
 ensure_database "$COMMERCE_DB_NAME" "$COMMERCE_APP_USER"
 ensure_database "$NOTIF_DB_NAME" "$NOTIF_APP_USER"
 ensure_database "$PAYMENTS_DB_NAME" "$PAYMENTS_APP_USER"

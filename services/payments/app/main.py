@@ -9,6 +9,7 @@ from app.api import health_router, internal_router, webhook_router
 from app.config import get_api_settings
 from app.db import db
 from app.logging_config import RequestLoggingMiddleware, configure_logging
+from app.metrics import register_metrics
 
 configure_logging("payments", "api", only_if_unconfigured=True)
 
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     application.add_middleware(RequestLoggingMiddleware, service_name="payments")
+    register_metrics(application, "payments")
     application.include_router(health_router)
     application.include_router(internal_router)
     application.include_router(webhook_router)

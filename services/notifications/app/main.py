@@ -14,6 +14,11 @@ from app.heartbeat import (
     DEFAULT_WORKER_HEARTBEAT_PATH,
 )
 from app.logging_config import configure_logging
+from app.metrics import (
+    resolve_worker_metrics_port,
+    start_worker_metrics_server,
+    stop_worker_metrics_server,
+)
 from app.worker import DeliveryWorker
 
 configure_logging("notifications", "worker")
@@ -54,6 +59,7 @@ def run_service(
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
 
+    metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9106))
     worker_thread: threading.Thread | None = None
     if not consumer_only and not worker_only:
         worker_thread = threading.Thread(
@@ -81,6 +87,7 @@ def run_service(
         stop_event.set()
         if worker_thread is not None:
             worker_thread.join(timeout=5.0)
+        stop_worker_metrics_server(metrics_server)
         db.close()
 
 

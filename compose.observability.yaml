@@ -4,11 +4,70 @@ x-obs-logging: &obs-logging
     max-size: "10m"
     max-file: "3"
 
+x-obs-common: &obs-common
+  restart: unless-stopped
+  logging: *obs-logging
+
 services:
+  db-init:
+    environment:
+      PG_EXPORTER_USER: ${POSTGRES_EXPORTER_USER:-postgres_exporter}
+      PG_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?Set POSTGRES_EXPORTER_PASSWORD in .env}
+
+  postgres-exporter:
+    <<: *obs-common
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_URI: db:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_EXPORTER_USER:-postgres_exporter}
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD:?Set POSTGRES_EXPORTER_PASSWORD in .env}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9187/ >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  alertmanager:
+    <<: *obs-common
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ${ALERTMANAGER_CONFIG_FILE:-./observability/alertmanager/alertmanager.yml}:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9093/-/healthy >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    <<: *obs-common
+    image: prom/prometheus:v3.2.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ${PROMETHEUS_CONFIG_FILE:-./observability/prometheus/prometheus.yml}:/etc/prometheus/prometheus.yml:ro
+      - ${PROMETHEUS_RULES_DIR:-./observability/prometheus/rules}:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9090/-/ready >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
   loki:
+    <<: *obs-common
     image: grafana/loki:3.4.2
-    restart: unless-stopped
-    logging: *obs-logging
     command: ["-config.file=/etc/loki/local-config.yaml"]
     volumes:
       - ./observability/loki/loki-config.yaml:/etc/loki/local-config.yaml:ro
@@ -20,9 +79,8 @@ services:
       retries: 15
 
   alloy:
+    <<: *obs-common
     image: grafana/alloy:v1.8.1
-    restart: unless-stopped
-    logging: *obs-logging
     environment:
       OBSERVABILITY_COMPOSE_PROJECT: ${OBSERVABILITY_COMPOSE_PROJECT:-commerce}
     command:
@@ -46,9 +104,8 @@ services:
       retries: 10
 
   grafana:
+    <<: *obs-common
     image: grafana/grafana:11.6.0
-    restart: unless-stopped
-    logging: *obs-logging
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
@@ -63,6 +120,8 @@ services:
     depends_on:
       loki:
         condition: service_healthy
+      prometheus:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/health | grep -q ok"]
       interval: 5s
@@ -73,3 +132,5 @@ volumes:
   loki_data:
   alloy_data:
   grafana_data:
+  prometheus_data:
+  alertmanager_data:

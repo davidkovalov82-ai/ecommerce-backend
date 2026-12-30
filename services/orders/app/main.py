@@ -13,6 +13,7 @@ from app.config import get_api_settings
 from app.db import db
 from app.dependencies import DbSession
 from app.logging_config import RequestLoggingMiddleware, configure_logging
+from app.metrics import register_metrics
 from app.modules.orders.api import router as orders_router
 from app.modules.orders.api import seller_shipments_router
 
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(RequestLoggingMiddleware, service_name="orders")
+    register_metrics(app, "orders")
 
     @app.get("/health")
     def health_check() -> dict[str, str]:

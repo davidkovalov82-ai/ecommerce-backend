@@ -1,0 +1,79 @@
+groups:
+  - name: ecommerce-alerts
+    rules:
+      - alert: ServiceDown
+        expr: |
+          up == 0
+          or absent(up{job="users", service="users"})
+          or absent(up{job="catalog", service="catalog"})
+          or absent(up{job="cart", service="cart"})
+          or absent(up{job="orders", service="orders"})
+          or absent(up{job="payments", service="payments"})
+          or absent(up{job="orders-outbox", service="orders"})
+          or absent(up{job="orders-payment-consumer", service="orders"})
+          or absent(up{job="payments-outbox", service="payments"})
+          or absent(up{job="users-outbox", service="users"})
+          or absent(up{job="catalog-user-consumer", service="catalog"})
+          or absent(up{job="notifications", service="notifications"})
+          or absent(up{job="rabbitmq", service="rabbitmq"})
+          or absent(up{job="postgres-exporter", service="postgres"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Сервис {{ $labels.job }} недоступен"
+          description: "Сервис {{ $labels.job }} (service={{ $labels.service }}{{ if $labels.instance }}, instance={{ $labels.instance }}{{ end }}) недоступен для Prometheus более 1 минуты. Инструкция: docs/monitoring.md#servicedown."
+
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL недоступен для exporter"
+          description: "Метрика pg_up равна 0 более 1 минуты. Проверьте контейнер db и роль статистики. Инструкция: docs/monitoring.md#postgresdown."
+
+      - alert: HighHttp5xxRate
+        expr: (sum by (service) (rate(http_request_errors_total{status_class="5xx"}[5m])) / clamp_min(sum by (service) (rate(http_requests_total[5m])), 0.001)) > 0.05 and sum by (service) (rate(http_request_errors_total{status_class="5xx"}[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Высокая доля 5xx в сервисе {{ $labels.service }}"
+          description: "Доля ответов 5xx превышает 5% за последние 5 минут (текущее значение: {{ $value | humanizePercentage }}). Инструкция: docs/monitoring.md#highhttp5xxrate."
+
+      - alert: HighHttpLatencyP95
+        expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[5m]))) > 1.0 and sum by (service) (rate(http_request_duration_seconds_count[5m])) > 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая задержка p95 в сервисе {{ $labels.service }}"
+          description: "p95 времени ответа превышает 1.0 с за последние 5 минут (текущее значение: {{ $value | humanizeDuration }}). Инструкция: docs/monitoring.md#highhttplatencyp95."
+
+      - alert: RabbitMQDLQMessages
+        expr: max by (queue) (rabbitmq_queue_messages{queue=~".*dlq.*"}) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Сообщения в DLQ {{ $labels.queue }}"
+          description: "В очереди dead-letter {{ $labels.queue }} находится {{ $value }} сообщений. Инструкция: docs/monitoring.md#rabbitmqdlqmessages."
+
+      - alert: OutboxStaleEvents
+        expr: outbox_oldest_pending_age_seconds > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Старые неотправленные события в outbox {{ $labels.service }}"
+          description: "Самое старое pending-событие в outbox сервиса {{ $labels.service }} ожидает {{ $value | humanizeDuration }} (порог 60 с). Инструкция: docs/monitoring.md#outboxstaleevents."
+
+      - alert: WorkerStuck
+        expr: (time() - worker_last_success_timestamp_seconds) > 120
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Воркер {{ $labels.service }}/{{ $labels.worker }} завис"
+          description: "Последний успешный цикл воркера {{ $labels.service }}/{{ $labels.worker }} завершился {{ $value | humanizeDuration }} назад (порог 120 с). Инструкция: docs/monitoring.md#workerstuck."

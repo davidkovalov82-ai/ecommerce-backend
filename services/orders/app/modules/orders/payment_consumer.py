@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_payment_consumer_settings
 from app.logging_config import extract_request_id_from_headers, request_id_context
+from app.metrics import record_worker_cycle, record_worker_event
 from app.modules.catalog.client import CatalogClient
 from app.modules.orders.payment_contracts import (
     PaymentContractError,
@@ -176,6 +177,7 @@ class RabbitMQPaymentEventConsumer:
                 exc.reason,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("orders", "payment-consumer", "invalid", "dlq")
             return True
 
         try:
@@ -195,6 +197,7 @@ class RabbitMQPaymentEventConsumer:
                 type(exc).__name__,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("orders", "payment-consumer", event.event_type, "dlq")
             return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
@@ -205,6 +208,9 @@ class RabbitMQPaymentEventConsumer:
                 f"{type(exc).__name__}: {exc}"[:300],
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            record_worker_event(
+                "orders", "payment-consumer", event.event_type, "requeued"
+            )
             return False
 
         logger.info(
@@ -220,6 +226,7 @@ class RabbitMQPaymentEventConsumer:
             self._before_ack_hook(event, channel, method)
 
         channel.basic_ack(delivery_tag=method.delivery_tag)
+        record_worker_event("orders", "payment-consumer", event.event_type, "success")
         return True
 
     def consume_available(
@@ -288,6 +295,7 @@ class RabbitMQPaymentEventConsumer:
                     self.exchange,
                 )
                 self._touch_heartbeat()
+                record_worker_cycle("orders", "payment-consumer", success=True)
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -298,15 +306,20 @@ class RabbitMQPaymentEventConsumer:
                         break
                     if method is None:
                         self._touch_heartbeat()
+                        record_worker_cycle("orders", "payment-consumer", success=True)
                         continue
                     if self._handle_message(channel, method, properties, body):
                         self._touch_heartbeat()
+                        record_worker_cycle("orders", "payment-consumer", success=True)
+                    else:
+                        record_worker_cycle("orders", "payment-consumer", success=False)
 
                 if channel is not None and channel.is_open:
                     channel.cancel()
             except (pika.exceptions.AMQPError, OSError, TimeoutError) as exc:
                 if stop_event is not None and stop_event.is_set():
                     break
+                record_worker_cycle("orders", "payment-consumer", success=False)
                 logger.warning(
                     "RabbitMQ payment consumer connection lost error=%s; retrying in %.1fs",
                     f"{type(exc).__name__}: {exc}"[:300],

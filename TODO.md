@@ -22,6 +22,10 @@
 - [ ] Отключить `discover_service_name` в Loki (если потребуется убрать автоматически добавляемый label `service_name`, дублирующий `service`).
 - [ ] Добавить OpenTelemetry distributed tracing (W3C `traceparent` / spans) поверх существующего `X-Request-ID`.
 - [ ] Перевести `error_log` nginx в структурированный формат или разбирать его отдельным stage в Alloy.
+- [ ] Добавить метрики API Gateway (`nginx-prometheus-exporter` или `stub_status` / VTS) в Prometheus и на дашборд Grafana.
+- [ ] Настроить внешние каналы доставки Alertmanager (Slack / Telegram / PagerDuty / production SMTP) для staging и production.
+- [ ] Вынести `app/metrics.py` в общий переиспользуемый модуль вместе с `heartbeat.py` и `logging_config.py`, когда появится политика общих зависимостей.
+- [ ] Добавить unit-тесты на правила алертов через `promtool test rules` (симулируя `HighHttp5xxRate`, `HighHttpLatencyP95`, `RabbitMQDLQMessages`, `OutboxStaleEvents`, `WorkerStuck`).
 
 ## Этап 7 (Kubernetes)
 

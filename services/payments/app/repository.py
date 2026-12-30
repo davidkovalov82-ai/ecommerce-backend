@@ -223,6 +223,24 @@ class PaymentRepository:
         )
         return self._session.scalars(stmt).all()
 
+    def get_outbox_backlog_stats(self) -> tuple[int, float]:
+        """Возвращает (pending_count, oldest_age_seconds) для таблицы payment_outbox_events."""
+        stmt = select(
+            func.count(PaymentOutboxEvent.id),
+            func.min(PaymentOutboxEvent.created_at),
+        ).where(PaymentOutboxEvent.status == "pending")
+        count, oldest_dt = self._session.execute(stmt).one()
+        pending_count = int(count or 0)
+        if pending_count == 0 or oldest_dt is None:
+            return (0, 0.0)
+        if oldest_dt.tzinfo is None:
+            oldest_dt = oldest_dt.replace(tzinfo=datetime.UTC)
+        age_seconds = max(
+            0.0,
+            (datetime.datetime.now(datetime.UTC) - oldest_dt).total_seconds(),
+        )
+        return (pending_count, age_seconds)
+
     def get_outbox_event_by_id_for_update(
         self, outbox_id: int
     ) -> PaymentOutboxEvent | None:

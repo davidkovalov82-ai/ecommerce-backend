@@ -9,6 +9,7 @@ from app.api import auth_router, internal_router, router
 from app.config import get_api_settings
 from app.db import db
 from app.logging_config import RequestLoggingMiddleware, configure_logging
+from app.metrics import register_metrics
 
 configure_logging("users", "api", only_if_unconfigured=True)
 
@@ -28,6 +29,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RequestLoggingMiddleware, service_name="users")
+register_metrics(app, "users")
 
 app.include_router(router)
 app.include_router(auth_router)

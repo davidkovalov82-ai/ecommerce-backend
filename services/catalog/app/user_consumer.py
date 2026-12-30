@@ -25,9 +25,21 @@ from sqlalchemy.orm import Session
 
 from app.config import get_worker_settings
 from app.logging_config import extract_request_id_from_headers, request_id_context
+from app.metrics import record_worker_cycle, record_worker_event
 from app.repository import SellerStatusRepository
 
 logger = logging.getLogger(__name__)
+
+_KNOWN_USER_EVENT_TYPES = frozenset(
+    {"user.blocked", "user.unblocked", "user.closed", "user.status_changed"}
+)
+
+
+def _safe_user_event_type(raw_event_type: object) -> str:
+    if isinstance(raw_event_type, str) and raw_event_type in _KNOWN_USER_EVENT_TYPES:
+        return raw_event_type
+    return "other"
+
 
 _TRANSIENT_DB_ERRORS = (
     OperationalError,
@@ -130,6 +142,7 @@ class RabbitMQUserEventConsumer:
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             logger.warning("Unparseable user event body: %s; dead-lettering", exc)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         if not isinstance(payload, dict):
@@ -137,10 +150,12 @@ class RabbitMQUserEventConsumer:
                 "User event payload is not a JSON object: %s; dropping", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         event_id = payload.get("event_id")
         event_type = payload.get("event_type", "user.status_changed")
+        safe_event_type = _safe_user_event_type(event_type)
         user_id = payload.get("user_id")
         status = payload.get("status")
         occurred_at_raw = payload.get("occurred_at")
@@ -150,6 +165,7 @@ class RabbitMQUserEventConsumer:
                 "Missing or invalid event_id in payload: %s; dropping", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         try:
@@ -161,6 +177,7 @@ class RabbitMQUserEventConsumer:
                 "Invalid user_id in user event: %s (%s); dropping", user_id, exc
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         if (
@@ -170,6 +187,7 @@ class RabbitMQUserEventConsumer:
         ):
             logger.warning("Invalid status in user event: %s; dropping", status)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         if not occurred_at_raw:
@@ -177,6 +195,7 @@ class RabbitMQUserEventConsumer:
                 "Missing occurred_at in user event payload: %s; dead-lettering", payload
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         try:
@@ -190,6 +209,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", "invalid", "dlq")
             return True
 
         try:
@@ -209,6 +229,9 @@ class RabbitMQUserEventConsumer:
                     )
                     session.commit()
                     channel.basic_ack(delivery_tag=method.delivery_tag)
+                    record_worker_event(
+                        "catalog", "user-consumer", safe_event_type, "duplicate"
+                    )
                     return True
 
                 # 2. Обновяване на статус със защита от по-стари събития
@@ -220,6 +243,7 @@ class RabbitMQUserEventConsumer:
                 session.commit()
 
             channel.basic_ack(delivery_tag=method.delivery_tag)
+            record_worker_event("catalog", "user-consumer", safe_event_type, "success")
             return True
         except DataError as exc:
             logger.warning(
@@ -229,6 +253,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", safe_event_type, "dlq")
             return True
         except _TRANSIENT_DB_ERRORS as exc:
             logger.warning(
@@ -239,6 +264,7 @@ class RabbitMQUserEventConsumer:
             if self.retry_delay > 0:
                 time.sleep(self.retry_delay)
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            record_worker_event("catalog", "user-consumer", safe_event_type, "requeued")
             return False
         except Exception as exc:  # noqa: BLE001
             logger.error(
@@ -247,6 +273,7 @@ class RabbitMQUserEventConsumer:
                 exc,
             )
             channel.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            record_worker_event("catalog", "user-consumer", safe_event_type, "dlq")
             return True
 
     def consume_available(self, max_messages: int = 100) -> int:
@@ -303,6 +330,7 @@ class RabbitMQUserEventConsumer:
                     self.exchange,
                 )
                 self._touch_heartbeat()
+                record_worker_cycle("catalog", "user-consumer", success=True)
 
                 for method, properties, body in channel.consume(
                     queue=self.events_queue,
@@ -313,13 +341,18 @@ class RabbitMQUserEventConsumer:
                         break
                     if method is None:
                         self._touch_heartbeat()
+                        record_worker_cycle("catalog", "user-consumer", success=True)
                         continue
                     if self._handle_message(channel, method, properties, body):
                         self._touch_heartbeat()
+                        record_worker_cycle("catalog", "user-consumer", success=True)
+                    else:
+                        record_worker_cycle("catalog", "user-consumer", success=False)
             except (
                 pika.exceptions.AMQPConnectionError,
                 pika.exceptions.AMQPChannelError,
             ) as exc:
+                record_worker_cycle("catalog", "user-consumer", success=False)
                 logger.warning(
                     "RabbitMQ connection lost (%s); reconnecting in %.1fs...",
                     exc,
