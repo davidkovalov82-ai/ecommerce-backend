@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.logging_config import get_request_id
-from app.mailer import AccountMailer
+from app.mailer import AccountMailer, EmailDeliveryError
 from app.models import (
     AccountModerationLog,
     PasswordResetToken,
@@ -291,11 +291,18 @@ class UserService:
                 token=plain_token,
                 reset_url=reset_url,
             )
-        except (OSError, smtplib.SMTPException) as exc:
-            logger.warning(
-                "Failed to deliver password reset email to %s: %s",
+        except (EmailDeliveryError, OSError, smtplib.SMTPException) as exc:
+            error_kind = getattr(exc, "error_kind", type(exc).__name__)
+            log_fn = (
+                logger.error
+                if error_kind in ("auth_error", "tls_error")
+                else logger.warning
+            )
+            log_fn(
+                "Failed to deliver password reset email to %s: error_kind=%s error=%s",
                 locked_user.email,
-                type(exc).__name__,
+                error_kind,
+                str(exc) if isinstance(exc, EmailDeliveryError) else type(exc).__name__,
             )
             return
 

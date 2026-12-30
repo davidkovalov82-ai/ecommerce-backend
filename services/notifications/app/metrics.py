@@ -27,6 +27,16 @@ WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS = Gauge(
     "Unix timestamp of last successful worker cycle",
     ["service", "worker"],
 )
+NOTIFICATION_DELIVERIES_FAILED_TOTAL = Counter(
+    "notification_deliveries_failed_total",
+    "Total permanently failed notification deliveries",
+    ["channel", "reason"],
+)
+NOTIFICATION_PROVIDER_AUTH_ERRORS_TOTAL = Counter(
+    "notification_provider_auth_errors_total",
+    "Total provider authentication errors (SMTP/Twilio)",
+    ["channel", "provider"],
+)
 
 
 class _QuietMetricsHandler(MetricsHandler):
@@ -128,3 +138,25 @@ def record_worker_event(
         ).inc()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to record worker event metric: %s", exc)
+
+
+def record_delivery_permanent_failure(channel: str, reason: str) -> None:
+    """Фиксирует окончательно неотправленное уведомление (email или sms)."""
+    try:
+        NOTIFICATION_DELIVERIES_FAILED_TOTAL.labels(
+            channel=channel,
+            reason=reason,
+        ).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record permanent delivery failure metric: %s", exc)
+
+
+def record_provider_auth_error(channel: str, provider: str) -> None:
+    """Фиксирует ошибку авторизации провайдера (SMTP/Twilio)."""
+    try:
+        NOTIFICATION_PROVIDER_AUTH_ERRORS_TOTAL.labels(
+            channel=channel,
+            provider=provider,
+        ).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record provider auth error metric: %s", exc)

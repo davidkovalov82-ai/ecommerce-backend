@@ -78,6 +78,10 @@ class WorkerSettings(DatabaseSettings):
     smtp_host: str = "localhost"
     smtp_port: int = 1025
     smtp_from: str = "noreply@example.com"
+    smtp_security: Literal["none", "starttls", "tls"] = "none"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_ca_file: str | None = None
     smtp_timeout_seconds: float = 5.0
     mailpit_web_url: str = "http://localhost:8025"
 
@@ -103,6 +107,30 @@ class WorkerSettings(DatabaseSettings):
         if not v or not v.strip():
             raise ValueError("RABBITMQ_USER and RABBITMQ_PASSWORD must not be empty")
         return v
+
+    @field_validator("smtp_ca_file", mode="before")
+    @classmethod
+    def normalize_smtp_ca_file(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        text = str(v).strip()
+        return text or None
+
+    @model_validator(mode="after")
+    def validate_smtp_configuration(self) -> "WorkerSettings":
+        """Запрещает отправку логина и пароля SMTP без шифрования."""
+        has_user = bool(self.smtp_username.strip())
+        has_pass = bool(self.smtp_password.strip())
+        if has_user != has_pass:
+            raise ValueError(
+                "SMTP_USERNAME and SMTP_PASSWORD must both be set or both be empty"
+            )
+        if (has_user or has_pass) and self.smtp_security == "none":
+            raise ValueError(
+                "SMTP authentication (SMTP_USERNAME/SMTP_PASSWORD) is forbidden "
+                "when SMTP_SECURITY=none; use 'starttls' or 'tls'"
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_timeouts_and_lease(self) -> "WorkerSettings":

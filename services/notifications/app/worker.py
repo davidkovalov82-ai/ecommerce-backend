@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.email_sender import EmailSender, EmailSenderProtocol
 from app.logging_config import request_id_context
-from app.metrics import record_worker_cycle, record_worker_event
+from app.metrics import (
+    record_delivery_permanent_failure,
+    record_provider_auth_error,
+    record_worker_cycle,
+    record_worker_event,
+)
 from app.repository import ClaimedDelivery, NotificationRepository
 from app.sms_sender import (
     SmsSenderProtocol,
@@ -22,6 +27,18 @@ from app.sms_sender import (
 )
 
 logger = logging.getLogger(__name__)
+
+_ALLOWED_FAILURE_REASONS = frozenset(
+    {
+        "auth_error",
+        "tls_error",
+        "permanent_smtp_error",
+        "invalid_recipient",
+        "config_error",
+        "invalid_input",
+        "permanent_error",
+    }
+)
 
 _EMAIL_PATTERN = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _PHONE_PATTERN = re.compile(r"\+?\d[\d\s\-()]{5,}\d")
@@ -185,6 +202,9 @@ class DeliveryWorker:
             claim_time = now if now is not None else self._clock()
             with self._session_factory() as session:
                 repo = NotificationRepository(session)
+                expired_by_channel = repo.expire_exhausted_processing_leases_by_channel(
+                    now=claim_time
+                )
                 claimed_batch = repo.claim_due_deliveries(
                     limit=1,
                     lease_seconds=self._delivery_lease_seconds,
@@ -192,6 +212,12 @@ class DeliveryWorker:
                     exclude_delivery_ids=attempted_ids,
                 )
                 session.commit()
+
+            for expired_channel, expired_count in expired_by_channel.items():
+                for _ in range(expired_count):
+                    record_delivery_permanent_failure(
+                        expired_channel, "max_attempts_exhausted"
+                    )
 
             if not claimed_batch:
                 break
@@ -227,6 +253,16 @@ class DeliveryWorker:
                 raise ValueError(f"unsupported_channel:{task.channel}")
         except Exception as exc:  # noqa: BLE001
             safe_error = _sanitize_error_message(exc, task.payload)
+            retryable = bool(getattr(exc, "retryable", not isinstance(exc, ValueError)))
+            raw_error_kind = getattr(
+                exc,
+                "error_kind",
+                "invalid_input" if isinstance(exc, ValueError) else "unexpected_error",
+            )
+            error_kind = str(raw_error_kind)
+            if error_kind == "auth_error":
+                provider = "smtp" if task.channel == "email" else "twilio"
+                record_provider_auth_error(task.channel, provider)
             retry_delay = (
                 self._email_retry_delay_seconds
                 if task.channel == "email"
@@ -239,12 +275,18 @@ class DeliveryWorker:
                     task,
                     error_message=safe_error,
                     retry_delay_seconds=retry_delay,
+                    retryable=retryable,
                     now=finalize_time,
                 )
                 session.commit()
 
-            logger.warning(
-                "Delivery failed delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s/%s outcome=%s error=%s",
+            log_fn = (
+                logger.error
+                if error_kind in ("auth_error", "tls_error")
+                else logger.warning
+            )
+            log_fn(
+                "Delivery failed delivery_id=%s event_id=%s order_id=%s shipment_id=%s channel=%s attempt=%s/%s retryable=%s error_kind=%s outcome=%s error=%s",
                 task.delivery_id,
                 task.event_id,
                 task.order_id,
@@ -252,12 +294,23 @@ class DeliveryWorker:
                 task.channel,
                 task.attempt_count,
                 task.max_attempts,
+                retryable,
+                error_kind,
                 outcome,
                 safe_error,
             )
             if outcome == "retry_scheduled":
                 return "retried"
             if outcome == "failed":
+                if not retryable:
+                    reason = (
+                        error_kind
+                        if error_kind in _ALLOWED_FAILURE_REASONS
+                        else "permanent_error"
+                    )
+                else:
+                    reason = "max_attempts_exhausted"
+                record_delivery_permanent_failure(task.channel, reason)
                 return "failed"
             return "stale"
 
