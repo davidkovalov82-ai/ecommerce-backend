@@ -4,7 +4,9 @@ import datetime
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -373,3 +375,238 @@ def test_concurrent_cancel_and_ship_race_only_one_wins(
         assert refreshed_order.created_at <= datetime.datetime.now(
             datetime.UTC
         ) + datetime.timedelta(seconds=10)
+
+
+@pytest.mark.parametrize("order_status", ["refund_pending", "refunded", "delivered"])
+@pytest.mark.parametrize(
+    "event_type", ["payment.failed", "payment.expired", "payment.processing"]
+)
+@pytest.mark.parametrize("expired_reserve", [False, True])
+@pytest.mark.parametrize("use_matching_key", [True, False])
+def test_late_payment_events_do_not_mutate_post_paid_orders(
+    db_session: Session,
+    order_status: str,
+    event_type: str,
+    expired_reserve: bool,
+    use_matching_key: bool,
+) -> None:
+    """Поздние payment.failed/expired/processing не меняют ни статус, ни остатки, ни ключи попыток."""
+    buyer, _ = _create_user_and_token(
+        db_session, email=f"late_{uuid.uuid4().hex[:8]}@example.com"
+    )
+    product = _create_product(
+        db_session, title="Late Event Item", price_minor=2000, stock=10
+    )
+    expires_at = datetime.datetime.now(datetime.UTC) + (
+        datetime.timedelta(minutes=-10)
+        if expired_reserve
+        else datetime.timedelta(minutes=30)
+    )
+    order = _create_order(
+        db_session,
+        buyer.id,
+        product,
+        quantity=2,
+        status=order_status,
+    )
+    order.expires_at = expires_at
+    db_session.commit()
+    stock_before = product.stock
+    attempt_key_before = order.active_attempt_key
+    seq_before = order.payment_attempt_seq
+    reservations_before = dict(shared_catalog_client._reservations)
+
+    svc = OrderService(
+        order_repository=OrderRepository(db_session),
+        catalog_client=shared_catalog_client,
+        session=db_session,
+    )
+    event_key = (
+        order.current_attempt_key
+        if use_matching_key
+        else f"order_{order.id}_attempt_stale"
+    )
+    outcome = svc.apply_payment_event(
+        make_payment_event(
+            event_type=event_type,
+            order_id=order.id,
+            attempt_key=event_key,
+            amount_minor=order.total_minor,
+            currency="EUR",
+        )
+    )
+    assert outcome == "ignored"
+
+    db_session.refresh(order)
+    db_session.refresh(product)
+    assert order.status == order_status
+    assert order.active_attempt_key == attempt_key_before
+    assert order.payment_attempt_seq == seq_before
+    assert product.stock == stock_before
+    assert shared_catalog_client._reservations == reservations_before
+    outbox_rows = db_session.scalars(
+        select(OrderOutboxEvent).where(OrderOutboxEvent.order_id == order.id)
+    ).all()
+    assert outbox_rows == []
+
+
+@pytest.mark.parametrize("order_status", ["refund_pending", "refunded", "delivered"])
+def test_reconcile_expired_orders_skips_post_paid_statuses_even_on_race(
+    db_session: Session,
+    order_status: str,
+) -> None:
+    """Сверка просроченных заказов не меняет refund_pending, refunded, delivered (в том числе при гонке фаз 1->3)."""
+    buyer, _ = _create_user_and_token(
+        db_session, email=f"rec_{uuid.uuid4().hex[:8]}@example.com"
+    )
+    product = _create_product(
+        db_session, title="Reconcile Guard Item", price_minor=1800, stock=10
+    )
+    past = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=15)
+    order = _create_order(
+        db_session,
+        buyer.id,
+        product,
+        quantity=2,
+        status=order_status,
+    )
+    order.expires_at = past
+    db_session.commit()
+    stock_before = product.stock
+
+    # 1) Прямая выборка не включает post-paid статусы
+    payments_mock = MagicMock()
+    svc = OrderService(
+        order_repository=OrderRepository(db_session),
+        catalog_client=shared_catalog_client,
+        payments_client=payments_mock,
+        session=db_session,
+    )
+    stats = svc.reconcile_expired_orders()
+    assert stats["expired"] == 0
+    assert payments_mock.cancel_order_payment.call_count == 0
+
+    # 2) Симуляция гонки между фазой 1 (pending_payment) и фазой 3 (status стал post-paid)
+    race_order = _create_order(
+        db_session,
+        buyer.id,
+        product,
+        quantity=1,
+        status="pending_payment",
+    )
+    race_order.expires_at = past
+    db_session.commit()
+    race_stock_before = product.stock
+
+    def _mutate_during_phase2(**_kwargs: object) -> None:
+        o = db_session.get(Order, race_order.id)
+        assert o is not None
+        o.status = order_status
+        db_session.commit()
+
+    payments_mock.cancel_order_payment.side_effect = _mutate_during_phase2
+    res = svc._reconcile_single_expired_order(
+        race_order.id, datetime.datetime.now(datetime.UTC)
+    )
+    assert res == "skipped"
+
+    db_session.refresh(order)
+    db_session.refresh(race_order)
+    db_session.refresh(product)
+    assert order.status == order_status
+    assert race_order.status == order_status
+    assert product.stock == race_stock_before
+    assert stock_before >= race_stock_before
+    for oid in (order.id, race_order.id):
+        outbox_rows = db_session.scalars(
+            select(OrderOutboxEvent).where(OrderOutboxEvent.order_id == oid)
+        ).all()
+        assert outbox_rows == []
+
+
+def test_refund_failed_after_succeeded_and_partial_refund_event_guards(
+    db_session: Session,
+) -> None:
+    """payment.refund_failed после refunded фиксирует расхождение без повторных писем/списаний; частичный payment.refunded не закрывает заказ."""
+    buyer, _ = _create_user_and_token(
+        db_session, email=f"rfguard_{uuid.uuid4().hex[:8]}@example.com"
+    )
+    product = _create_product(
+        db_session, title="Refund Guard Item", price_minor=3000, stock=10
+    )
+    order = _create_order(
+        db_session,
+        buyer.id,
+        product,
+        quantity=1,
+        status="refund_pending",
+    )
+    catalog_mock = MagicMock()
+    svc = OrderService(
+        order_repository=OrderRepository(db_session),
+        catalog_client=catalog_mock,
+        session=db_session,
+    )
+
+    # Частичный payment.refunded не закрывает заказ и не возвращает остатки
+    partial_ev = make_payment_event(
+        event_type="payment.refunded",
+        order_id=order.id,
+        amount_minor=1500,
+        currency="EUR",
+    )
+    assert svc.apply_payment_event(partial_ev) == "discrepancy"
+    db_session.refresh(order)
+    assert order.status == "refund_pending"
+    assert catalog_mock.release_stock.call_count == 0
+    assert (
+        db_session.scalars(
+            select(OrderPaymentDiscrepancy).where(
+                OrderPaymentDiscrepancy.order_id == order.id,
+                OrderPaymentDiscrepancy.reason == "refund_amount_mismatch",
+            )
+        ).first()
+        is not None
+    )
+
+    # Полный payment.refunded закрывает заказ и создаёт ровно 1 order.refunded
+    full_ev = make_payment_event(
+        event_type="payment.refunded",
+        order_id=order.id,
+        amount_minor=3000,
+        currency="EUR",
+    )
+    assert svc.apply_payment_event(full_ev) == "refunded"
+    db_session.refresh(order)
+    assert order.status == "refunded"
+    assert catalog_mock.release_stock.call_count == 1
+
+    # Поздний payment.refund_failed после succeeded -> расхождение, статус и остатки не меняются, 2-го письма нет
+    failed_after_ev = make_payment_event(
+        event_type="payment.refund_failed",
+        order_id=order.id,
+        amount_minor=3000,
+        currency="EUR",
+    )
+    failed_after_ev.payload["failure_reason"] = "refund_failed_after_succeeded"
+    assert svc.apply_payment_event(failed_after_ev) == "refund_failed"
+
+    db_session.refresh(order)
+    assert order.status == "refunded"
+    assert catalog_mock.release_stock.call_count == 1
+    refunded_outbox = db_session.scalars(
+        select(OrderOutboxEvent).where(
+            OrderOutboxEvent.order_id == order.id,
+            OrderOutboxEvent.event_type == "order.refunded",
+        )
+    ).all()
+    assert len(refunded_outbox) == 1
+    assert (
+        db_session.scalars(
+            select(OrderPaymentDiscrepancy).where(
+                OrderPaymentDiscrepancy.order_id == order.id,
+                OrderPaymentDiscrepancy.reason == "refund_failed",
+            )
+        ).first()
+        is not None
+    )

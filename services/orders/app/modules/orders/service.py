@@ -42,6 +42,13 @@ from app.modules.orders.schemas import ShippingAddress
 
 logger = logging.getLogger(__name__)
 
+PAID_OR_POST_PAID_ORDER_STATUSES: frozenset[str] = frozenset(
+    {"paid", "refund_pending", "refunded", "delivered"}
+)
+PAYMENT_FINALIZED_ORDER_STATUSES: frozenset[str] = frozenset(
+    {"paid", "refund_pending", "refunded", "delivered", "cancelled", "expired"}
+)
+
 
 class CartEmpty(Exception):
     """Сигнализира, че потребителската количка е празна при опит за поръчка."""
@@ -1025,15 +1032,15 @@ class OrderService:
                 if order_rec is None:
                     raise OrderNotFound(f"Order with id {order_id} not found")
 
-                if order_rec.status == "paid":
+                if order_rec.status in PAID_OR_POST_PAID_ORDER_STATUSES:
                     self._session.rollback()
                     raise OrderStateConflict(
-                        current_status="paid",
+                        current_status=order_rec.status,
                         message="Cannot expire order: payment already completed",
                     )
 
                 should_release = False
-                if order_rec.status not in ("cancelled", "expired"):
+                if order_rec.status not in PAYMENT_FINALIZED_ORDER_STATUSES:
                     order_rec.status = "expired"
                     self._restore_order_stock(order_rec)
                     should_release = True
@@ -1139,7 +1146,9 @@ class OrderService:
                     outcome = "paid"
 
             elif event.event_type == "payment.processing":
-                if event.attempt_key != current_attempt_key:
+                if order.status in PAYMENT_FINALIZED_ORDER_STATUSES:
+                    outcome = "ignored"
+                elif event.attempt_key != current_attempt_key:
                     outcome = "ignored_stale_attempt"
                 elif order.status == "pending_payment":
                     order.status = "payment_processing"
@@ -1150,16 +1159,16 @@ class OrderService:
                     outcome = "ignored"
 
             elif event.event_type in ("payment.failed", "payment.expired"):
-                if event.attempt_key != current_attempt_key:
+                if order.status in PAYMENT_FINALIZED_ORDER_STATUSES:
+                    outcome = "ignored"
+                elif event.attempt_key != current_attempt_key:
                     outcome = "ignored_stale_attempt"
                 else:
                     now = datetime.datetime.now(datetime.UTC)
                     is_expired = (
                         order.expires_at is not None and order.expires_at <= now
                     )
-                    if order.status in ("paid", "cancelled", "expired"):
-                        outcome = "ignored"
-                    elif is_expired:
+                    if is_expired:
                         order.status = "expired"
                         self._restore_order_stock(order)
                         outcome = "expired"
@@ -1180,14 +1189,7 @@ class OrderService:
 
             elif event.event_type == "payment.cancelled":
                 # Потвърдена отмяна на цялата поръчка от Payments (игнорира вече платени/финализирани)
-                if order.status in (
-                    "paid",
-                    "refund_pending",
-                    "refunded",
-                    "delivered",
-                    "cancelled",
-                    "expired",
-                ):
+                if order.status in PAYMENT_FINALIZED_ORDER_STATUSES:
                     outcome = "ignored"
                 else:
                     order.status = "cancelled"
@@ -1201,19 +1203,41 @@ class OrderService:
                 if order.status == "refunded":
                     outcome = "already_refunded"
                 elif order.status in ("refund_pending", "paid"):
-                    order.status = "refunded"
-                    self._restore_order_stock(order)
-                    self._record_order_refunded_outbox_event(
-                        order,
-                        amount_minor=(
-                            event.amount_minor
-                            if event.amount_minor is not None
-                            else order.total_minor
-                        ),
-                        currency=event.currency or order.currency,
-                        refund_id=event.stripe_refund_id,
-                    )
-                    outcome = "refunded"
+                    if (
+                        event.amount_minor != order.total_minor
+                        or (event.currency or "").upper() != order.currency.upper()
+                    ):
+                        self._order_repository.record_payment_discrepancy_idempotent(
+                            order_id=order.id,
+                            payment_attempt_id=event.payment_attempt_id,
+                            event_id=event.event_id,
+                            reason="refund_amount_mismatch",
+                            amount_minor=(
+                                event.amount_minor
+                                if event.amount_minor is not None
+                                else 0
+                            ),
+                            currency=(event.currency or order.currency).upper(),
+                            stripe_session_id=event.stripe_session_id,
+                            stripe_event_id=event.stripe_event_id,
+                            details={
+                                "order_status": order.status,
+                                "expected_amount_minor": order.total_minor,
+                                "expected_currency": order.currency.upper(),
+                                "stripe_refund_id": event.stripe_refund_id,
+                            },
+                        )
+                        outcome = "discrepancy"
+                    else:
+                        order.status = "refunded"
+                        self._restore_order_stock(order)
+                        self._record_order_refunded_outbox_event(
+                            order,
+                            amount_minor=event.amount_minor,
+                            currency=event.currency or order.currency,
+                            refund_id=event.stripe_refund_id,
+                        )
+                        outcome = "refunded"
                 else:
                     self._order_repository.record_payment_discrepancy_idempotent(
                         order_id=order.id,
@@ -1472,7 +1496,7 @@ class OrderService:
                 self._session.commit()
                 return "skipped"
 
-            if order.status in ("paid", "cancelled", "expired"):
+            if order.status in PAYMENT_FINALIZED_ORDER_STATUSES:
                 self._session.commit()
                 return "skipped"
 
