@@ -3,8 +3,8 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.modules.accounts.tokens import create_access_token
 from app.modules.orders.models import Order, OrderItem
+from tests.auth_helpers import create_test_access_token
 from tests.mock_models import CartItem, Product, User
 
 DEFAULT_SHIPPING_ADDRESS = {
@@ -34,7 +34,7 @@ def _create_user_and_token(
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)
-    token = create_access_token(
+    token = create_test_access_token(
         user_id=user.id,
         role=role,
         email=email,
