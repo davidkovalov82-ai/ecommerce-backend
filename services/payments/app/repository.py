@@ -4,7 +4,7 @@ import datetime
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import delete, exists, func, select, text
+from sqlalchemy import delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.models import (
     PaymentOrderClosure,
     PaymentOutboxEvent,
     PaymentRefund,
+    PaymentRefundAuditLog,
     StripeCheckoutSession,
     StripeProcessedEvent,
 )
@@ -430,6 +431,93 @@ class PaymentRepository:
         )
         return bool(self._session.scalar(stmt))
 
+    def get_incomplete_refund_backlog_stats(
+        self,
+        now: datetime.datetime | None = None,
+    ) -> tuple[int, float]:
+        """Возвращает (incomplete_count, oldest_age_seconds) для незавершённых возвратов."""
+        stmt = select(
+            func.count(PaymentRefund.id),
+            func.min(PaymentRefund.created_at),
+        ).where(
+            PaymentRefund.status.in_(["pending", "submitting", "pending_confirmation"])
+        )
+        count, oldest_dt = self._session.execute(stmt).one()
+        incomplete_count = int(count or 0)
+        if incomplete_count == 0 or oldest_dt is None:
+            return (0, 0.0)
+        if oldest_dt.tzinfo is None:
+            oldest_dt = oldest_dt.replace(tzinfo=datetime.UTC)
+        ref = now or datetime.datetime.now(datetime.UTC)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=datetime.UTC)
+        age_seconds = max(0.0, (ref - oldest_dt).total_seconds())
+        return (incomplete_count, age_seconds)
+
+    def list_refunds_needing_attention(
+        self,
+        *,
+        order_id: int | None = None,
+        include_all: bool = False,
+    ) -> Sequence[PaymentRefund]:
+        stmt = select(PaymentRefund)
+        if order_id is not None:
+            stmt = stmt.where(PaymentRefund.order_id == order_id)
+        elif not include_all:
+            has_disc = exists().where(
+                PaymentDiscrepancy.order_id == PaymentRefund.order_id,
+                PaymentDiscrepancy.source == "refund",
+            )
+            stmt = stmt.where(
+                or_(
+                    PaymentRefund.status.in_(
+                        ["pending", "submitting", "pending_confirmation", "failed"]
+                    ),
+                    has_disc,
+                )
+            )
+        stmt = stmt.order_by(PaymentRefund.created_at.asc(), PaymentRefund.id.asc())
+        return self._session.scalars(stmt).all()
+
+    def list_refund_discrepancies_for_order(
+        self, order_id: int
+    ) -> Sequence[PaymentDiscrepancy]:
+        stmt = (
+            select(PaymentDiscrepancy)
+            .where(
+                PaymentDiscrepancy.order_id == order_id,
+                PaymentDiscrepancy.source == "refund",
+            )
+            .order_by(PaymentDiscrepancy.created_at.asc(), PaymentDiscrepancy.id.asc())
+        )
+        return self._session.scalars(stmt).all()
+
+    def add_refund_audit_log(self, log: PaymentRefundAuditLog) -> PaymentRefundAuditLog:
+        self._session.add(log)
+        return log
+
+    def count_manual_refund_retries(self, refund_id: int) -> int:
+        stmt = select(func.count(PaymentRefundAuditLog.id)).where(
+            PaymentRefundAuditLog.refund_id == refund_id,
+            PaymentRefundAuditLog.action == "retry",
+            PaymentRefundAuditLog.outcome.in_(
+                ["created_refund", "retry_failed", "retry_pending", "succeeded"]
+            ),
+        )
+        return int(self._session.scalar(stmt) or 0)
+
+    def list_refund_audit_logs(
+        self,
+        *,
+        order_id: int | None = None,
+        limit: int = 50,
+    ) -> Sequence[PaymentRefundAuditLog]:
+        stmt = select(PaymentRefundAuditLog)
+        if order_id is not None:
+            stmt = stmt.where(PaymentRefundAuditLog.order_id == order_id)
+        stmt = stmt.order_by(PaymentRefundAuditLog.id.desc()).limit(limit)
+        return self._session.scalars(stmt).all()
+
     def sync_sequences(self) -> None:
         """Синхронизира PostgreSQL sequence броячите след пренос на исторически данни."""
         for table in (
@@ -438,6 +526,8 @@ class PaymentRepository:
             "stripe_processed_events",
             "payment_outbox_events",
             "payment_discrepancies",
+            "payment_refunds",
+            "payment_refund_audit_logs",
         ):
             self._session.execute(
                 text(
@@ -457,5 +547,7 @@ class PaymentRepository:
                 ("stripe_processed_events", StripeProcessedEvent),
                 ("payment_outbox_events", PaymentOutboxEvent),
                 ("payment_discrepancies", PaymentDiscrepancy),
+                ("payment_refunds", PaymentRefund),
+                ("payment_refund_audit_logs", PaymentRefundAuditLog),
             )
         }

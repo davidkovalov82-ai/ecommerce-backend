@@ -142,7 +142,8 @@ PAYMENT_REFUND_FAILURE_REASONS: tuple[str, ...] = (
     "timeout",
     "stripe_refund_failed",
     "config_error",
-    "max_retries_exhausted",
+    "amount_mismatch",
+    "refund_failed_after_succeeded",
 )
 PAYMENT_REFUND_OUTCOMES: tuple[str, ...] = ("succeeded", "failed")
 
@@ -156,6 +157,16 @@ PAYMENT_REFUNDS_TOTAL = Counter(
     "Total finalized payment refunds",
     ["status"],
 )
+PAYMENT_REFUNDS_INCOMPLETE = Gauge(
+    "payment_refunds_incomplete",
+    "Number of incomplete payment refunds",
+    ["service"],
+)
+PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS = Gauge(
+    "payment_refund_oldest_incomplete_age_seconds",
+    "Age in seconds of the oldest incomplete payment refund",
+    ["service"],
+)
 
 
 def init_refund_metrics() -> None:
@@ -165,8 +176,41 @@ def init_refund_metrics() -> None:
             PAYMENT_REFUND_FAILURES_TOTAL.labels(reason=reason)
         for status in PAYMENT_REFUND_OUTCOMES:
             PAYMENT_REFUNDS_TOTAL.labels(status=status)
+        PAYMENT_REFUNDS_INCOMPLETE.labels(service="payments").set(0.0)
+        PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS.labels(service="payments").set(0.0)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to initialize refund metrics: %s", exc)
+
+
+def set_refund_backlog_metrics(
+    service: str,
+    incomplete_count: int,
+    oldest_age_seconds: float,
+) -> None:
+    """Обновляет gauges числа незавершённых возвратов и возраста старейшего."""
+    try:
+        PAYMENT_REFUNDS_INCOMPLETE.labels(service=service).set(max(0, incomplete_count))
+        PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS.labels(service=service).set(
+            max(0.0, oldest_age_seconds)
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to set refund backlog metrics: %s", exc)
+
+
+def refresh_refund_backlog_metrics(
+    session_factory: Callable[[], Session],
+    service: str,
+    stats_query: Callable[[Session], tuple[int, float]],
+) -> None:
+    """Читает возраст незавершённых возвратов из БД и обновляет gauges."""
+    try:
+        with session_factory() as session:
+            incomplete_count, oldest_age_seconds = stats_query(session)
+        set_refund_backlog_metrics(service, incomplete_count, oldest_age_seconds)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to refresh refund backlog metrics for %s: %s", service, exc
+        )
 
 
 def record_refund_failure(reason: str) -> None:

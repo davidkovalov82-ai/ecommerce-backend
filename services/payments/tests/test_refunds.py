@@ -20,10 +20,12 @@ from app.models import (
     PaymentDiscrepancy,
     PaymentOutboxEvent,
     PaymentRefund,
+    PaymentRefundAuditLog,
     StripeCheckoutSession,
 )
 from app.repository import PaymentRepository
 from app.service import PaymentService
+from app.stripe_client import StripeNotConfigured
 
 client = TestClient(app)
 INTERNAL_HEADERS = {"X-Internal-Token": settings.internal_auth_token}
@@ -141,7 +143,13 @@ def test_process_refund_timeout_retry_and_same_idempotency_key(
     mock_stripe = MagicMock()
     mock_stripe.create_refund.side_effect = [
         stripe.APIConnectionError("network timeout"),
-        {"id": "re_7002", "status": "succeeded", "payment_intent": "pi_7002"},
+        {
+            "id": "re_7002",
+            "status": "succeeded",
+            "amount": 4200,
+            "currency": "eur",
+            "payment_intent": "pi_7002",
+        },
     ]
 
     before_timeout = _metric_value("timeout")
@@ -151,8 +159,9 @@ def test_process_refund_timeout_retry_and_same_idempotency_key(
             repository=PaymentRepository(session),
             session=session,
             stripe_client=mock_stripe,
-            refund_max_retries=3,
             refund_retry_delay_seconds=5.0,
+            refund_retry_max_delay_seconds=3600.0,
+            jitter_fn=lambda _a, _b: 1.0,
         )
         assert svc.process_single_refund(refund_id, now=t0) == "retry_scheduled"
 
@@ -165,8 +174,9 @@ def test_process_refund_timeout_retry_and_same_idempotency_key(
             repository=PaymentRepository(session),
             session=session,
             stripe_client=mock_stripe,
-            refund_max_retries=3,
             refund_retry_delay_seconds=5.0,
+            refund_retry_max_delay_seconds=3600.0,
+            jitter_fn=lambda _a, _b: 1.0,
         )
         assert svc.process_single_refund(refund_id, now=t1) == "succeeded"
 
@@ -225,6 +235,8 @@ def test_refund_permanent_error_and_late_succeeded_webhook(
             "object": {
                 "id": "re_late_7003",
                 "status": "succeeded",
+                "amount": 6000,
+                "currency": "eur",
                 "payment_intent": "pi_7003",
                 "livemode": False,
                 "metadata": {"order_id": "7003"},
@@ -266,3 +278,690 @@ def test_refund_permanent_error_and_late_succeeded_webhook(
             )
         ).all()
         assert len(refunded_outbox) == 1
+
+
+def test_refund_retries_beyond_old_limit_with_backoff_jitter_and_recovers_once(
+    session_factory: sessionmaker[Session],
+) -> None:
+    """Временные ошибки и таймауты повторяются с растущей паузой (<= 1ч) и jitter более 3 суток, без перехода в failed."""
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7010, amount_minor=5000, payment_intent_id="pi_7010"
+        )
+    r = client.post(
+        "/internal/payments/orders/7010/refund",
+        json={"amount_minor": 5000, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.side_effect = [
+        stripe.APIConnectionError("outage 1"),
+        stripe.RateLimitError("rate limited"),
+        TimeoutError("socket timeout"),
+        stripe.APIError("503 upstream"),
+        stripe.APIConnectionError("outage 5"),
+        stripe.APIConnectionError("outage 6"),
+        stripe.APIConnectionError("outage 7"),
+        stripe.APIConnectionError("outage 8"),
+    ]
+    mock_stripe.list_refunds.return_value = []
+
+    jitter_values = iter([0.80, 0.90, 0.75, 0.95, 0.85, 0.78, 0.92, 0.88])
+    delays: list[float] = []
+    now = datetime.datetime.now(datetime.UTC)
+
+    for _ in range(8):
+        with session_factory() as session:
+            svc = PaymentService(
+                repository=PaymentRepository(session),
+                session=session,
+                stripe_client=mock_stripe,
+                refund_retry_delay_seconds=60.0,
+                refund_retry_max_delay_seconds=3600.0,
+                stripe_idempotency_window_seconds=82800,
+                jitter_fn=lambda _a, _b: next(jitter_values),
+            )
+            assert svc.process_single_refund(refund_id, now=now) == "retry_scheduled"
+            ref = session.get(PaymentRefund, refund_id)
+            assert ref is not None
+            assert ref.status == "pending_confirmation"
+            delay = (ref.next_retry_at - now).total_seconds()
+            delays.append(delay)
+            assert 0 < delay <= 3600.0
+            now = ref.next_retry_at + datetime.timedelta(seconds=1)
+
+    assert delays[0] < delays[2] < delays[-1]
+    assert delays[-1] <= 3600.0
+    # Прокручиваем время > 3 суток -> возврат всё ещё НЕ failed, при восстановлении Stripe завершается 1 раз
+    recovered_at = now + datetime.timedelta(days=3, hours=2)
+    mock_stripe.list_refunds.return_value = []
+    mock_stripe.create_refund.side_effect = [
+        {
+            "id": "re_7010_ok",
+            "status": "succeeded",
+            "amount": 5000,
+            "currency": "eur",
+            "payment_intent": "pi_7010",
+        }
+    ]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+            refund_retry_delay_seconds=60.0,
+            refund_retry_max_delay_seconds=3600.0,
+            stripe_idempotency_window_seconds=82800,
+        )
+        assert svc.process_single_refund(refund_id, now=recovered_at) == "succeeded"
+
+    keys = [
+        c.kwargs["idempotency_key"] for c in mock_stripe.create_refund.call_args_list
+    ]
+    assert len(set(keys)) == 1
+    with session_factory() as session:
+        outbox = session.scalars(
+            select(PaymentOutboxEvent).where(
+                PaymentOutboxEvent.order_id == 7010,
+                PaymentOutboxEvent.event_type == "payment.refunded",
+            )
+        ).all()
+        assert len(outbox) == 1
+
+
+def test_refund_config_error_is_retryable_and_resumes_after_key_fix(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7011, amount_minor=3300, payment_intent_id="pi_7011"
+        )
+    r = client.post(
+        "/internal/payments/orders/7011/refund",
+        json={"amount_minor": 3300, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.side_effect = [
+        StripeNotConfigured("missing key"),
+        stripe.AuthenticationError("invalid api key"),
+        {
+            "id": "re_7011_ok",
+            "status": "succeeded",
+            "amount": 3300,
+            "currency": "eur",
+            "payment_intent": "pi_7011",
+        },
+    ]
+    before_cfg = _metric_value("config_error")
+    t = datetime.datetime.now(datetime.UTC)
+    for _ in range(2):
+        with session_factory() as session:
+            svc = PaymentService(
+                repository=PaymentRepository(session),
+                session=session,
+                stripe_client=mock_stripe,
+                refund_retry_delay_seconds=5.0,
+                jitter_fn=lambda _a, _b: 1.0,
+            )
+            assert svc.process_single_refund(refund_id, now=t) == "retry_scheduled"
+            ref = session.get(PaymentRefund, refund_id)
+            assert ref is not None and ref.status == "pending_confirmation"
+            t = ref.next_retry_at + datetime.timedelta(seconds=1)
+
+    assert _metric_value("config_error") == before_cfg + 2.0
+
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+            refund_retry_delay_seconds=5.0,
+            jitter_fn=lambda _a, _b: 1.0,
+        )
+        assert svc.process_single_refund(refund_id, now=t) == "succeeded"
+
+
+def test_refund_pending_polling_backs_off_progressively(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7012, amount_minor=2100, payment_intent_id="pi_7012"
+        )
+    r = client.post(
+        "/internal/payments/orders/7012/refund",
+        json={"amount_minor": 2100, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.return_value = {
+        "id": "re_7012_p",
+        "status": "pending",
+        "amount": 2100,
+        "currency": "eur",
+        "payment_intent": "pi_7012",
+    }
+    mock_stripe.retrieve_refund.return_value = {
+        "id": "re_7012_p",
+        "status": "pending",
+        "amount": 2100,
+        "currency": "eur",
+        "payment_intent": "pi_7012",
+    }
+
+    now = datetime.datetime.now(datetime.UTC)
+    observed_delays: list[float] = []
+    for _ in range(4):
+        with session_factory() as session:
+            svc = PaymentService(
+                repository=PaymentRepository(session),
+                session=session,
+                stripe_client=mock_stripe,
+                refund_retry_delay_seconds=10.0,
+                refund_retry_max_delay_seconds=3600.0,
+                jitter_fn=lambda _a, _b: 1.0,
+            )
+            assert (
+                svc.process_single_refund(refund_id, now=now) == "pending_confirmation"
+            )
+            ref = session.get(PaymentRefund, refund_id)
+            assert ref is not None
+            delay = (ref.next_retry_at - now).total_seconds()
+            observed_delays.append(delay)
+            now = ref.next_retry_at + datetime.timedelta(seconds=1)
+
+    assert observed_delays == [10.0, 20.0, 40.0, 80.0]
+
+
+def test_refund_retry_after_idempotency_window_checks_stripe_and_avoids_duplicate(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7013, amount_minor=4500, payment_intent_id="pi_7013"
+        )
+    r = client.post(
+        "/internal/payments/orders/7013/refund",
+        json={"amount_minor": 4500, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    t0 = datetime.datetime.now(datetime.UTC)
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.side_effect = stripe.APIConnectionError("timeout")
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+            stripe_idempotency_window_seconds=82800,
+        )
+        assert svc.process_single_refund(refund_id, now=t0) == "retry_scheduled"
+
+    # Повтор спустя 25 часов (idempotency key мог истечь в Stripe) -> сначала list_refunds, БЕЗ второго create_refund!
+    t_late = t0 + datetime.timedelta(hours=25)
+    mock_stripe.create_refund.reset_mock()
+    mock_stripe.list_refunds.return_value = [
+        {
+            "id": "re_7013_existing",
+            "status": "succeeded",
+            "amount": 4500,
+            "currency": "eur",
+            "payment_intent": "pi_7013",
+        }
+    ]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+            stripe_idempotency_window_seconds=82800,
+        )
+        assert svc.process_single_refund(refund_id, now=t_late) == "succeeded"
+
+    assert mock_stripe.list_refunds.call_count == 1
+    assert mock_stripe.create_refund.call_count == 0
+
+
+def test_refund_charge_already_refunded_reconciles_without_failure_metric(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7014, amount_minor=2900, payment_intent_id="pi_7014"
+        )
+    r = client.post(
+        "/internal/payments/orders/7014/refund",
+        json={"amount_minor": 2900, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.side_effect = stripe.InvalidRequestError(
+        "Charge has already been refunded.",
+        param="charge",
+        code="charge_already_refunded",
+    )
+    mock_stripe.list_refunds.return_value = [
+        {
+            "id": "re_7014_already",
+            "status": "succeeded",
+            "amount": 2900,
+            "currency": "eur",
+            "payment_intent": "pi_7014",
+        }
+    ]
+    before_perm = _metric_value("stripe_permanent_error")
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        assert svc.process_single_refund(refund_id) == "succeeded"
+
+    assert _metric_value("stripe_permanent_error") == before_perm
+    assert mock_stripe.list_refunds.call_count == 1
+
+
+def test_partial_manual_refund_and_currency_mismatch_do_not_close_order(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7015, amount_minor=5000, payment_intent_id="pi_7015"
+        )
+    client.post(
+        "/internal/payments/orders/7015/refund",
+        json={"amount_minor": 5000, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+
+    mock_stripe = MagicMock()
+    before_mismatch = _metric_value("amount_mismatch")
+
+    # 1) Частичный ручной возврат 2000 из 5000 EUR -> НЕ закрывает заказ
+    partial_evt = {
+        "id": "evt_part_7015",
+        "type": "refund.updated",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": "re_part_7015_1",
+                "status": "succeeded",
+                "amount": 2000,
+                "currency": "eur",
+                "payment_intent": "pi_7015",
+                "livemode": False,
+                "metadata": {"order_id": "7015"},
+            }
+        },
+    }
+    mock_stripe.construct_webhook_event.return_value = partial_evt
+    mock_stripe.list_refunds.return_value = [partial_evt["data"]["object"]]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.process_stripe_webhook(
+            json.dumps(partial_evt).encode("utf-8"), "t=1,v1=sig"
+        )
+        assert res["status"] == "discrepancy"
+
+    # 2) Несовпадение валюты -> НЕ закрывает заказ
+    usd_evt = {
+        "id": "evt_usd_7015",
+        "type": "refund.updated",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": "re_usd_7015",
+                "status": "succeeded",
+                "amount": 5000,
+                "currency": "usd",
+                "payment_intent": "pi_7015",
+                "livemode": False,
+                "metadata": {"order_id": "7015"},
+            }
+        },
+    }
+    mock_stripe.construct_webhook_event.return_value = usd_evt
+    mock_stripe.list_refunds.return_value = [usd_evt["data"]["object"]]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.process_stripe_webhook(
+            json.dumps(usd_evt).encode("utf-8"), "t=1,v1=sig"
+        )
+        assert res["status"] == "discrepancy"
+
+    assert _metric_value("amount_mismatch") == before_mismatch + 2.0
+    with session_factory() as session:
+        assert (
+            session.scalars(
+                select(PaymentOutboxEvent).where(
+                    PaymentOutboxEvent.order_id == 7015,
+                    PaymentOutboxEvent.event_type == "payment.refunded",
+                )
+            ).all()
+            == []
+        )
+        discs = session.scalars(
+            select(PaymentDiscrepancy).where(
+                PaymentDiscrepancy.order_id == 7015,
+                PaymentDiscrepancy.source == "refund",
+            )
+        ).all()
+        assert {d.reason for d in discs} >= {
+            "partial_refund_amount_mismatch",
+            "refund_currency_mismatch",
+        }
+
+    # 3) Довыплата оставшихся 3000 EUR -> сумма 2000 + 3000 == 5000 EUR -> закрываем!
+    rest_evt = {
+        "id": "evt_rest_7015",
+        "type": "refund.updated",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": "re_part_7015_2",
+                "status": "succeeded",
+                "amount": 3000,
+                "currency": "eur",
+                "payment_intent": "pi_7015",
+                "livemode": False,
+                "metadata": {"order_id": "7015"},
+            }
+        },
+    }
+    mock_stripe.construct_webhook_event.return_value = rest_evt
+    mock_stripe.list_refunds.return_value = [
+        partial_evt["data"]["object"],
+        rest_evt["data"]["object"],
+    ]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.process_stripe_webhook(
+            json.dumps(rest_evt).encode("utf-8"), "t=1,v1=sig"
+        )
+        assert res["status"] == "refunded"
+
+
+def test_refund_failed_after_succeeded_records_discrepancy_alert_and_shows_in_admin(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7016, amount_minor=4000, payment_intent_id="pi_7016"
+        )
+    r = client.post(
+        "/internal/payments/orders/7016/refund",
+        json={"amount_minor": 4000, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    refund_id = r.json()["refund_id"]
+
+    mock_stripe = MagicMock()
+    mock_stripe.create_refund.return_value = {
+        "id": "re_7016",
+        "status": "succeeded",
+        "amount": 4000,
+        "currency": "eur",
+        "payment_intent": "pi_7016",
+    }
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        assert svc.process_single_refund(refund_id) == "succeeded"
+
+    before_after_succ = _metric_value("refund_failed_after_succeeded")
+    fail_evt = {
+        "id": "evt_fail_after_7016",
+        "type": "refund.failed",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": "re_7016",
+                "status": "failed",
+                "amount": 4000,
+                "currency": "eur",
+                "failure_reason": "insufficient_funds",
+                "payment_intent": "pi_7016",
+                "livemode": False,
+                "metadata": {"order_id": "7016"},
+            }
+        },
+    }
+    mock_stripe.construct_webhook_event.return_value = fail_evt
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.process_stripe_webhook(
+            json.dumps(fail_evt).encode("utf-8"), "t=1,v1=sig"
+        )
+        assert res["status"] == "discrepancy"
+
+    assert _metric_value("refund_failed_after_succeeded") == before_after_succ + 1.0
+
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        rows = svc.admin_inspect_refunds(actor="ops-test")
+        row = next(x for x in rows if x["order_id"] == 7016)
+        assert any(
+            d["reason"] == "refund_failed_after_succeeded" for d in row["discrepancies"]
+        )
+        assert (
+            len(
+                session.scalars(
+                    select(PaymentOutboxEvent).where(
+                        PaymentOutboxEvent.order_id == 7016,
+                        PaymentOutboxEvent.event_type == "payment.refunded",
+                    )
+                ).all()
+            )
+            == 1
+        )
+        assert (
+            len(
+                session.scalars(
+                    select(PaymentOutboxEvent).where(
+                        PaymentOutboxEvent.order_id == 7016,
+                        PaymentOutboxEvent.event_type == "payment.refund_failed",
+                    )
+                ).all()
+            )
+            == 1
+        )
+
+
+def test_charge_refunded_triggers_stripe_fetch_outside_tx_and_keeps_pending_open(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7017, amount_minor=3500, payment_intent_id="pi_7017"
+        )
+    client.post(
+        "/internal/payments/orders/7017/refund",
+        json={"amount_minor": 3500, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+
+    charge_evt = {
+        "id": "evt_chg_7017_1",
+        "type": "charge.refunded",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": "ch_7017",
+                "refunded": True,
+                "amount_refunded": 3500,
+                "currency": "eur",
+                "payment_intent": "pi_7017",
+                "livemode": False,
+                "metadata": {"order_id": "7017"},
+            }
+        },
+    }
+    mock_stripe = MagicMock()
+    mock_stripe.construct_webhook_event.return_value = charge_evt
+    tx_states: list[bool] = []
+
+    with session_factory() as session:
+
+        def _list_pending(
+            *, payment_intent: str, limit: int = 100
+        ) -> list[dict[str, Any]]:
+            tx_states.append(session.in_transaction())
+            return [
+                {
+                    "id": "re_7017_pend",
+                    "status": "pending",
+                    "amount": 3500,
+                    "currency": "eur",
+                    "payment_intent": payment_intent,
+                }
+            ]
+
+        mock_stripe.list_refunds.side_effect = _list_pending
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.process_stripe_webhook(
+            json.dumps(charge_evt).encode("utf-8"), "t=1,v1=sig"
+        )
+        assert res["status"] == "pending_confirmation"
+
+    assert tx_states == [False], (
+        f"Expected DB tx closed during Stripe call, got {tx_states}"
+    )
+    with session_factory() as session:
+        ref = session.scalars(
+            select(PaymentRefund).where(PaymentRefund.order_id == 7017)
+        ).one()
+        assert ref.status == "pending_confirmation"
+        assert (
+            session.scalars(
+                select(PaymentOutboxEvent).where(
+                    PaymentOutboxEvent.order_id == 7017,
+                    PaymentOutboxEvent.event_type == "payment.refunded",
+                )
+            ).all()
+            == []
+        )
+
+
+def test_admin_inspect_and_retry_reconciles_first_and_logs_audit(
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7018, amount_minor=2700, payment_intent_id="pi_7018"
+        )
+    client.post(
+        "/internal/payments/orders/7018/refund",
+        json={"amount_minor": 2700, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+
+    mock_stripe = MagicMock()
+    # 1) Inspect не вызывает create_refund и пишет audit log
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        rows = svc.admin_inspect_refunds(actor="alice", order_id=7018)
+        assert len(rows) == 1
+        assert mock_stripe.create_refund.call_count == 0
+
+    # 2) Retry находит уже успешный refund в Stripe -> синхронизирует БЕЗ create_refund
+    mock_stripe.list_refunds.return_value = [
+        {
+            "id": "re_7018_done",
+            "status": "succeeded",
+            "amount": 2700,
+            "currency": "eur",
+            "payment_intent": "pi_7018",
+        }
+    ]
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res = svc.admin_retry_refund(
+            order_id=7018, actor="alice", reason="check stripe"
+        )
+        assert res["outcome"] == "synced_succeeded"
+        assert res["created_new_refund"] is False
+        assert mock_stripe.create_refund.call_count == 0
+
+    # 3) Второй заказ без возврата в Stripe -> retry безопасно создаёт 1 возврат
+    with session_factory() as session:
+        _seed_paid_order(
+            session, order_id=7019, amount_minor=1800, payment_intent_id="pi_7019"
+        )
+    client.post(
+        "/internal/payments/orders/7019/refund",
+        json={"amount_minor": 1800, "currency": "EUR"},
+        headers=INTERNAL_HEADERS,
+    )
+    mock_stripe.list_refunds.return_value = []
+    mock_stripe.create_refund.return_value = {
+        "id": "re_7019_new",
+        "status": "succeeded",
+        "amount": 1800,
+        "currency": "eur",
+        "payment_intent": "pi_7019",
+    }
+    with session_factory() as session:
+        svc = PaymentService(
+            repository=PaymentRepository(session),
+            session=session,
+            stripe_client=mock_stripe,
+        )
+        res2 = svc.admin_retry_refund(order_id=7019, actor="bob", reason="retry outage")
+        assert res2["outcome"] == "created_refund"
+        assert res2["created_new_refund"] is True
+        assert mock_stripe.create_refund.call_count == 1
+
+    with session_factory() as session:
+        logs = session.scalars(select(PaymentRefundAuditLog)).all()
+        assert {(x.actor, x.action, x.outcome) for x in logs} >= {
+            ("alice", "inspect", "found_1"),
+            ("alice", "retry", "synced_succeeded"),
+            ("bob", "retry", "created_refund"),
+        }

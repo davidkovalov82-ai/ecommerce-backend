@@ -50,8 +50,10 @@ class OutboxProcessor:
                     repository=PaymentRepository(session),
                     session=session,
                     stripe_client=self._resolve_stripe_client(),
-                    refund_max_retries=cfg.refund_max_retries,
                     refund_retry_delay_seconds=cfg.refund_retry_delay_seconds,
+                    refund_retry_max_delay_seconds=cfg.refund_retry_max_delay_seconds,
+                    refund_retry_window_seconds=cfg.refund_retry_window_seconds,
+                    stripe_idempotency_window_seconds=cfg.stripe_idempotency_window_seconds,
                 )
                 service.process_pending_refunds(limit=limit)
         except Exception as exc:  # noqa: BLE001

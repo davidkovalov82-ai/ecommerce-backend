@@ -452,3 +452,41 @@ class PaymentRefund(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class PaymentRefundAuditLog(Base):
+    """Журнал действий администратора при просмотре, сверке и ручном повторе возвратов."""
+
+    __tablename__ = "payment_refund_audit_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('inspect', 'reconcile', 'retry')",
+            name="ck_payment_refund_audit_logs_action_valid",
+        ),
+        Index("ix_payment_refund_audit_logs_order_id", "order_id"),
+        Index("ix_payment_refund_audit_logs_refund_id", "refund_id"),
+        Index("ix_payment_refund_audit_logs_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    refund_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("payment_refunds.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    order_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(60), nullable=False)
+    stripe_refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=dict,
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.datetime.now(datetime.UTC),
+        server_default=func.now(),
+    )

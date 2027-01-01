@@ -101,6 +101,23 @@ class StripeClient:
         client = self._build_sdk_client()
         return client.v1.refunds.retrieve(refund_id)
 
+    def list_refunds(
+        self,
+        *,
+        payment_intent: str,
+        limit: int = 100,
+    ) -> list[Any]:
+        """Извлича всички refund обекти за даден Stripe payment_intent."""
+        client = self._build_sdk_client()
+        res = client.v1.refunds.list(
+            params={"payment_intent": payment_intent, "limit": limit}
+        )
+        if hasattr(res, "data"):
+            return list(res.data)
+        if isinstance(res, dict):
+            return list(res.get("data", []))
+        return list(res)
+
     def construct_webhook_event(
         self,
         payload: bytes,

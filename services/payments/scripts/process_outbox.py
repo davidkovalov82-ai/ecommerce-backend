@@ -17,6 +17,7 @@ from app.metrics import (
     init_worker_metrics,
     record_worker_cycle,
     refresh_outbox_metrics,
+    refresh_refund_backlog_metrics,
     resolve_worker_metrics_port,
     start_worker_metrics_server,
     stop_worker_metrics_server,
@@ -60,8 +61,12 @@ def run_outbox_daemon(
     def _query_backlog(session: object) -> tuple[int, float]:
         return PaymentRepository(session).get_outbox_backlog_stats()  # type: ignore[arg-type]
 
+    def _query_refund_backlog(session: object) -> tuple[int, float]:
+        return PaymentRepository(session).get_incomplete_refund_backlog_stats()  # type: ignore[arg-type]
+
     try:
         refresh_outbox_metrics(db.session, "payments", _query_backlog)
+        refresh_refund_backlog_metrics(db.session, "payments", _query_refund_backlog)
         while not stop_requested:
             try:
                 stats = processor.process_pending_events(limit=limit)
@@ -69,9 +74,15 @@ def run_outbox_daemon(
                 logger.exception("Payments outbox processing cycle failed")
                 record_worker_cycle("payments", "outbox", success=False)
                 refresh_outbox_metrics(db.session, "payments", _query_backlog)
+                refresh_refund_backlog_metrics(
+                    db.session, "payments", _query_refund_backlog
+                )
                 time.sleep(poll_interval)
                 continue
             refresh_outbox_metrics(db.session, "payments", _query_backlog)
+            refresh_refund_backlog_metrics(
+                db.session, "payments", _query_refund_backlog
+            )
             if stats["failed"] == 0:
                 write_heartbeat(hb_path)
                 record_worker_cycle("payments", "outbox", success=True)
