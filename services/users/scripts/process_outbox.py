@@ -24,7 +24,10 @@ from app.metrics import (
 )
 from app.outbox_processor import OutboxProcessor
 from app.repository import UserRepository
-from app.service import cleanup_expired_sessions_batches
+from app.service import (
+    cleanup_expired_refresh_tokens_batches,
+    cleanup_expired_sessions_batches,
+)
 
 configure_logging("users", "outbox")
 logger = logging.getLogger(__name__)
@@ -80,15 +83,21 @@ def run_outbox_daemon(
                         batch_size=cleanup_batch_size,
                         max_batches=1,
                     )
-                    if deleted > 0:
+                    deleted_tokens = cleanup_expired_refresh_tokens_batches(
+                        db.session,
+                        batch_size=cleanup_batch_size,
+                        max_batches=1,
+                    )
+                    if deleted > 0 or deleted_tokens > 0:
                         logger.info(
-                            "Cleaned up expired auth sessions: deleted=%s batch_size=%s",
+                            "Cleaned up expired auth records: sessions=%s refresh_tokens=%s batch_size=%s",
                             deleted,
+                            deleted_tokens,
                             cleanup_batch_size,
                         )
                 except Exception:
                     logger.warning(
-                        "Failed to clean up expired auth sessions",
+                        "Failed to clean up expired auth records",
                         exc_info=True,
                     )
 

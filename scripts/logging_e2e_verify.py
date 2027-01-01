@@ -178,6 +178,24 @@ def main() -> None:
             headers={"X-Request-ID": rid_order},
         )
         assert rt_logout.status_code == 204, rt_logout.text
+        ck_login = client.post(
+            f"{GATEWAY_URL}/api/auth/login",
+            json={"email": buyer_email, "password": test_password},
+            headers={"X-Auth-Mode": "cookie", "X-Request-ID": rid_order},
+        )
+        assert ck_login.status_code == 200, ck_login.text
+        ck_val = (
+            ck_login.headers.get("set-cookie", "").split(";", 1)[0].split("=", 1)[1]
+        )
+        ck_logout = client.post(
+            f"{GATEWAY_URL}/api/auth/logout",
+            headers={
+                "X-Auth-Mode": "cookie",
+                "Cookie": f"refresh_token={ck_val}",
+                "X-Request-ID": rid_order,
+            },
+        )
+        assert ck_logout.status_code == 204, ck_logout.text
         seller_headers = {"Authorization": f"Bearer {seller_token}"}
         buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
 
@@ -349,6 +367,8 @@ def main() -> None:
                 rt_pair1["refresh_token"],
                 rt_pair2["access_token"],
                 rt_pair2["refresh_token"],
+                ck_login.json()["access_token"],
+                ck_val,
                 seller_email,
                 buyer_email,
             ):

@@ -37,7 +37,7 @@
 ## Аутентификация и сессии
 
 - [x] Refresh-токены (SHA-256 хеш в БД, ротация с отзывом сессии при повторном использовании), `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all` (`token_version`), отзыв всех сессий при смене/сбросе пароля, блокировке и закрытии аккаунта, порционная очистка просроченных сессий и лимиты `auth_limit` в Gateway.
-- [ ] Рассмотреть переход с `refresh_token` в JSON-теле на `HttpOnly; Secure; SameSite` cookies для браузерных клиентов (при появлении веб-фронтенда с CSRF-защитой).
+- [x] Браузерный режим `X-Auth-Mode: cookie` (`HttpOnly; SameSite=Strict; Path=/api/auth`, `Secure` по умолчанию), префикс `/api/...` в Gateway с общими лимитами, отдельная зона `auth_refresh_limit` (`30r/m`, `burst=10`), окно `REFRESH_REUSE_GRACE_SECONDS=10`, проверка `password_hash` в `login_user`, индекс `ix_refresh_tokens_replaced_by_id` и порционная очистка просроченных `refresh_tokens` у активных сессий.
 - [ ] Добавить список активных сессий пользователя (`GET /auth/sessions`) и точечный отзыв конкретной сессии по ID.
 
 ## Этап 7 (Kubernetes)

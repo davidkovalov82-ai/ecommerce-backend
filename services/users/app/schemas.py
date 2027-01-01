@@ -44,14 +44,19 @@ class UserLoginRequest(BaseModel):
         return v
 
 
-class TokenResponse(BaseModel):
-    """Схема за отговор при успешен вход/обновление с издадена двойка access + refresh токени."""
+class CookieTokenResponse(BaseModel):
+    """Схема за отговор в браузърен cookie режим (refresh токенът е само в HttpOnly cookie)."""
 
     access_token: str
     token_type: str = "bearer"
     expires_in: int
-    refresh_token: str
     refresh_expires_in: int
+
+
+class TokenResponse(CookieTokenResponse):
+    """Схема за отговор в JSON режим с издадена двойка access + refresh токени."""
+
+    refresh_token: str
 
 
 class RefreshTokenRequest(BaseModel):

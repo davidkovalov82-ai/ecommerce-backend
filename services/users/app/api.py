@@ -1,8 +1,21 @@
 """HTTP обработчици (FastAPI Routers) за Users: регистрация, вход, профил, пароли и модерация."""
 
 import contextlib
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -16,6 +29,7 @@ from app.dependencies import (
 )
 from app.schemas import (
     ChangePasswordRequest,
+    CookieTokenResponse,
     HealthResponse,
     InternalUserResponse,
     LogoutRequest,
@@ -183,6 +197,55 @@ def change_password(
         )
 
 
+def _resolve_cookie_mode(x_auth_mode: str | None) -> bool:
+    """Връща True само при изричен заголовок X-Auth-Mode: cookie."""
+    if x_auth_mode is None:
+        return False
+    mode = x_auth_mode.strip().lower()
+    if mode in ("", "json"):
+        return False
+    if mode == "cookie":
+        return True
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "INVALID_AUTH_MODE",
+            "message": "Unsupported X-Auth-Mode header value",
+        },
+    )
+
+
+def _set_refresh_cookie(
+    response: Response,
+    raw_refresh_token: str,
+    max_age: int,
+) -> None:
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=raw_refresh_token,
+        max_age=max_age,
+        httponly=True,
+        secure=settings.refresh_cookie_secure,
+        samesite="strict",
+        path="/api/auth",
+        domain=None,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value="",
+        max_age=0,
+        expires=0,
+        httponly=True,
+        secure=settings.refresh_cookie_secure,
+        samesite="strict",
+        path="/api/auth",
+        domain=None,
+    )
+
+
 def _build_token_response(
     user_id: int,
     role: str,
@@ -191,8 +254,10 @@ def _build_token_response(
     raw_refresh_token: str,
     refresh_expires_in: int,
     response: Response,
-) -> TokenResponse:
-    """Създава TokenResponse и забранява кеширането на отговора с токени."""
+    *,
+    cookie_mode: bool = False,
+) -> TokenResponse | CookieTokenResponse:
+    """Създава JSON или cookie отговор и забранява кеширането на отговора с токени."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     private_key = settings.get_private_key()
@@ -207,22 +272,56 @@ def _build_token_response(
         issuer=settings.jwt_issuer,
         audience=settings.jwt_audience,
     )
+    expires_in = settings.jwt_access_token_expire_minutes * 60
+    if cookie_mode:
+        _set_refresh_cookie(response, raw_refresh_token, refresh_expires_in)
+        return CookieTokenResponse(
+            access_token=access_token,
+            token_type="bearer",
+            expires_in=expires_in,
+            refresh_expires_in=refresh_expires_in,
+        )
     return TokenResponse(
         access_token=access_token,
         token_type="bearer",
-        expires_in=settings.jwt_access_token_expire_minutes * 60,
+        expires_in=expires_in,
         refresh_token=raw_refresh_token,
         refresh_expires_in=refresh_expires_in,
     )
 
 
-@auth_router.post("/login", response_model=TokenResponse)
+def _invalid_refresh_response(*, clear_cookie: bool) -> JSONResponse:
+    resp = JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={
+            "detail": {
+                "code": "INVALID_REFRESH_TOKEN",
+                "message": "Invalid or expired refresh token",
+            }
+        },
+        headers={
+            "WWW-Authenticate": "Bearer",
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
+    )
+    if clear_cookie:
+        _clear_refresh_cookie(resp)
+    return resp
+
+
+@auth_router.post(
+    "/login",
+    response_model=TokenResponse | CookieTokenResponse,
+)
 def login(
     request: UserLoginRequest,
     response: Response,
     user_service: UserServiceDep,
-) -> TokenResponse:
+    x_auth_mode: Annotated[str | None, Header(alias="X-Auth-Mode")] = None,
+) -> TokenResponse | CookieTokenResponse:
     """HTTP обработчик за вход на потребител и издаване на двойка access + refresh токени."""
+    cookie_mode = _resolve_cookie_mode(x_auth_mode)
     try:
         user, raw_refresh_token, refresh_expires_in = user_service.login_user(
             email=request.email,
@@ -262,29 +361,44 @@ def login(
         raw_refresh_token=raw_refresh_token,
         refresh_expires_in=refresh_expires_in,
         response=response,
+        cookie_mode=cookie_mode,
     )
 
 
-@auth_router.post("/refresh", response_model=TokenResponse)
+@auth_router.post(
+    "/refresh",
+    response_model=TokenResponse | CookieTokenResponse,
+)
 def refresh_tokens(
-    body: RefreshTokenRequest,
+    request: Request,
     response: Response,
     user_service: UserServiceDep,
-) -> TokenResponse:
-    """Ротира refresh токен и издава нова двойка access + refresh токени."""
+    body: Annotated[Any, Body()] = None,
+    x_auth_mode: Annotated[str | None, Header(alias="X-Auth-Mode")] = None,
+) -> TokenResponse | CookieTokenResponse | JSONResponse:
+    """Ротира refresh токен (от cookie при X-Auth-Mode: cookie, иначе от JSON тяло)."""
+    cookie_mode = _resolve_cookie_mode(x_auth_mode)
+    if cookie_mode:
+        raw_refresh_token = request.cookies.get(settings.refresh_cookie_name)
+        if not raw_refresh_token or not raw_refresh_token.strip():
+            return _invalid_refresh_response(clear_cookie=True)
+    else:
+        if body is None:
+            raise RequestValidationError(
+                [{"type": "missing", "loc": ("body",), "msg": "Field required"}]
+            )
+        try:
+            parsed = RefreshTokenRequest.model_validate(body)
+        except ValidationError as exc:
+            raise RequestValidationError(exc.errors()) from exc
+        raw_refresh_token = parsed.refresh_token
+
     try:
         user, new_refresh_token, refresh_expires_in = user_service.refresh_session(
-            raw_refresh_token=body.refresh_token
+            raw_refresh_token=raw_refresh_token
         )
     except InvalidRefreshToken:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "INVALID_REFRESH_TOKEN",
-                "message": "Invalid or expired refresh token",
-            },
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        return _invalid_refresh_response(clear_cookie=cookie_mode)
 
     return _build_token_response(
         user_id=user.id,
@@ -294,29 +408,51 @@ def refresh_tokens(
         raw_refresh_token=new_refresh_token,
         refresh_expires_in=refresh_expires_in,
         response=response,
+        cookie_mode=cookie_mode,
     )
 
 
 @auth_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
-    body: LogoutRequest,
+    request: Request,
+    response: Response,
     user_service: UserServiceDep,
+    body: Annotated[Any, Body()] = None,
+    x_auth_mode: Annotated[str | None, Header(alias="X-Auth-Mode")] = None,
 ) -> None:
-    """Прекратява текущата сесия по refresh токен.
+    """Прекратява текущата сесия по refresh токен (от cookie само при X-Auth-Mode: cookie).
 
     Повторно извикване е безопасно. Вече издаденият access токен може да остане
     валиден до изтичане на срока му (до 15 минути).
     """
-    user_service.logout_session(raw_refresh_token=body.refresh_token)
+    cookie_mode = _resolve_cookie_mode(x_auth_mode)
+    if cookie_mode:
+        raw_refresh_token = request.cookies.get(settings.refresh_cookie_name)
+        if raw_refresh_token and raw_refresh_token.strip():
+            user_service.logout_session(raw_refresh_token=raw_refresh_token)
+        _clear_refresh_cookie(response)
+        return
+
+    if body is None:
+        raise RequestValidationError(
+            [{"type": "missing", "loc": ("body",), "msg": "Field required"}]
+        )
+    try:
+        parsed = LogoutRequest.model_validate(body)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+    user_service.logout_session(raw_refresh_token=parsed.refresh_token)
 
 
 @auth_router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
 def logout_all(
+    response: Response,
     current_user: CurrentUserDep,
     user_service: UserServiceDep,
 ) -> None:
-    """Прекратява всички сесии и веднага инвалидира access токените чрез token_version."""
+    """Прекратява всички сесии, изтрива refresh cookie и инвалидира access токените чрез token_version."""
     user_service.logout_all_sessions(user_id=current_user.id)
+    _clear_refresh_cookie(response)
 
 
 @auth_router.post(
