@@ -1913,6 +1913,8 @@ def verify_delivery_and_refunds(seller_token: str) -> None:
                 "id": f"re_late_{uuid.uuid4().hex[:12]}",
                 "payment_intent": pi3,
                 "status": "succeeded",
+                "amount": 2500,
+                "currency": "eur",
                 "livemode": False,
                 "metadata": {"order_id": str(oid3)},
             }
@@ -1933,6 +1935,142 @@ def verify_delivery_and_refunds(seller_token: str) -> None:
             if len(m := get_mailpit_messages(email3, subject_contains="Възстановена"))
             == 1
             else None
+        ),
+    )
+
+    # 3b) refund.failed после succeeded -> расхождение, критическая метрика, без повторного письма, видно в refund_admin.py
+    fail_after_evt = {
+        "id": f"evt_fail_after_{uuid.uuid4().hex[:12]}",
+        "type": "refund.failed",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": late_evt["data"]["object"]["id"],
+                "payment_intent": pi3,
+                "status": "failed",
+                "amount": 2500,
+                "currency": "eur",
+                "failure_reason": "insufficient_funds",
+                "livemode": False,
+                "metadata": {"order_id": str(oid3)},
+            }
+        },
+    }
+    assert sign_and_post_stripe_webhook(fail_after_evt).status_code == 200
+    metrics_after_fail = compose_cmd(
+        "exec",
+        "-T",
+        "payments",
+        "python",
+        "-c",
+        (
+            "import urllib.request; "
+            "print(urllib.request.urlopen('http://127.0.0.1:8001/metrics', timeout=5).read().decode())"
+        ),
+        capture_output=True,
+    )
+    after_succ_lines = [
+        line.strip()
+        for line in metrics_after_fail.stdout.splitlines()
+        if line.startswith("payment_refund_failures_total{")
+        and 'reason="refund_failed_after_succeeded"' in line
+    ]
+    assert (
+        len(after_succ_lines) == 1 and float(after_succ_lines[0].split()[-1]) >= 1.0
+    ), f"Expected refund_failed_after_succeeded >= 1.0, got {after_succ_lines}"
+    admin_proc = compose_cmd(
+        "exec",
+        "-T",
+        "payments",
+        "python",
+        "scripts/refund_admin.py",
+        "--order-id",
+        str(oid3),
+        "--json",
+        capture_output=True,
+    )
+    admin_data = json.loads(admin_proc.stdout)
+    assert admin_data["count"] == 1
+    assert any(
+        d["reason"] == "refund_failed_after_succeeded"
+        for d in admin_data["items"][0]["discrepancies"]
+    )
+    assert len(get_mailpit_messages(email3, subject_contains="Възстановена")) == 1
+
+    # 3c) charge.refunded при pending refund НЕ закрывает заказ до фактического succeeded в Stripe
+    email3c = f"k5_chg_{uuid.uuid4().hex[:8]}@example.com"
+    _, buyer3c = register_and_login(email3c)
+    pid3c = create_product(
+        seller_token, title="Charge Refunded Guard Item", price_minor=1700, stock=3
+    )
+    add_to_cart(buyer3c, pid3c, 1)
+    oid3c = int(create_order(buyer3c)["id"])
+    _sid3c, pi3c = _pay_order_via_webhook(buyer3c, oid3c, 1700)
+    httpx.post(
+        f"{STRIPE_MOCK_URL}/_control",
+        json={"next_refund_status": "pending"},
+        timeout=5.0,
+    ).raise_for_status()
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/orders/{oid3c}/cancel",
+            headers={"Authorization": f"Bearer {buyer3c}"},
+            timeout=5.0,
+        ).status_code
+        == 200
+    )
+    pending_ref = wait_until(
+        "Order 3c refund created in mock with pending status",
+        lambda: (
+            matched[0]
+            if (
+                matched := [
+                    r
+                    for r in httpx.get(
+                        f"{STRIPE_MOCK_URL}/_refunds", timeout=5.0
+                    ).json()["refunds"]
+                    if str(r.get("metadata", {}).get("order_id")) == str(oid3c)
+                ]
+            )
+            else None
+        ),
+    )
+    chg_evt = {
+        "id": f"evt_chg_pending_{uuid.uuid4().hex[:12]}",
+        "type": "charge.refunded",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": f"ch_{uuid.uuid4().hex[:10]}",
+                "payment_intent": pi3c,
+                "refunded": True,
+                "amount_refunded": 1700,
+                "currency": "eur",
+                "livemode": False,
+                "metadata": {"order_id": str(oid3c)},
+            }
+        },
+    }
+    chg_res = sign_and_post_stripe_webhook(chg_evt)
+    assert chg_res.status_code == 200
+    assert chg_res.json()["status"] == "pending_confirmation"
+    assert get_order_detail(buyer3c, oid3c)["status"] == "refund_pending"
+    httpx.post(
+        f"{STRIPE_MOCK_URL}/_control/set_refund",
+        json={"refund_id": pending_ref["id"], "status": "succeeded"},
+        timeout=5.0,
+    ).raise_for_status()
+    chg_evt2 = {
+        "id": f"evt_chg_done_{uuid.uuid4().hex[:12]}",
+        "type": "charge.refunded",
+        "livemode": False,
+        "data": chg_evt["data"],
+    }
+    assert sign_and_post_stripe_webhook(chg_evt2).status_code == 200
+    wait_until(
+        "Order 3c reaches refunded once Stripe refund actually succeeded",
+        lambda: (
+            True if get_order_detail(buyer3c, oid3c)["status"] == "refunded" else None
         ),
     )
 

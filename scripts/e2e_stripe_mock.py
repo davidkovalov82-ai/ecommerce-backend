@@ -8,7 +8,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 _LOCK = threading.Lock()
 _SESSIONS: dict[str, dict[str, Any]] = {}
@@ -94,6 +94,25 @@ class _StripeMockHandler(BaseHTTPRequestHandler):
                     "idempotency_keys": list(_REFUND_IDEMPOTENCY_CACHE.keys()),
                 }
             self._write_json(200, snapshot)
+            return
+
+        if self.path == "/v1/refunds" or self.path.startswith("/v1/refunds?"):
+            qs = parse_qs(urlsplit(self.path).query)
+            pi_filter = (qs.get("payment_intent") or [None])[0]
+            with _LOCK:
+                items = [
+                    dict(r)
+                    for r in _REFUNDS.values()
+                    if not pi_filter or r.get("payment_intent") == pi_filter
+                ]
+            self._write_json(
+                200,
+                {
+                    "object": "list",
+                    "data": items,
+                    "has_more": False,
+                },
+            )
             return
 
         if self.path.startswith("/v1/refunds/"):
@@ -189,6 +208,30 @@ class _StripeMockHandler(BaseHTTPRequestHandler):
             self._write_json(200, payload)
             return
 
+        if self.path == "/_control/clear_refund_idempotency_cache":
+            with _LOCK:
+                _REFUND_IDEMPOTENCY_CACHE.clear()
+            self._write_json(200, {"status": "cleared"})
+            return
+
+        if self.path == "/_control/create_manual_refund":
+            body = self._read_json()
+            refund_id = str(body.get("id") or f"re_manual_{uuid.uuid4().hex[:14]}")
+            refund_payload = {
+                "id": refund_id,
+                "object": "refund",
+                "amount": int(body["amount"]),
+                "currency": str(body.get("currency") or "eur").lower(),
+                "payment_intent": str(body["payment_intent"]),
+                "status": str(body.get("status") or "succeeded"),
+                "livemode": False,
+                "metadata": dict(body.get("metadata") or {}),
+            }
+            with _LOCK:
+                _REFUNDS[refund_id] = refund_payload
+            self._write_json(200, refund_payload)
+            return
+
         if self.path == "/_control/set_refund":
             body = self._read_json()
             refund_id = str(body["refund_id"])
@@ -225,14 +268,14 @@ class _StripeMockHandler(BaseHTTPRequestHandler):
                 http_code = int(fail_err.get("status_code", 400))
                 err_type = str(fail_err.get("type", "invalid_request_error"))
                 err_msg = str(fail_err.get("message", "Simulated Stripe refund error"))
+                err_body: dict[str, Any] = {"message": err_msg, "type": err_type}
+                if fail_err.get("code"):
+                    err_body["code"] = str(fail_err["code"])
                 with _LOCK:
                     _REFUND_CALLS.append(
                         {"idempotency_key": idempotency_key, "failed": True}
                     )
-                self._write_json(
-                    http_code,
-                    {"error": {"message": err_msg, "type": err_type}},
-                )
+                self._write_json(http_code, {"error": err_body})
                 return
 
             drop_response = False
