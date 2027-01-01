@@ -132,6 +132,7 @@ def _evaluate_stripe_refunds(
     expected_currency: str,
     preferred_refund_id: str | None,
     stripe_refunds: Sequence[Any],
+    ignored_failed_refund_ids: set[str] | frozenset[str] = frozenset(),
 ) -> _StripeRefundsEvaluation:
     expected_cur = expected_currency.upper()
     seen_ids: set[str] = set()
@@ -146,7 +147,12 @@ def _evaluate_stripe_refunds(
 
     succeeded = [r for r in parsed if r.status == "succeeded"]
     pending = [r for r in parsed if r.status in ("pending", "requires_action")]
-    failed = [r for r in parsed if r.status in ("failed", "canceled")]
+    failed = [
+        r
+        for r in parsed
+        if r.status in ("failed", "canceled")
+        and r.refund_id not in ignored_failed_refund_ids
+    ]
 
     def _pick(items: list[_StripeRefundSnapshot]) -> _StripeRefundSnapshot:
         if preferred_refund_id:
@@ -2449,6 +2455,26 @@ class PaymentService:
             self._session.rollback()
             raise
 
+    def _mark_stripe_refund_superseded(
+        self, refund: PaymentRefund, old_stripe_refund_id: str | None
+    ) -> None:
+        if not old_stripe_refund_id:
+            return
+        existing = list(refund.superseded_stripe_refund_ids or [])
+        if old_stripe_refund_id not in existing:
+            refund.superseded_stripe_refund_ids = [*existing, old_stripe_refund_id]
+
+    def _is_stale_refund_event(
+        self, refund: PaymentRefund, stripe_refund_id: str | None
+    ) -> bool:
+        if not stripe_refund_id:
+            return False
+        if stripe_refund_id in (refund.superseded_stripe_refund_ids or []):
+            return True
+        return bool(
+            refund.stripe_refund_id and stripe_refund_id != refund.stripe_refund_id
+        )
+
     def _finalize_refund_succeeded(
         self,
         refund: PaymentRefund,
@@ -2458,9 +2484,19 @@ class PaymentService:
         stripe_event_id: str | None = None,
         now: datetime.datetime | None = None,
         late_after_failure: bool = False,
+        emit_outbox: bool = True,
     ) -> None:
         ts = now or datetime.datetime.now(datetime.UTC)
-        if stripe_refund_id and not refund.stripe_refund_id:
+        latest_fail_at = self._repo.get_latest_failed_after_succeeded_at(
+            refund.order_id
+        )
+        if latest_fail_at is not None and _ensure_utc(ts) <= _ensure_utc(
+            latest_fail_at
+        ):
+            ts = _ensure_utc(latest_fail_at) + datetime.timedelta(microseconds=1)
+        if stripe_refund_id:
+            if refund.stripe_refund_id and refund.stripe_refund_id != stripe_refund_id:
+                self._mark_stripe_refund_superseded(refund, refund.stripe_refund_id)
             refund.stripe_refund_id = stripe_refund_id
         if payment_intent_id and not refund.stripe_payment_intent_id:
             refund.stripe_payment_intent_id = payment_intent_id
@@ -2484,13 +2520,14 @@ class PaymentService:
         refund.completed_at = ts
         refund.updated_at = ts
         refund.last_error = None
-        self._enqueue_refund_outbox_event(
-            refund=refund,
-            event_type="payment.refunded",
-            stripe_event_id=stripe_event_id,
-            occurred_at=ts,
-        )
-        record_refund_outcome("succeeded")
+        if emit_outbox:
+            self._enqueue_refund_outbox_event(
+                refund=refund,
+                event_type="payment.refunded",
+                stripe_event_id=stripe_event_id,
+                occurred_at=ts,
+            )
+            record_refund_outcome("succeeded")
 
     def _finalize_refund_failed(
         self,
@@ -2693,8 +2730,13 @@ class PaymentService:
             )
             snapshot_order_id = refund.order_id
             snapshot_attempt_id = refund.payment_attempt_id
+            snapshot_status = refund.status
+            snapshot_retry_count = refund.retry_count
             snapshot_idempotency_key = refund.idempotency_key
             snapshot_stripe_refund_id = refund.stripe_refund_id
+            snapshot_superseded_ids = frozenset(
+                refund.superseded_stripe_refund_ids or []
+            )
             snapshot_payment_intent_id = refund.stripe_payment_intent_id or (
                 session_rec.stripe_payment_intent_id if session_rec else None
             )
@@ -2718,6 +2760,13 @@ class PaymentService:
         idempotency_expired = (
             _ensure_utc(current_time) - snapshot_created_at
         ).total_seconds() >= idempotency_window_seconds
+        should_list_before_create = (
+            idempotency_expired
+            or snapshot_status == "pending_confirmation"
+            or snapshot_retry_count > 0
+            or bool(snapshot_superseded_ids)
+            or "_manual_" in snapshot_idempotency_key
+        )
 
         try:
             if not resolved_pi and snapshot_stripe_session_id:
@@ -2737,10 +2786,17 @@ class PaymentService:
                     expected_currency=snapshot_currency,
                     preferred_refund_id=snapshot_stripe_refund_id,
                     stripe_refunds=[retrieved],
+                    ignored_failed_refund_ids=snapshot_superseded_ids,
                 )
                 if (
                     ev_single.kind
-                    in ("partial_succeeded", "amount_mismatch", "currency_mismatch")
+                    in (
+                        "partial_succeeded",
+                        "amount_mismatch",
+                        "currency_mismatch",
+                        "failed",
+                        "none",
+                    )
                     and resolved_pi
                 ):
                     all_refunds = self._stripe_client.list_refunds(
@@ -2751,6 +2807,7 @@ class PaymentService:
                         expected_currency=snapshot_currency,
                         preferred_refund_id=snapshot_stripe_refund_id,
                         stripe_refunds=all_refunds,
+                        ignored_failed_refund_ids=snapshot_superseded_ids,
                     )
                 else:
                     evaluation = ev_single
@@ -2760,8 +2817,8 @@ class PaymentService:
                         "Missing payment_intent for refund",
                         param="payment_intent",
                     )
-                # Преди късен повтор (след прозореца на Stripe idempotency key) винаги проверяваме съществуващи возврати.
-                if idempotency_expired:
+                # Преди повтор при изтекъл idempotency прозорец или след ръчен повтор/таймаут винаги сверяваме по payment_intent.
+                if should_list_before_create:
                     existing_refunds = self._stripe_client.list_refunds(
                         payment_intent=resolved_pi
                     )
@@ -2770,6 +2827,7 @@ class PaymentService:
                         expected_currency=snapshot_currency,
                         preferred_refund_id=None,
                         stripe_refunds=existing_refunds,
+                        ignored_failed_refund_ids=snapshot_superseded_ids,
                     )
                     if ev_existing.kind != "none":
                         evaluation = ev_existing
@@ -2790,6 +2848,7 @@ class PaymentService:
                             expected_currency=snapshot_currency,
                             preferred_refund_id=None,
                             stripe_refunds=[created],
+                            ignored_failed_refund_ids=snapshot_superseded_ids,
                         )
                         if (
                             ev_created.kind
@@ -2808,6 +2867,7 @@ class PaymentService:
                                 expected_currency=snapshot_currency,
                                 preferred_refund_id=ev_created.stripe_refund_id,
                                 stripe_refunds=all_refunds,
+                                ignored_failed_refund_ids=snapshot_superseded_ids,
                             )
                         else:
                             evaluation = ev_created
@@ -2822,6 +2882,7 @@ class PaymentService:
                                 expected_currency=snapshot_currency,
                                 preferred_refund_id=None,
                                 stripe_refunds=existing_refunds,
+                                ignored_failed_refund_ids=snapshot_superseded_ids,
                             )
                         else:
                             raise
@@ -2870,7 +2931,17 @@ class PaymentService:
                 return "failed"
 
             assert evaluation is not None
-            if evaluation.stripe_refund_id and not refund.stripe_refund_id:
+            if evaluation.stripe_refund_id and evaluation.kind in (
+                "full_succeeded",
+                "pending",
+            ):
+                if (
+                    refund.stripe_refund_id
+                    and refund.stripe_refund_id != evaluation.stripe_refund_id
+                ):
+                    self._mark_stripe_refund_superseded(refund, refund.stripe_refund_id)
+                refund.stripe_refund_id = evaluation.stripe_refund_id
+            elif evaluation.stripe_refund_id and not refund.stripe_refund_id:
                 refund.stripe_refund_id = evaluation.stripe_refund_id
             if evaluation.payment_intent_id and not refund.stripe_payment_intent_id:
                 refund.stripe_payment_intent_id = evaluation.payment_intent_id
@@ -3015,6 +3086,9 @@ class PaymentService:
             snapshot_refund_id = refund.id
             snapshot_attempt_id = refund.payment_attempt_id
             snapshot_stripe_refund_id = refund.stripe_refund_id
+            snapshot_superseded_ids = frozenset(
+                refund.superseded_stripe_refund_ids or []
+            )
             snapshot_pi = (
                 refund.stripe_payment_intent_id
                 or payment_intent_id
@@ -3040,6 +3114,7 @@ class PaymentService:
                 expected_currency=snapshot_currency,
                 preferred_refund_id=snapshot_stripe_refund_id,
                 stripe_refunds=stripe_refunds,
+                ignored_failed_refund_ids=snapshot_superseded_ids,
             )
         except Exception as exc:  # noqa: BLE001
             # Не можем да потвърдим -> не закриваме поръчката, изтегляме проверката по-напред
@@ -3312,6 +3387,44 @@ class PaymentService:
             obj_amount = _parse_optional_int(obj_data.get("amount"))
             raw_obj_cur = obj_data.get("currency")
             obj_currency = str(raw_obj_cur).upper() if raw_obj_cur else None
+
+            is_stale_event = self._is_stale_refund_event(refund, stripe_refund_id)
+            if is_stale_event and (
+                is_failed
+                or stripe_refund_id in (refund.superseded_stripe_refund_ids or [])
+                or obj_status != "succeeded"
+            ):
+                self._repo.add_refund_audit_log(
+                    PaymentRefundAuditLog(
+                        refund_id=refund.id,
+                        order_id=order_id,
+                        actor="stripe-webhook",
+                        action="reconcile",
+                        outcome="stale_webhook_ignored",
+                        stripe_refund_id=stripe_refund_id,
+                        details={
+                            "event_id": event_id,
+                            "event_type": event_type,
+                            "object_status": obj_status,
+                            "current_stripe_refund_id": refund.stripe_refund_id,
+                        },
+                    )
+                )
+                logger.info(
+                    "Ignored stale refund webhook event_id=%s event_type=%s stale_id=%s current_id=%s order_id=%s",
+                    event_id,
+                    event_type,
+                    stripe_refund_id,
+                    refund.stripe_refund_id,
+                    order_id,
+                )
+                return self._commit_processed_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    response_status="stale_refund_ignored",
+                )
 
             if refund.status == "succeeded":
                 if is_failed:
@@ -3613,11 +3726,21 @@ class PaymentService:
                     "stripe_refund_id": None,
                 }
 
-            has_failed_after_succeeded = self._repo.has_refund_discrepancy(
-                order_id=order_id,
-                reason="refund_failed_after_succeeded",
+            latest_failed_after_succeeded_at = (
+                self._repo.get_latest_failed_after_succeeded_at(order_id)
             )
-            if refund.status == "succeeded" and not has_failed_after_succeeded:
+            has_unresolved_failed_after_succeeded = (
+                latest_failed_after_succeeded_at is not None
+                and (
+                    refund.completed_at is None
+                    or _ensure_utc(refund.completed_at)
+                    <= _ensure_utc(latest_failed_after_succeeded_at)
+                )
+            )
+            if (
+                refund.status == "succeeded"
+                and not has_unresolved_failed_after_succeeded
+            ):
                 self._repo.add_refund_audit_log(
                     PaymentRefundAuditLog(
                         refund_id=refund.id,
@@ -3647,6 +3770,9 @@ class PaymentService:
             snapshot_status = refund.status
             snapshot_idempotency_key = refund.idempotency_key
             snapshot_stripe_refund_id = refund.stripe_refund_id
+            snapshot_superseded_ids = frozenset(
+                refund.superseded_stripe_refund_ids or []
+            )
             snapshot_pi = refund.stripe_payment_intent_id or (
                 session_rec.stripe_payment_intent_id if session_rec else None
             )
@@ -3664,6 +3790,8 @@ class PaymentService:
         evaluation: _StripeRefundsEvaluation | None = None
         used_idempotency_key: str | None = None
         created_new_refund = False
+        attempted_new_create = False
+        newly_superseded_ids: list[str] = []
         failure_kind: str | None = None
         failure_msg = ""
 
@@ -3680,6 +3808,7 @@ class PaymentService:
                 expected_currency=snapshot_currency,
                 preferred_refund_id=snapshot_stripe_refund_id,
                 stripe_refunds=existing_refunds,
+                ignored_failed_refund_ids=snapshot_superseded_ids,
             )
 
             if evaluation.kind in ("none", "failed"):
@@ -3688,12 +3817,21 @@ class PaymentService:
                         "Missing payment_intent for manual refund retry",
                         param="payment_intent",
                     )
-                if evaluation.kind == "none":
+                if evaluation.kind == "failed":
+                    for candidate_old in (
+                        snapshot_stripe_refund_id,
+                        evaluation.stripe_refund_id,
+                    ):
+                        if candidate_old and candidate_old not in newly_superseded_ids:
+                            newly_superseded_ids.append(candidate_old)
+                if evaluation.kind == "none" and not snapshot_superseded_ids:
                     used_idempotency_key = snapshot_idempotency_key
                 else:
+                    base_key = snapshot_idempotency_key.split("_manual_", 1)[0]
                     used_idempotency_key = (
-                        f"{snapshot_idempotency_key}_manual_{prior_manual_retries + 1}"
+                        f"{base_key}_manual_{prior_manual_retries + 1}"
                     )
+                attempted_new_create = True
                 try:
                     created = self._stripe_client.create_refund(
                         payment_intent=resolved_pi,
@@ -3711,6 +3849,9 @@ class PaymentService:
                         expected_currency=snapshot_currency,
                         preferred_refund_id=None,
                         stripe_refunds=[created],
+                        ignored_failed_refund_ids=(
+                            snapshot_superseded_ids | frozenset(newly_superseded_ids)
+                        ),
                     )
                 except Exception as create_exc:
                     if _is_charge_already_refunded_error(create_exc):
@@ -3722,6 +3863,10 @@ class PaymentService:
                             expected_currency=snapshot_currency,
                             preferred_refund_id=None,
                             stripe_refunds=refreshed,
+                            ignored_failed_refund_ids=(
+                                snapshot_superseded_ids
+                                | frozenset(newly_superseded_ids)
+                            ),
                         )
                     else:
                         raise
@@ -3737,13 +3882,29 @@ class PaymentService:
             if resolved_pi and not refund.stripe_payment_intent_id:
                 refund.stripe_payment_intent_id = resolved_pi
 
+            for old_id in newly_superseded_ids:
+                self._mark_stripe_refund_superseded(refund, old_id)
+
             outcome = "blocked_discrepancy"
             if failure_kind is not None:
                 record_refund_failure(failure_kind)
                 refund.last_error = failure_msg[:1000]
                 refund.retry_count += 1
                 refund.updated_at = done_time
-                if refund.status != "succeeded":
+                if attempted_new_create:
+                    if snapshot_stripe_refund_id:
+                        self._mark_stripe_refund_superseded(
+                            refund, snapshot_stripe_refund_id
+                        )
+                    refund.stripe_refund_id = None
+                    if used_idempotency_key:
+                        refund.idempotency_key = used_idempotency_key
+                    refund.status = "pending_confirmation"
+                    refund.completed_at = None
+                    refund.next_retry_at = done_time + datetime.timedelta(
+                        seconds=self._compute_refund_backoff_seconds(refund.retry_count)
+                    )
+                elif refund.status != "succeeded":
                     refund.status = "pending_confirmation"
                     refund.next_retry_at = done_time + datetime.timedelta(
                         seconds=self._compute_refund_backoff_seconds(refund.retry_count)
@@ -3751,25 +3912,54 @@ class PaymentService:
                 outcome = "retry_failed"
             else:
                 assert evaluation is not None
-                if evaluation.stripe_refund_id and not refund.stripe_refund_id:
+                if created_new_refund:
+                    if used_idempotency_key:
+                        refund.idempotency_key = used_idempotency_key
+                    if evaluation.stripe_refund_id:
+                        if (
+                            snapshot_stripe_refund_id
+                            and snapshot_stripe_refund_id != evaluation.stripe_refund_id
+                        ):
+                            self._mark_stripe_refund_superseded(
+                                refund, snapshot_stripe_refund_id
+                            )
+                        refund.stripe_refund_id = evaluation.stripe_refund_id
+                elif evaluation.stripe_refund_id and evaluation.kind in (
+                    "full_succeeded",
+                    "pending",
+                ):
+                    if (
+                        refund.stripe_refund_id
+                        and refund.stripe_refund_id != evaluation.stripe_refund_id
+                    ):
+                        self._mark_stripe_refund_superseded(
+                            refund, refund.stripe_refund_id
+                        )
                     refund.stripe_refund_id = evaluation.stripe_refund_id
+                elif evaluation.stripe_refund_id and not refund.stripe_refund_id:
+                    refund.stripe_refund_id = evaluation.stripe_refund_id
+
                 if evaluation.kind == "full_succeeded":
                     if created_new_refund:
                         outcome = "created_refund"
                     else:
                         outcome = "synced_succeeded"
-                    if refund.status != "succeeded":
-                        self._finalize_refund_succeeded(
-                            refund,
-                            stripe_refund_id=evaluation.stripe_refund_id,
-                            payment_intent_id=evaluation.payment_intent_id
-                            or resolved_pi,
-                            now=done_time,
-                            late_after_failure=(snapshot_status == "failed"),
-                        )
+                    self._finalize_refund_succeeded(
+                        refund,
+                        stripe_refund_id=evaluation.stripe_refund_id,
+                        payment_intent_id=evaluation.payment_intent_id or resolved_pi,
+                        now=done_time,
+                        late_after_failure=(snapshot_status == "failed"),
+                        emit_outbox=(snapshot_status != "succeeded"),
+                    )
                 elif evaluation.kind == "pending":
-                    if refund.status != "succeeded":
-                        refund.status = "pending_confirmation"
+                    refund.status = "pending_confirmation"
+                    refund.completed_at = None
+                    refund.last_error = None
+                    refund.updated_at = done_time
+                    refund.next_retry_at = done_time + datetime.timedelta(
+                        seconds=self._compute_refund_backoff_seconds(1)
+                    )
                     outcome = "retry_pending" if created_new_refund else "still_pending"
                 elif evaluation.kind in (
                     "partial_succeeded",
@@ -3781,12 +3971,11 @@ class PaymentService:
                     outcome = "blocked_discrepancy"
                 elif evaluation.kind == "failed":
                     outcome = "stripe_failed"
-                    if refund.status != "succeeded":
-                        refund.status = "failed"
-                        refund.last_error = (
-                            f"Stripe refund failed: {evaluation.failure_reason or 'failed'}"
-                        )[:1000]
-                        refund.updated_at = done_time
+                    refund.status = "failed"
+                    refund.last_error = (
+                        f"Stripe refund failed: {evaluation.failure_reason or 'failed'}"
+                    )[:1000]
+                    refund.updated_at = done_time
                 else:
                     outcome = "no_refund_created"
 
@@ -3801,6 +3990,11 @@ class PaymentService:
                     details={
                         "reason": reason,
                         "previous_status": snapshot_status,
+                        "previous_stripe_refund_id": snapshot_stripe_refund_id,
+                        "previous_idempotency_key": snapshot_idempotency_key,
+                        "superseded_stripe_refund_ids": list(
+                            refund.superseded_stripe_refund_ids or []
+                        ),
                         "created_new_refund": created_new_refund,
                         "used_idempotency_key": used_idempotency_key,
                         "error": failure_msg[:300] if failure_msg else None,

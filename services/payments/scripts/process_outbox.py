@@ -61,8 +61,8 @@ def run_outbox_daemon(
     def _query_backlog(session: object) -> tuple[int, float]:
         return PaymentRepository(session).get_outbox_backlog_stats()  # type: ignore[arg-type]
 
-    def _query_refund_backlog(session: object) -> tuple[int, float]:
-        return PaymentRepository(session).get_incomplete_refund_backlog_stats()  # type: ignore[arg-type]
+    def _query_refund_backlog(session: object) -> tuple[int, float, int]:
+        return PaymentRepository(session).get_refund_backlog_stats()  # type: ignore[arg-type]
 
     try:
         refresh_outbox_metrics(db.session, "payments", _query_backlog)

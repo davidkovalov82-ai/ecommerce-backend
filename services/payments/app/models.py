@@ -405,6 +405,12 @@ class PaymentRefund(Base):
         String(255), nullable=True
     )
     stripe_refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    superseded_stripe_refund_ids: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EUR")
     mode: Mapped[str] = mapped_column(

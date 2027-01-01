@@ -454,6 +454,44 @@ class PaymentRepository:
         age_seconds = max(0.0, (ref - oldest_dt).total_seconds())
         return (incomplete_count, age_seconds)
 
+    def get_latest_failed_after_succeeded_at(
+        self, order_id: int
+    ) -> datetime.datetime | None:
+        stmt = select(func.max(PaymentDiscrepancy.created_at)).where(
+            PaymentDiscrepancy.order_id == order_id,
+            PaymentDiscrepancy.source == "refund",
+            PaymentDiscrepancy.reason == "refund_failed_after_succeeded",
+        )
+        return self._session.scalar(stmt)
+
+    def get_unresolved_failed_refund_count(self) -> int:
+        """Количество возвратов со статусом failed или refund_failed_after_succeeded без последующего успеха."""
+        unresolved_after_success = exists().where(
+            PaymentDiscrepancy.order_id == PaymentRefund.order_id,
+            PaymentDiscrepancy.source == "refund",
+            PaymentDiscrepancy.reason == "refund_failed_after_succeeded",
+            or_(
+                PaymentRefund.status != "succeeded",
+                PaymentRefund.completed_at.is_(None),
+                PaymentRefund.completed_at <= PaymentDiscrepancy.created_at,
+            ),
+        )
+        stmt = select(func.count(PaymentRefund.id)).where(
+            or_(PaymentRefund.status == "failed", unresolved_after_success)
+        )
+        return int(self._session.scalar(stmt) or 0)
+
+    def get_refund_backlog_stats(
+        self,
+        now: datetime.datetime | None = None,
+    ) -> tuple[int, float, int]:
+        """Возвращает (incomplete_count, oldest_age_seconds, unresolved_failed_count)."""
+        incomplete_count, oldest_age_seconds = self.get_incomplete_refund_backlog_stats(
+            now=now
+        )
+        unresolved_failed_count = self.get_unresolved_failed_refund_count()
+        return (incomplete_count, oldest_age_seconds, unresolved_failed_count)
+
     def list_refunds_needing_attention(
         self,
         *,
