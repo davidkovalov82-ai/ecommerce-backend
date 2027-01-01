@@ -59,6 +59,9 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "users" in table_names
         assert "password_reset_tokens" in table_names
         assert "account_moderation_logs" in table_names
+        assert "user_outbox_events" in table_names
+        assert "auth_sessions" in table_names
+        assert "refresh_tokens" in table_names
 
         columns = {c["name"]: c for c in inspector.get_columns("users")}
         assert "id" in columns
@@ -69,12 +72,65 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "display_name" in columns
         assert "token_version" in columns
 
-        # Връщане на миграцията (downgrade)
+        session_cols = {c["name"]: c for c in inspector.get_columns("auth_sessions")}
+        assert {
+            "id",
+            "user_id",
+            "created_at",
+            "expires_at",
+            "last_used_at",
+            "revoked_at",
+            "revoked_reason",
+        }.issubset(session_cols.keys())
+        session_indexes = {
+            idx["name"] for idx in inspector.get_indexes("auth_sessions")
+        }
+        assert "ix_auth_sessions_expires_at" in session_indexes
+        assert "ix_auth_sessions_user_id" in session_indexes
+
+        rt_cols = {c["name"]: c for c in inspector.get_columns("refresh_tokens")}
+        assert {
+            "id",
+            "session_id",
+            "user_id",
+            "token_hash",
+            "created_at",
+            "expires_at",
+            "used_at",
+            "revoked_at",
+            "replaced_by_id",
+        }.issubset(rt_cols.keys())
+        rt_uniques = {
+            uq["name"] for uq in inspector.get_unique_constraints("refresh_tokens")
+        }
+        assert "uq_refresh_tokens_token_hash" in rt_uniques
+        rt_indexes = {idx["name"] for idx in inspector.get_indexes("refresh_tokens")}
+        assert "ix_refresh_tokens_expires_at" in rt_indexes
+        assert "ix_refresh_tokens_session_id" in rt_indexes
+        assert "ix_refresh_tokens_user_id" in rt_indexes
+
+        # Стъпково връщане към 0004 премахва само новите таблици и пази users
+        command.downgrade(alembic_cfg, "0004")
+        inspector_0004 = inspect(engine)
+        tables_0004 = inspector_0004.get_table_names()
+        assert "users" in tables_0004
+        assert "auth_sessions" not in tables_0004
+        assert "refresh_tokens" not in tables_0004
+
+        # Повторно upgrade към head ги възстановява
+        command.upgrade(alembic_cfg, "head")
+        inspector_reup = inspect(engine)
+        assert "auth_sessions" in inspector_reup.get_table_names()
+        assert "refresh_tokens" in inspector_reup.get_table_names()
+
+        # Връщане на миграцията (downgrade) до base
         command.downgrade(alembic_cfg, "base")
         inspector_after = inspect(engine)
         assert "users" not in inspector_after.get_table_names()
         assert "password_reset_tokens" not in inspector_after.get_table_names()
         assert "account_moderation_logs" not in inspector_after.get_table_names()
+        assert "auth_sessions" not in inspector_after.get_table_names()
+        assert "refresh_tokens" not in inspector_after.get_table_names()
     finally:
         engine.dispose()
         with admin_engine.connect() as conn:

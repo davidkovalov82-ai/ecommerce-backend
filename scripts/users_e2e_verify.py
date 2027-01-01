@@ -19,10 +19,13 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -30,6 +33,7 @@ import pika
 import psycopg
 from e2e_common import (
     CATALOG_DSN,
+    MAILPIT_API_URL,
     RABBITMQ_MGMT_URL,
     USERS_API_URL,
     USERS_DSN,
@@ -670,6 +674,7 @@ def main() -> None:
         print("    Commerce DB: users table is removed or zero shadow rows.")
 
     verify_stage5_catalog_dlq_migration_and_replay([seller_password, admin_password])
+    verify_auth_sessions_e2e(admin_headers)
     print("\n✅ SUCCESS: Full Commerce -> Users E2E workflow verified in Docker!")
 
 
@@ -978,6 +983,330 @@ def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) 
         assert pwd not in logs_res.stdout, "Secret password leaked in logs!"
     print(
         "    Catalog DLQ policy migration, persistence across RabbitMQ restart, replay idempotency, and log hygiene confirmed."
+    )
+
+
+def verify_auth_sessions_e2e(admin_headers: dict[str, str]) -> None:
+    print(
+        "==> Step 8: Auth sessions E2E (refresh, reuse, race, logout, logout-all, reset, block, expiry, cleanup, leak checks)"
+    )
+    all_secrets: list[str] = []
+
+    def _auth_post(path: str, **kwargs) -> httpx.Response:
+        # Respect E2E gateway auth_limit (10r/s) for sequential steps without disabling it
+        time.sleep(0.15)
+        return httpx.post(f"{COMMERCE_API_URL}{path}", timeout=10.0, **kwargs)
+
+    def _register_login_pair(label: str) -> tuple[int, str, dict[str, str]]:
+        email = f"e2e_rt_{label}_{uuid.uuid4().hex[:8]}@example.com"
+        pwd = f"RtE2eSecret!{uuid.uuid4().hex[:8]}"
+        all_secrets.append(pwd)
+        reg = _auth_post("/users", json={"email": email, "password": pwd})
+        assert reg.status_code == 201, f"reg {reg.status_code}: {reg.text}"
+        uid = reg.json()["id"]
+        login = _auth_post("/auth/login", json={"email": email, "password": pwd})
+        assert login.status_code == 200, f"login {login.status_code}: {login.text}"
+        data = login.json()
+        assert data["token_type"] == "bearer"
+        assert data["expires_in"] == 900
+        assert data["refresh_expires_in"] == 30 * 86400
+        all_secrets.extend([data["access_token"], data["refresh_token"]])
+        return uid, email, {"pwd": pwd, **data}
+
+    # 1. Refresh rotation + cross-service access (/users/me, /cart)
+    uid, email, s1 = _register_login_pair("main")
+    pwd = s1["pwd"]
+    ref = _auth_post("/auth/refresh", json={"refresh_token": s1["refresh_token"]})
+    assert ref.status_code == 200, f"refresh {ref.status_code}: {ref.text}"
+    s1_rot = ref.json()
+    all_secrets.extend([s1_rot["access_token"], s1_rot["refresh_token"]])
+    r_me = httpx.get(
+        f"{COMMERCE_API_URL}/users/me",
+        headers={"Authorization": f"Bearer {s1_rot['access_token']}"},
+        timeout=10.0,
+    )
+    assert r_me.status_code == 200, f"/users/me {r_me.status_code}: {r_me.text}"
+    r_cart = httpx.get(
+        f"{COMMERCE_API_URL}/cart",
+        headers={"Authorization": f"Bearer {s1_rot['access_token']}"},
+        timeout=10.0,
+    )
+    assert r_cart.status_code == 200, f"/cart {r_cart.status_code}: {r_cart.text}"
+
+    # Second independent session s2
+    s2_login = _auth_post("/auth/login", json={"email": email, "password": pwd})
+    assert s2_login.status_code == 200, (
+        f"s2 login {s2_login.status_code}: {s2_login.text}"
+    )
+    s2 = s2_login.json()
+    all_secrets.extend([s2["access_token"], s2["refresh_token"]])
+
+    # 2. Theft / reuse of old refresh token revokes s1, preserves s2
+    replay = _auth_post("/auth/refresh", json={"refresh_token": s1["refresh_token"]})
+    assert replay.status_code == 401, f"replay {replay.status_code}: {replay.text}"
+    s1_rot_after = _auth_post(
+        "/auth/refresh", json={"refresh_token": s1_rot["refresh_token"]}
+    )
+    assert s1_rot_after.status_code == 401, (
+        f"s1_rot_after {s1_rot_after.status_code}: {s1_rot_after.text}"
+    )
+
+    # 3. Concurrent refresh race on s2 -> exactly [200, 401], session revoked
+    time.sleep(0.3)
+    barrier = threading.Barrier(2)
+
+    def _race_refresh() -> tuple[int, dict]:
+        with httpx.Client(timeout=10.0) as c:
+            barrier.wait(timeout=10.0)
+            resp = c.post(
+                f"{COMMERCE_API_URL}/auth/refresh",
+                json={"refresh_token": s2["refresh_token"]},
+            )
+            return resp.status_code, resp.json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_race_refresh)
+        f2 = pool.submit(_race_refresh)
+        r1_out = f1.result(timeout=15.0)
+        r2_out = f2.result(timeout=15.0)
+    assert sorted([r1_out[0], r2_out[0]]) == [200, 401], (r1_out, r2_out)
+    winner = r1_out[1] if r1_out[0] == 200 else r2_out[1]
+    all_secrets.extend([winner["access_token"], winner["refresh_token"]])
+    race_check = _auth_post(
+        "/auth/refresh", json={"refresh_token": winner["refresh_token"]}
+    )
+    assert race_check.status_code == 401, (
+        f"race_check {race_check.status_code}: {race_check.text}"
+    )
+
+    # 4. Single-session logout (idempotent; access token lives up to 15 min)
+    s3_resp = _auth_post("/auth/login", json={"email": email, "password": pwd})
+    assert s3_resp.status_code == 200, f"s3 login {s3_resp.status_code}: {s3_resp.text}"
+    s3 = s3_resp.json()
+    s4_resp = _auth_post("/auth/login", json={"email": email, "password": pwd})
+    assert s4_resp.status_code == 200, f"s4 login {s4_resp.status_code}: {s4_resp.text}"
+    s4 = s4_resp.json()
+    all_secrets.extend(
+        [
+            s3["access_token"],
+            s3["refresh_token"],
+            s4["access_token"],
+            s4["refresh_token"],
+        ]
+    )
+    lo1 = _auth_post("/auth/logout", json={"refresh_token": s3["refresh_token"]})
+    assert lo1.status_code == 204, f"logout1 {lo1.status_code}: {lo1.text}"
+    lo2 = _auth_post("/auth/logout", json={"refresh_token": s3["refresh_token"]})
+    assert lo2.status_code == 204, f"logout2 {lo2.status_code}: {lo2.text}"
+    lo_ref = _auth_post("/auth/refresh", json={"refresh_token": s3["refresh_token"]})
+    assert lo_ref.status_code == 401, f"lo_ref {lo_ref.status_code}: {lo_ref.text}"
+    lo_me = httpx.get(
+        f"{COMMERCE_API_URL}/users/me",
+        headers={"Authorization": f"Bearer {s3['access_token']}"},
+        timeout=10.0,
+    )
+    assert lo_me.status_code == 200, f"lo_me {lo_me.status_code}: {lo_me.text}"
+
+    # 5. Logout-all immediately invalidates access tokens across Users and Cart
+    lo_all = _auth_post(
+        "/auth/logout-all",
+        headers={"Authorization": f"Bearer {s4['access_token']}"},
+    )
+    assert lo_all.status_code == 204, f"logout-all {lo_all.status_code}: {lo_all.text}"
+    for path in ("/users/me", "/cart"):
+        r_after_all = httpx.get(
+            f"{COMMERCE_API_URL}{path}",
+            headers={"Authorization": f"Bearer {s4['access_token']}"},
+            timeout=10.0,
+        )
+        assert r_after_all.status_code == 401, (
+            f"after logout-all {path}: {r_after_all.status_code}: {r_after_all.text}"
+        )
+    s4_ref_after = _auth_post(
+        "/auth/refresh", json={"refresh_token": s4["refresh_token"]}
+    )
+    assert s4_ref_after.status_code == 401, (
+        f"s4_ref_after {s4_ref_after.status_code}: {s4_ref_after.text}"
+    )
+
+    # 6. Password reset via real Mailpit revokes all sessions
+    s5_resp = _auth_post("/auth/login", json={"email": email, "password": pwd})
+    assert s5_resp.status_code == 200, f"s5 login {s5_resp.status_code}: {s5_resp.text}"
+    s5 = s5_resp.json()
+    all_secrets.extend([s5["access_token"], s5["refresh_token"]])
+    req_reset = _auth_post("/auth/password-reset/request", json={"email": email})
+    assert req_reset.status_code == 202, (
+        f"req_reset {req_reset.status_code}: {req_reset.text}"
+    )
+
+    def _find_reset_token() -> str | None:
+        msgs = (
+            httpx.get(f"{MAILPIT_API_URL}/api/v1/messages", timeout=5.0)
+            .json()
+            .get("messages", [])
+        )
+        for m in msgs:
+            to_list = [addr.get("Address", "").lower() for addr in m.get("To", [])]
+            if email.lower() in to_list:
+                detail = httpx.get(
+                    f"{MAILPIT_API_URL}/api/v1/message/{m['ID']}", timeout=5.0
+                ).json()
+                body_text = detail.get("Text", "") + "\n" + detail.get("HTML", "")
+                match = re.search(r"token=([A-Za-z0-9_-]+)", body_text)
+                if match:
+                    return match.group(1)
+        return None
+
+    reset_token = _wait_for_condition(
+        "password reset email in Mailpit", _find_reset_token, timeout_seconds=20.0
+    )
+    all_secrets.append(reset_token)
+    new_pwd = f"RtE2eNewPwd!{uuid.uuid4().hex[:8]}"
+    all_secrets.append(new_pwd)
+    conf_reset = _auth_post(
+        "/auth/password-reset/confirm",
+        json={"token": reset_token, "new_password": new_pwd},
+    )
+    assert conf_reset.status_code == 204, (
+        f"conf_reset {conf_reset.status_code}: {conf_reset.text}"
+    )
+    s5_ref_after = _auth_post(
+        "/auth/refresh", json={"refresh_token": s5["refresh_token"]}
+    )
+    assert s5_ref_after.status_code == 401, (
+        f"s5_ref_after {s5_ref_after.status_code}: {s5_ref_after.text}"
+    )
+    s5_me_after = httpx.get(
+        f"{COMMERCE_API_URL}/users/me",
+        headers={"Authorization": f"Bearer {s5['access_token']}"},
+        timeout=10.0,
+    )
+    assert s5_me_after.status_code == 401, (
+        f"s5_me_after {s5_me_after.status_code}: {s5_me_after.text}"
+    )
+
+    # 7. Admin block revokes all sessions
+    s6_resp = _auth_post("/auth/login", json={"email": email, "password": new_pwd})
+    assert s6_resp.status_code == 200, f"s6 login {s6_resp.status_code}: {s6_resp.text}"
+    s6 = s6_resp.json()
+    all_secrets.extend([s6["access_token"], s6["refresh_token"]])
+    blk = httpx.post(
+        f"{COMMERCE_API_URL}/users/{uid}/block",
+        headers=admin_headers,
+        json={"reason": "E2E auth session test"},
+        timeout=10.0,
+    )
+    assert blk.status_code == 200, f"block {blk.status_code}: {blk.text}"
+    s6_ref_after = _auth_post(
+        "/auth/refresh", json={"refresh_token": s6["refresh_token"]}
+    )
+    assert s6_ref_after.status_code == 401, (
+        f"s6_ref_after {s6_ref_after.status_code}: {s6_ref_after.text}"
+    )
+    blk_login = _auth_post("/auth/login", json={"email": email, "password": new_pwd})
+    assert blk_login.status_code == 403, (
+        f"blk_login {blk_login.status_code}: {blk_login.text}"
+    )
+
+    # 8. Expiration + bounded batch cleanup CLI
+    c_uid, _c_email, c_s1 = _register_login_pair("cleanup")
+    c_s2_resp = _auth_post(
+        "/auth/login", json={"email": _c_email, "password": c_s1["pwd"]}
+    )
+    assert c_s2_resp.status_code == 200, c_s2_resp.text
+    c_s2 = c_s2_resp.json()
+    c_act_resp = _auth_post(
+        "/auth/login", json={"email": _c_email, "password": c_s1["pwd"]}
+    )
+    assert c_act_resp.status_code == 200, c_act_resp.text
+    c_active = c_act_resp.json()
+    all_secrets.extend(
+        [
+            c_s2["access_token"],
+            c_s2["refresh_token"],
+            c_active["access_token"],
+            c_active["refresh_token"],
+        ]
+    )
+
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        # Delete any unrelated expired sessions first so batch counts are exact
+        cur.execute("DELETE FROM auth_sessions WHERE expires_at <= NOW()")
+        cur.execute(
+            """
+            SELECT id FROM auth_sessions
+            WHERE user_id = %s
+            ORDER BY id ASC
+            LIMIT 2
+            """,
+            (c_uid,),
+        )
+        exp_ids = [row[0] for row in cur.fetchall()]
+        assert len(exp_ids) == 2
+        cur.execute(
+            "UPDATE auth_sessions SET expires_at = NOW() - INTERVAL '5 minutes' WHERE id = ANY(%s)",
+            (exp_ids,),
+        )
+        cur.execute(
+            "UPDATE refresh_tokens SET expires_at = NOW() - INTERVAL '5 minutes' WHERE session_id = ANY(%s)",
+            (exp_ids,),
+        )
+        conn.commit()
+
+    exp_ref = _auth_post("/auth/refresh", json={"refresh_token": c_s1["refresh_token"]})
+    assert exp_ref.status_code == 401, f"exp_ref {exp_ref.status_code}: {exp_ref.text}"
+
+    clean1 = _compose_cmd(
+        COMPOSE_PROJECT,
+        "exec",
+        "-T",
+        "users",
+        "python",
+        "scripts/cleanup_sessions.py",
+        "--batch-size",
+        "1",
+        "--max-batches",
+        "1",
+        capture_output=True,
+    )
+    assert "deleted: 1" in clean1.stdout, clean1.stdout + clean1.stderr
+    clean2 = _compose_cmd(
+        COMPOSE_PROJECT,
+        "exec",
+        "-T",
+        "users",
+        "python",
+        "scripts/cleanup_sessions.py",
+        "--batch-size",
+        "1",
+        "--max-batches",
+        "1",
+        capture_output=True,
+    )
+    assert "deleted: 1" in clean2.stdout, clean2.stdout + clean2.stderr
+
+    # Active session remains valid
+    act_ref = _auth_post(
+        "/auth/refresh", json={"refresh_token": c_active["refresh_token"]}
+    )
+    assert act_ref.status_code == 200, f"act_ref {act_ref.status_code}: {act_ref.text}"
+
+    # 9. No tokens or passwords leaked in logs or /metrics
+    logs_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "logs",
+        "--no-color",
+        "users",
+        "gateway",
+        capture_output=True,
+    )
+    metrics_text = httpx.get(f"{USERS_API_URL}/metrics", timeout=5.0).text
+    for secret in all_secrets:
+        assert secret not in logs_res.stdout, "Secret/token leaked in container logs!"
+        assert secret not in metrics_text, "Secret/token leaked in /metrics!"
+
+    print(
+        "    Auth sessions E2E confirmed: rotation, reuse, race, logout, logout-all, reset, block, expiry, cleanup, no leaks."
     )
 
 

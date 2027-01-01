@@ -31,6 +31,7 @@ _PEM_KEY_RE = re.compile(
 )
 _BEARER_RE = re.compile(r"(?i)\b(Bearer)\s+[A-Za-z0-9._~+/=-]+")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_REFRESH_TOKEN_RE = re.compile(r"\brt_[A-Za-z0-9_-]{24,}\b")
 _STRIPE_KEY_RE = re.compile(
     r"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{6,}\b|\bwhsec_[A-Za-z0-9_]{6,}\b"
 )
@@ -201,6 +202,7 @@ def redact_sensitive_text(text: str) -> str:
     out = _PEM_KEY_RE.sub("[REDACTED_PRIVATE_KEY]", text)
     out = _BEARER_RE.sub(r"\1 [REDACTED]", out)
     out = _JWT_RE.sub("[REDACTED_JWT]", out)
+    out = _REFRESH_TOKEN_RE.sub("[REDACTED_REFRESH_TOKEN]", out)
     out = _STRIPE_KEY_RE.sub("[REDACTED_STRIPE_KEY]", out)
     out = _STRIPE_SIG_RE.sub(r"\1[REDACTED]", out)
     out = _JSON_SENSITIVE_RE.sub(r'\1"[REDACTED]"', out)
@@ -242,7 +244,7 @@ class JsonLogFormatter(logging.Formatter):
             if field in record.__dict__ and record.__dict__[field] is not None:
                 val = record.__dict__[field]
                 if field == "path" and isinstance(val, str):
-                    val = val.split("?", 1)[0]
+                    val = redact_sensitive_text(val.split("?", 1)[0])
                 payload[field] = val
 
         if record.exc_info:

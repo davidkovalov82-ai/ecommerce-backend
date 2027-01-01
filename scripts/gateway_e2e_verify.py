@@ -325,6 +325,18 @@ def verify_rate_limit_and_xff_spoof() -> None:
         # Все остальные auth-маршруты разделяют ту же зону auth_limit (10r/m, Retry-After: 6)
         other_auth_requests = [
             (
+                "/auth/refresh",
+                {"refresh_token": "rt_rate_limit_check_1234567890"},
+            ),
+            (
+                "/auth/logout",
+                {"refresh_token": "rt_rate_limit_check_1234567890"},
+            ),
+            (
+                "/auth/logout-all",
+                {},
+            ),
+            (
                 "/users",
                 {
                     "email": "ratelimit@example.com",
@@ -379,7 +391,7 @@ def verify_rate_limit_and_xff_spoof() -> None:
         )
 
     print(
-        "   OK: Prod auth_limit (10r/m burst=5 nodelay) returned JSON 429 + Retry-After: 6 on all 5 auth routes despite spoofed XFF; /products stayed 200."
+        "   OK: Prod auth_limit (10r/m burst=5 nodelay) returned JSON 429 + Retry-After: 6 on all 8 auth routes despite spoofed XFF; /products stayed 200."
     )
 
 

@@ -427,6 +427,7 @@ services:
     environment:
       <<: [*users-db-env, *jwt-verify-env, *smtp-env]
       JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
       JWT_PRIVATE_KEY_PATH: ${JWT_PRIVATE_KEY_PATH:-jwt_private.pem}
@@ -497,6 +498,8 @@ services:
     environment:
       <<: [*users-db-env, *rabbitmq-env]
       METRICS_PORT: "9104"
+      SESSION_CLEANUP_BATCH_SIZE: ${SESSION_CLEANUP_BATCH_SIZE:-500}
+      SESSION_CLEANUP_INTERVAL_SECONDS: ${SESSION_CLEANUP_INTERVAL_SECONDS:-300}
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 1.0"
     healthcheck: *worker-healthcheck
 
