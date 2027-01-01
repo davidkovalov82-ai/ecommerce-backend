@@ -71,6 +71,14 @@ class OrderAlreadyPaid(Exception):
     """Сигнализира за опит за отмяна на вече платена поръчка."""
 
 
+class OrderAlreadyShipped(Exception):
+    """Сигнализира за опит за отмяна на поръчка, по която вече има изпратена/доставена пратка."""
+
+
+class ShipmentNotShipped(Exception):
+    """Сигнализира за опит за потвърждаване на доставка за неизпратена пратка."""
+
+
 class OrderStateConflict(Exception):
     """Сигнализира за невалиден статус на поръчката при опит за преход."""
 
@@ -394,7 +402,8 @@ class OrderService:
             except CatalogProductUnavailableError as exc:
                 raise CartProductUnavailable(exc.product_id)
 
-            # 10. Добавяне на Outbox събитие за гарантирано изчистване на количката
+            # 10. Добавяне на Outbox събития за изчистване на количката и имейл order.created
+            self._record_order_created_outbox_event(order)
             items_to_clear = [
                 {
                     "product_id": item.product_id,
@@ -507,6 +516,22 @@ class OrderService:
             raise ShipmentNotFound(f"Shipment {shipment_id} not found")
         return shipment
 
+    @staticmethod
+    def _compute_fulfillment_status(shipments: Sequence[Shipment]) -> str:
+        """Изчислява общия fulfillment статус на поръчката от статусите на всички пратки."""
+        if not shipments:
+            return "unshipped"
+        statuses = [s.status for s in shipments]
+        if all(st == "delivered" for st in statuses):
+            return "delivered"
+        if any(st == "delivered" for st in statuses):
+            return "partially_delivered"
+        if all(st == "shipped" for st in statuses):
+            return "shipped"
+        if any(st == "shipped" for st in statuses):
+            return "partially_shipped"
+        return "unshipped"
+
     def ship_seller_shipment(
         self,
         shipment_id: int,
@@ -514,29 +539,23 @@ class OrderService:
     ) -> Shipment:
         """Сценарий: продавач отбелязва пратката си като изпратена.
 
-        Транзакционен протокол:
-        1. Заключване на пратката с FOR UPDATE.
-        2. Проверка за права (чужда или липсваща пратка дава 404).
-        3. Заключване на поръчката с FOR UPDATE.
-        4. Проверка на потвърдения статус на поръчката (status == 'paid', иначе 409).
-        5. Проверка за наличен адрес (иначе 409).
-        6. Ако пратката вече е 'shipped': връща текущото състояние без нов outbox запис (идемпотентност).
-        7. Ако пратката е 'unshipped':
-           - Обновяване на пратката (status = 'shipped', shipped_at = now).
-           - Преизчисляване на fulfillment_status на поръчката ('shipped' или 'partially_shipped').
-           - Запис на outbox събитие shipment.shipped в същата транзакция.
-        8. Commit.
+        Строг ред на заключване (Order ПРЕДИ Shipment), за да се избегнат deadlock и гонка с cancel_order.
         """
         try:
+            sh_meta = self._order_repository.get_shipment_order_id(shipment_id)
+            if sh_meta is None or sh_meta[1] != seller_id:
+                raise ShipmentNotFound(f"Shipment {shipment_id} not found")
+            order_id = sh_meta[0]
+
+            order = self._order_repository.get_by_id_for_update(order_id)
+            if order is None:
+                raise ShipmentNotFound(f"Order for shipment {shipment_id} not found")
+
             shipment = self._order_repository.get_shipment_by_id_for_update(shipment_id)
             if shipment is None or shipment.seller_id != seller_id:
                 raise ShipmentNotFound(f"Shipment {shipment_id} not found")
 
-            order = self._order_repository.get_by_id_for_update(shipment.order_id)
-            if order is None:
-                raise ShipmentNotFound(f"Order for shipment {shipment_id} not found")
-
-            # Проверка дали поръчката е платена
+            # Проверка дали поръчката е платена (refund_pending/refunded/cancelled/delivered -> 409)
             if order.status != "paid":
                 raise OrderNotPaid(
                     f"Cannot ship order with payment status '{order.status}'"
@@ -546,11 +565,17 @@ class OrderService:
             if not order.shipping_recipient_name or not order.shipping_address_line1:
                 raise MissingShippingData("Cannot ship order without shipping address")
 
-            # 6. Повтор на вече изпратена пратка -> идемпотентно връща състоянието
+            if shipment.status == "delivered":
+                raise OrderStateConflict(
+                    current_status="delivered",
+                    message="Shipment has already been delivered",
+                )
+
+            # Повтор на вече изпратена пратка -> идемпотентно връща състоянието
             if shipment.status == "shipped":
                 return shipment
 
-            # 7. Изпращане на пратката
+            # Изпращане на пратката
             now = datetime.datetime.now(datetime.UTC)
             shipment.status = "shipped"
             shipment.shipped_at = now
@@ -558,13 +583,7 @@ class OrderService:
 
             # Преизчисляване на fulfillment_status на поръчката
             all_shipments = self._order_repository.list_shipments_by_order_id(order.id)
-            shipped_count = sum(
-                1 for s in all_shipments if s.id == shipment.id or s.status == "shipped"
-            )
-            if shipped_count >= len(all_shipments):
-                order.fulfillment_status = "shipped"
-            else:
-                order.fulfillment_status = "partially_shipped"
+            order.fulfillment_status = self._compute_fulfillment_status(all_shipments)
 
             # Намиране на контактите на купувача за известието от записания email в поръчката
             customer_email = order.customer_email
@@ -610,7 +629,75 @@ class OrderService:
             self._session.commit()
             self._session.refresh(shipment)
             return shipment
-        except (ShipmentNotFound, OrderNotPaid, MissingShippingData):
+        except (
+            ShipmentNotFound,
+            OrderNotPaid,
+            MissingShippingData,
+            OrderStateConflict,
+        ):
+            self._session.rollback()
+            raise
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def confirm_shipment_delivery(
+        self,
+        order_id: int,
+        shipment_id: int,
+        actor_user_id: int,
+        actor_role: str,
+    ) -> Order:
+        """Потвърждение за получаване на изпратена пратка от купувача или администратор."""
+        try:
+            order = self._order_repository.get_by_id_for_update(order_id)
+            if order is None or (
+                actor_role != "admin" and order.user_id != actor_user_id
+            ):
+                raise OrderNotFound(f"Order with id {order_id} not found")
+
+            shipment = self._order_repository.get_shipment_by_id_for_update(shipment_id)
+            if shipment is None or shipment.order_id != order.id:
+                raise ShipmentNotFound(f"Shipment {shipment_id} not found")
+
+            if shipment.status == "delivered":
+                self._session.commit()
+                return order
+
+            if order.status != "paid":
+                raise OrderStateConflict(
+                    current_status=order.status,
+                    message=f"Cannot confirm delivery for order with status '{order.status}'",
+                )
+
+            if shipment.status != "shipped":
+                raise ShipmentNotShipped(
+                    f"Cannot confirm delivery for shipment with status '{shipment.status}'"
+                )
+
+            now = datetime.datetime.now(datetime.UTC)
+            shipment.status = "delivered"
+            shipment.delivered_at = now
+            self._session.flush()
+
+            all_shipments = self._order_repository.list_shipments_by_order_id(order.id)
+            order.fulfillment_status = self._compute_fulfillment_status(all_shipments)
+            if order.fulfillment_status == "delivered":
+                order.status = "delivered"
+                self._record_order_delivered_outbox_event(order, delivered_at=now)
+
+            self._session.flush()
+            self._session.commit()
+            self._session.refresh(order)
+            _ = order.items
+            _ = order.shipments
+            return order
+        except (
+            OrderNotFound,
+            ShipmentNotFound,
+            ShipmentNotShipped,
+            OrderStateConflict,
+        ):
             self._session.rollback()
             raise
         except Exception:
@@ -647,7 +734,11 @@ class OrderService:
         """
         try:
             order = self._order_repository.get_by_id(order_id)
-            if order is None or order.status not in ("cancelled", "expired"):
+            if order is None or order.status not in (
+                "cancelled",
+                "expired",
+                "refunded",
+            ):
                 return
 
             event = self._order_repository.get_outbox_event(
@@ -680,12 +771,7 @@ class OrderService:
             order.status = "paid"
         self._record_order_paid_outbox_event(order)
 
-    def _record_order_paid_outbox_event(self, order: Order) -> None:
-        """Записва order.paid събитие в outbox таблицата в същата PostgreSQL транзакция."""
-        existing = self._order_repository.get_outbox_event(order.id, "order.paid")
-        if existing is not None:
-            return
-
+    def _resolve_customer_email(self, order: Order) -> str:
         customer_email = order.customer_email
         if not customer_email:
             try:
@@ -693,6 +779,127 @@ class OrderService:
                 customer_email = remote_u.email if remote_u else ""
             except Exception:  # noqa: BLE001
                 customer_email = ""
+        return customer_email
+
+    def _record_order_created_outbox_event(self, order: Order) -> None:
+        if (
+            self._order_repository.get_outbox_event(order.id, "order.created")
+            is not None
+        ):
+            return
+        now = datetime.datetime.now(datetime.UTC)
+        payload = {
+            "order_id": order.id,
+            "customer_email": self._resolve_customer_email(order),
+            "total_minor": order.total_minor,
+            "currency": order.currency,
+            "created_at": order.created_at.isoformat() if order.created_at else None,
+        }
+        event = OrderOutboxEvent(
+            event_id=str(uuid.uuid4()),
+            event_version=1,
+            occurred_at=now,
+            order_id=order.id,
+            event_type="order.created",
+            request_id=get_request_id(),
+            payload=payload,
+            status="pending",
+        )
+        self._order_repository.record_outbox_event(event)
+
+    def _record_order_cancelled_outbox_event(
+        self, order: Order, *, reason: str = "customer_cancel"
+    ) -> None:
+        if (
+            self._order_repository.get_outbox_event(order.id, "order.cancelled")
+            is not None
+        ):
+            return
+        now = datetime.datetime.now(datetime.UTC)
+        payload = {
+            "order_id": order.id,
+            "customer_email": self._resolve_customer_email(order),
+            "total_minor": order.total_minor,
+            "currency": order.currency,
+            "reason": reason,
+        }
+        event = OrderOutboxEvent(
+            event_id=str(uuid.uuid4()),
+            event_version=1,
+            occurred_at=now,
+            order_id=order.id,
+            event_type="order.cancelled",
+            request_id=get_request_id(),
+            payload=payload,
+            status="pending",
+        )
+        self._order_repository.record_outbox_event(event)
+
+    def _record_order_delivered_outbox_event(
+        self, order: Order, *, delivered_at: datetime.datetime
+    ) -> None:
+        if (
+            self._order_repository.get_outbox_event(order.id, "order.delivered")
+            is not None
+        ):
+            return
+        payload = {
+            "order_id": order.id,
+            "customer_email": self._resolve_customer_email(order),
+            "delivered_at": delivered_at.isoformat(),
+        }
+        event = OrderOutboxEvent(
+            event_id=str(uuid.uuid4()),
+            event_version=1,
+            occurred_at=delivered_at,
+            order_id=order.id,
+            event_type="order.delivered",
+            request_id=get_request_id(),
+            payload=payload,
+            status="pending",
+        )
+        self._order_repository.record_outbox_event(event)
+
+    def _record_order_refunded_outbox_event(
+        self,
+        order: Order,
+        *,
+        amount_minor: int,
+        currency: str,
+        refund_id: str | None = None,
+    ) -> None:
+        if (
+            self._order_repository.get_outbox_event(order.id, "order.refunded")
+            is not None
+        ):
+            return
+        now = datetime.datetime.now(datetime.UTC)
+        payload = {
+            "order_id": order.id,
+            "customer_email": self._resolve_customer_email(order),
+            "amount_minor": amount_minor,
+            "currency": currency.upper(),
+            "refund_id": refund_id,
+        }
+        event = OrderOutboxEvent(
+            event_id=str(uuid.uuid4()),
+            event_version=1,
+            occurred_at=now,
+            order_id=order.id,
+            event_type="order.refunded",
+            request_id=get_request_id(),
+            payload=payload,
+            status="pending",
+        )
+        self._order_repository.record_outbox_event(event)
+
+    def _record_order_paid_outbox_event(self, order: Order) -> None:
+        """Записва order.paid събитие в outbox таблицата в същата PostgreSQL транзакция."""
+        existing = self._order_repository.get_outbox_event(order.id, "order.paid")
+        if existing is not None:
+            return
+
+        customer_email = self._resolve_customer_email(order)
         customer_phone = (order.shipping_phone or "").strip() or None
         now = datetime.datetime.now(datetime.UTC)
 
@@ -925,6 +1132,8 @@ class OrderService:
                 elif order.status == "paid":
                     self._transition_order_to_paid(order)
                     outcome = "already_paid"
+                elif order.status in ("refund_pending", "refunded", "delivered"):
+                    outcome = "already_paid"
                 else:
                     self._transition_order_to_paid(order)
                     outcome = "paid"
@@ -971,12 +1180,82 @@ class OrderService:
 
             elif event.event_type == "payment.cancelled":
                 # Потвърдена отмяна на цялата поръчка от Payments (игнорира вече платени/финализирани)
-                if order.status in ("paid", "cancelled", "expired"):
+                if order.status in (
+                    "paid",
+                    "refund_pending",
+                    "refunded",
+                    "delivered",
+                    "cancelled",
+                    "expired",
+                ):
                     outcome = "ignored"
                 else:
                     order.status = "cancelled"
                     self._restore_order_stock(order)
+                    self._record_order_cancelled_outbox_event(
+                        order, reason="payment_cancelled"
+                    )
                     outcome = "cancelled"
+
+            elif event.event_type == "payment.refunded":
+                if order.status == "refunded":
+                    outcome = "already_refunded"
+                elif order.status in ("refund_pending", "paid"):
+                    order.status = "refunded"
+                    self._restore_order_stock(order)
+                    self._record_order_refunded_outbox_event(
+                        order,
+                        amount_minor=(
+                            event.amount_minor
+                            if event.amount_minor is not None
+                            else order.total_minor
+                        ),
+                        currency=event.currency or order.currency,
+                        refund_id=event.stripe_refund_id,
+                    )
+                    outcome = "refunded"
+                else:
+                    self._order_repository.record_payment_discrepancy_idempotent(
+                        order_id=order.id,
+                        payment_attempt_id=event.payment_attempt_id,
+                        event_id=event.event_id,
+                        reason="unexpected_refund_on_order",
+                        amount_minor=(
+                            event.amount_minor
+                            if event.amount_minor is not None
+                            else order.total_minor
+                        ),
+                        currency=(event.currency or order.currency).upper(),
+                        stripe_session_id=event.stripe_session_id,
+                        stripe_event_id=event.stripe_event_id,
+                        details={
+                            "order_status": order.status,
+                            "stripe_refund_id": event.stripe_refund_id,
+                        },
+                    )
+                    outcome = "discrepancy"
+
+            elif event.event_type == "payment.refund_failed":
+                self._order_repository.record_payment_discrepancy_idempotent(
+                    order_id=order.id,
+                    payment_attempt_id=event.payment_attempt_id,
+                    event_id=event.event_id,
+                    reason="refund_failed",
+                    amount_minor=(
+                        event.amount_minor
+                        if event.amount_minor is not None
+                        else order.total_minor
+                    ),
+                    currency=(event.currency or order.currency).upper(),
+                    stripe_session_id=event.stripe_session_id,
+                    stripe_event_id=event.stripe_event_id,
+                    details={
+                        "order_status": order.status,
+                        "failure_reason": event.failure_reason,
+                        "stripe_refund_id": event.stripe_refund_id,
+                    },
+                )
+                outcome = "refund_failed"
 
             inserted = self._order_repository.record_inbox_event_idempotent(
                 event_id=event.event_id,
@@ -993,9 +1272,10 @@ class OrderService:
                 return "already_processed"
 
             self._session.commit()
-            if order.status in ("cancelled", "expired") and outcome in (
+            if order.status in ("cancelled", "expired", "refunded") and outcome in (
                 "cancelled",
                 "expired",
+                "refunded",
             ):
                 self._publish_stock_release_immediate(order.id)
             return outcome
@@ -1004,8 +1284,8 @@ class OrderService:
             raise
 
     def cancel_order(self, order_id: int, user_id: int) -> Order:
-        """Сценарий: съгласуван отказ от неплатена поръчка чрез Payments и връщане на наличностите."""
-        # Фаза 1: Проверка на поръчката под FOR UPDATE и освобождаване на заключването преди HTTP
+        """Сценарий: отказ от поръчка (неплатена -> cancelled; платена и неизпратена -> refund_pending)."""
+        # Фаза 1: Проверка на поръчката под FOR UPDATE (Order ПРЕДИ Shipment)
         order = self._order_repository.get_by_id_and_user_id_for_update(
             order_id=order_id,
             user_id=user_id,
@@ -1013,12 +1293,59 @@ class OrderService:
         if order is None:
             raise OrderNotFound(f"Order with id {order_id} not found")
 
-        if order.status == "cancelled":
+        if order.status in ("cancelled", "refund_pending", "refunded"):
             _ = order.items
+            _ = order.shipments
             return order
 
         if order.status == "paid":
-            raise OrderAlreadyPaid("Cannot cancel paid order")
+            try:
+                shipments = (
+                    self._order_repository.list_shipments_by_order_id_for_update(
+                        order.id
+                    )
+                )
+                if order.fulfillment_status != "unshipped" or any(
+                    sh.status != "unshipped" for sh in shipments
+                ):
+                    raise OrderAlreadyShipped(
+                        "Cannot cancel paid order after a shipment has already been shipped"
+                    )
+                order.status = "refund_pending"
+                if (
+                    self._order_repository.get_outbox_event(
+                        order.id, "order.refund_requested"
+                    )
+                    is None
+                ):
+                    now = datetime.datetime.now(datetime.UTC)
+                    refund_req = OrderOutboxEvent(
+                        event_id=str(uuid.uuid4()),
+                        event_type="order.refund_requested",
+                        event_version=1,
+                        occurred_at=now,
+                        order_id=order.id,
+                        request_id=get_request_id(),
+                        status="pending",
+                        payload={
+                            "order_id": order.id,
+                            "amount_minor": order.total_minor,
+                            "currency": order.currency,
+                            "idempotency_key": f"refund_order_{order.id}",
+                        },
+                    )
+                    self._order_repository.record_outbox_event(refund_req)
+                self._session.commit()
+                self._session.refresh(order)
+                _ = order.items
+                _ = order.shipments
+                return order
+            except OrderAlreadyShipped:
+                self._session.rollback()
+                raise
+            except Exception:
+                self._session.rollback()
+                raise
 
         if order.status == "payment_processing":
             raise OrderStateConflict(
@@ -1065,8 +1392,9 @@ class OrderService:
                     "Payment completed before cancellation could finish"
                 )
 
-            if order.status == "cancelled":
+            if order.status in ("cancelled", "refund_pending", "refunded"):
                 _ = order.items
+                _ = order.shipments
                 return order
 
             if order.status == "payment_processing":
@@ -1085,9 +1413,11 @@ class OrderService:
 
             order.status = "cancelled"
             self._restore_order_stock(order)
+            self._record_order_cancelled_outbox_event(order, reason="customer_cancel")
             self._session.commit()
             self._session.refresh(order)
             _ = order.items
+            _ = order.shipments
             self._publish_stock_release_immediate(order.id)
             return order
         except Exception:

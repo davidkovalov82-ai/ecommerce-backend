@@ -168,10 +168,17 @@ def test_shipment_events_have_isolated_items_and_stable_event_ids(
     assert res2.status_code == 200
 
     stats = processor.process_pending_events(limit=10)
-    assert stats == {"processed": 2, "published": 2, "failed": 0}
-    assert len(published_calls) == 2
+    assert stats == {"processed": 3, "published": 3, "failed": 0}
+    assert len(published_calls) == 3
 
-    ev1, ev2 = published_calls[0]["envelope"], published_calls[1]["envelope"]
+    created_calls = [c for c in published_calls if c["routing_key"] == "order.created"]
+    shipped_calls = [
+        c for c in published_calls if c["routing_key"] == "shipment.shipped"
+    ]
+    assert len(created_calls) == 1
+    assert len(shipped_calls) == 2
+
+    ev1, ev2 = shipped_calls[0]["envelope"], shipped_calls[1]["envelope"]
     assert ev1["event_id"] != ev2["event_id"]
     assert uuid.UUID(ev1["event_id"])
     assert uuid.UUID(ev2["event_id"])
@@ -216,7 +223,7 @@ def test_shipment_publish_failure_keeps_shipped_and_retries_with_same_event_id(
     )
 
     stats_failed = broken_processor.process_pending_events(limit=10)
-    assert stats_failed == {"processed": 1, "published": 0, "failed": 1}
+    assert stats_failed == {"processed": 2, "published": 0, "failed": 2}
 
     db_session.refresh(anna_s)
     assert anna_s.status == "shipped"
@@ -242,9 +249,14 @@ def test_shipment_publish_failure_keeps_shipped_and_retries_with_same_event_id(
         publisher=healthy_publisher,
     )
     stats_ok = healthy_processor.process_pending_events(limit=10)
-    assert stats_ok == {"processed": 1, "published": 1, "failed": 0}
-    sent_envelope = healthy_publisher.publish_event.call_args.kwargs["envelope"]
-    assert sent_envelope["event_id"] == stable_event_id
+    assert stats_ok == {"processed": 2, "published": 2, "failed": 0}
+    shipped_calls = [
+        call.kwargs["envelope"]
+        for call in healthy_publisher.publish_event.call_args_list
+        if call.kwargs["routing_key"] == "shipment.shipped"
+    ]
+    assert len(shipped_calls) == 1
+    assert shipped_calls[0]["event_id"] == stable_event_id
 
     db_session.refresh(event)
     assert event.status == "published"

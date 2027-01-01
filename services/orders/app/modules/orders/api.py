@@ -31,10 +31,12 @@ from app.modules.orders.service import (
     InvalidOrderAmount,
     MissingShippingData,
     OrderAlreadyPaid,
+    OrderAlreadyShipped,
     OrderNotFound,
     OrderNotPaid,
     OrderStateConflict,
     ShipmentNotFound,
+    ShipmentNotShipped,
 )
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -228,6 +230,14 @@ def cancel_order(
                 "message": "Cannot cancel paid order",
             },
         )
+    except OrderAlreadyShipped as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ORDER_ALREADY_SHIPPED",
+                "message": str(e),
+            },
+        )
     except OrderStateConflict as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -323,4 +333,51 @@ def ship_seller_shipment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "MISSING_SHIPPING_DATA", "message": str(e)},
+        )
+    except OrderStateConflict as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "ORDER_STATUS_CONFLICT", "message": str(e)},
+        )
+
+
+@router.post(
+    "/{order_id}/shipments/{shipment_id}/deliver",
+    response_model=OrderDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def confirm_shipment_delivery(
+    order_id: int,
+    shipment_id: int,
+    current_user: CurrentUserDep,
+    order_service: OrderServiceDep,
+) -> OrderDetailResponse:
+    """Потвърждение за получаване на изпратена пратка от купувача или администратор."""
+    try:
+        order = order_service.confirm_shipment_delivery(
+            order_id=order_id,
+            shipment_id=shipment_id,
+            actor_user_id=current_user.id,
+            actor_role=current_user.role,
+        )
+        return OrderDetailResponse.model_validate(order)
+    except OrderNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ORDER_NOT_FOUND", "message": "Order not found"},
+        )
+    except ShipmentNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "SHIPMENT_NOT_FOUND", "message": "Shipment not found"},
+        )
+    except ShipmentNotShipped as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "SHIPMENT_NOT_SHIPPED", "message": str(e)},
+        )
+    except OrderStateConflict as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "ORDER_STATUS_CONFLICT", "message": str(e)},
         )

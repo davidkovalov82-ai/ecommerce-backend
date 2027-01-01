@@ -64,6 +64,8 @@ class PaymentEventData(BaseModel):
     amount_minor: Annotated[int, StrictInt()] = Field(ge=0, le=PG_BIGINT_MAX)
     currency: str = Field(min_length=3, max_length=3)
     mode: Literal["test", "live"] = "test"
+    stripe_refund_id: str | None = Field(default=None, max_length=255)
+    failure_reason: str | None = Field(default=None, max_length=100)
 
 
 class OrderClosureEventData(BaseModel):
@@ -104,6 +106,8 @@ class ValidatedPaymentEvent:
         "payment.failed",
         "payment.expired",
         "payment.cancelled",
+        "payment.refunded",
+        "payment.refund_failed",
     ]
     event_version: int
     occurred_at: datetime.datetime
@@ -116,6 +120,8 @@ class ValidatedPaymentEvent:
     currency: str | None
     mode: Literal["test", "live"] | None
     payload: dict[str, Any]
+    stripe_refund_id: str | None = None
+    failure_reason: str | None = None
 
 
 def parse_and_validate_payment_event(raw_body: bytes) -> ValidatedPaymentEvent:
@@ -150,6 +156,8 @@ def parse_and_validate_payment_event(raw_body: bytes) -> ValidatedPaymentEvent:
         "payment.failed",
         "payment.expired",
         "payment.cancelled",
+        "payment.refunded",
+        "payment.refund_failed",
     ):
         raise UnsupportedPaymentEventType("unsupported_event_type")
 
@@ -205,6 +213,8 @@ def parse_and_validate_payment_event(raw_body: bytes) -> ValidatedPaymentEvent:
         "amount_minor": data.amount_minor,
         "currency": data.currency.upper(),
         "mode": data.mode,
+        "stripe_refund_id": data.stripe_refund_id,
+        "failure_reason": data.failure_reason,
     }
     return ValidatedPaymentEvent(
         event_id=envelope.event_id,
@@ -220,4 +230,6 @@ def parse_and_validate_payment_event(raw_body: bytes) -> ValidatedPaymentEvent:
         currency=data.currency.upper(),
         mode=data.mode,
         payload=normalized_payload,
+        stripe_refund_id=data.stripe_refund_id,
+        failure_reason=data.failure_reason,
     )

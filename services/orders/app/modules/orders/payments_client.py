@@ -52,6 +52,19 @@ class CancelPaymentResult:
     action: str
 
 
+@dataclass(frozen=True)
+class RefundRequestResult:
+    """Отговор от Payments при регистриране на заявка за пълно възстановяване."""
+
+    refund_id: int
+    order_id: int
+    payment_attempt_id: int
+    status: str
+    amount_minor: int
+    currency: str
+    stripe_refund_id: str | None = None
+
+
 class PaymentsClient(Protocol):
     """Протокол за вътрешния клиент към Payments сервиса."""
 
@@ -73,6 +86,15 @@ class PaymentsClient(Protocol):
         reason: Literal["cancel", "reserve_expired"] = "cancel",
         order_expires_at: datetime.datetime | None = None,
     ) -> CancelPaymentResult: ...
+
+    def request_refund(
+        self,
+        *,
+        order_id: int,
+        amount_minor: int,
+        currency: str,
+        idempotency_key: str | None = None,
+    ) -> RefundRequestResult: ...
 
 
 def _extract_error_detail(resp: httpx.Response) -> tuple[str | None, str | None, str]:
@@ -199,6 +221,49 @@ class HttpPaymentsClient:
             return CancelPaymentResult(
                 status=data["status"],
                 action=str(data.get("action", "")),
+            )
+
+        self._raise_mapped_error(resp)
+        raise AssertionError("Unreachable")
+
+    def request_refund(
+        self,
+        *,
+        order_id: int,
+        amount_minor: int,
+        currency: str,
+        idempotency_key: str | None = None,
+    ) -> RefundRequestResult:
+        payload: dict[str, Any] = {
+            "amount_minor": amount_minor,
+            "currency": currency.upper(),
+        }
+        if idempotency_key:
+            payload["idempotency_key"] = idempotency_key
+        try:
+            with httpx.Client(
+                base_url=self.base_url, timeout=self.timeout_seconds
+            ) as client:
+                resp = client.post(
+                    f"/internal/payments/orders/{order_id}/refund",
+                    json=payload,
+                    headers=self._headers(),
+                )
+        except httpx.HTTPError as exc:
+            raise PaymentGatewayError(
+                f"Failed to reach Payments service: {type(exc).__name__}"
+            ) from exc
+
+        if resp.status_code == 200:
+            data = resp.json()
+            return RefundRequestResult(
+                refund_id=int(data["refund_id"]),
+                order_id=int(data["order_id"]),
+                payment_attempt_id=int(data["payment_attempt_id"]),
+                status=str(data["status"]),
+                amount_minor=int(data["amount_minor"]),
+                currency=str(data["currency"]),
+                stripe_refund_id=data.get("stripe_refund_id"),
             )
 
         self._raise_mapped_error(resp)

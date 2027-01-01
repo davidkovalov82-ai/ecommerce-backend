@@ -183,9 +183,11 @@ def test_payment_cancelled_crash_before_immediate_release_releases_stock_once_vi
         catalog_client=outbox_catalog,
     )
     stats = processor.process_pending_events(limit=10)
-    assert stats["published"] == 1
+    assert stats["published"] == 2
     assert stats["failed"] == 0
     outbox_catalog.release_stock.assert_called_once_with(order_id=order.id)
+    assert publisher.publish_event.call_count == 1
+    assert publisher.publish_event.call_args.kwargs["routing_key"] == "order.cancelled"
 
     db_session.refresh(outbox_ev)
     assert outbox_ev.status == "published"
