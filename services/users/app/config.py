@@ -30,6 +30,16 @@ class DatabaseSettings(_BaseServiceSettings):
     db_admin_password: str | None = None
     db_admin_name: str | None = None
 
+    # Размер на порцията при периодично изчистване на изтекли сесии
+    session_cleanup_batch_size: int = 500
+
+    @field_validator("session_cleanup_batch_size")
+    @classmethod
+    def validate_session_cleanup_batch_size(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("SESSION_CLEANUP_BATCH_SIZE must be >= 1")
+        return v
+
     @field_validator("db_password")
     @classmethod
     def validate_db_password(cls, v: str) -> str:
@@ -70,6 +80,14 @@ class WorkerSettings(DatabaseSettings):
     rabbitmq_exchange: str = "users.events"
     rabbitmq_user_events_queue: str = "commerce.user_events"
     rabbitmq_socket_timeout_seconds: float = 5.0
+    session_cleanup_interval_seconds: float = 300.0
+
+    @field_validator("session_cleanup_interval_seconds")
+    @classmethod
+    def validate_session_cleanup_interval_seconds(cls, v: float) -> float:
+        if v < 0:
+            raise ValueError("SESSION_CLEANUP_INTERVAL_SECONDS must be >= 0")
+        return v
 
     @field_validator("rabbitmq_user", "rabbitmq_password")
     @classmethod
@@ -90,8 +108,23 @@ class ApiSettings(DatabaseSettings):
     # JWT настройки
     jwt_algorithm: str = "RS256"
     jwt_access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 30
     jwt_issuer: str = "ecommerce-users"
     jwt_audience: str = "ecommerce"
+
+    @field_validator("jwt_access_token_expire_minutes")
+    @classmethod
+    def validate_jwt_access_token_expire_minutes(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("JWT_ACCESS_TOKEN_EXPIRE_MINUTES must be >= 1")
+        return v
+
+    @field_validator("refresh_token_expire_days")
+    @classmethod
+    def validate_refresh_token_expire_days(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("REFRESH_TOKEN_EXPIRE_DAYS must be >= 1")
+        return v
 
     # Асиметрични RSA ключове: директно като PEM текст или път към файл
     jwt_private_key: str = ""

@@ -159,6 +159,25 @@ def main() -> None:
             client, seller_email, test_password
         )
         _buyer_id, buyer_token = register_and_login(client, buyer_email, test_password)
+        rt_login = client.post(
+            f"{GATEWAY_URL}/auth/login",
+            json={"email": buyer_email, "password": test_password},
+        )
+        assert rt_login.status_code == 200, rt_login.text
+        rt_pair1 = rt_login.json()
+        rt_ref = client.post(
+            f"{GATEWAY_URL}/auth/refresh",
+            json={"refresh_token": rt_pair1["refresh_token"]},
+            headers={"X-Request-ID": rid_order},
+        )
+        assert rt_ref.status_code == 200, rt_ref.text
+        rt_pair2 = rt_ref.json()
+        rt_logout = client.post(
+            f"{GATEWAY_URL}/auth/logout",
+            json={"refresh_token": rt_pair2["refresh_token"]},
+            headers={"X-Request-ID": rid_order},
+        )
+        assert rt_logout.status_code == 204, rt_logout.text
         seller_headers = {"Authorization": f"Bearer {seller_token}"}
         buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
 
@@ -326,6 +345,10 @@ def main() -> None:
                 test_password,
                 seller_token,
                 buyer_token,
+                rt_pair1["access_token"],
+                rt_pair1["refresh_token"],
+                rt_pair2["access_token"],
+                rt_pair2["refresh_token"],
                 seller_email,
                 buyer_email,
             ):

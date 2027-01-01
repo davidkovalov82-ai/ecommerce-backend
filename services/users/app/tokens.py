@@ -1,9 +1,23 @@
 """Генериране и верификация на асиметрично подписани JWT токени (RS256)."""
 
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import jwt
+
+REFRESH_TOKEN_PREFIX = "rt_"
+
+
+def generate_refresh_token() -> str:
+    """Генерира криптографски случаен refresh токен (384 бита ентропия)."""
+    return f"{REFRESH_TOKEN_PREFIX}{secrets.token_urlsafe(48)}"
+
+
+def hash_refresh_token(raw_token: str) -> str:
+    """Връща SHA-256 хеш (hex) на refresh токен за съхранение в БД."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 class InvalidToken(Exception):

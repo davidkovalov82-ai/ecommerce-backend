@@ -34,6 +34,12 @@
 - [ ] Автоматизированный запуск `scripts/smoke_notifications.py` в отдельном ручном workflow/staging-окружении с реальными провайдерами после настройки staging-секретов.
 - [x] Добавить административный инструмент для ручного пересмотра и безопасного повтора зависших возвратов (`services/payments/scripts/refund_admin.py` с режимом просмотра по умолчанию, предварительной сверкой со Stripe и журналом `payment_refund_audit_logs`).
 
+## Аутентификация и сессии
+
+- [x] Refresh-токены (SHA-256 хеш в БД, ротация с отзывом сессии при повторном использовании), `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all` (`token_version`), отзыв всех сессий при смене/сбросе пароля, блокировке и закрытии аккаунта, порционная очистка просроченных сессий и лимиты `auth_limit` в Gateway.
+- [ ] Рассмотреть переход с `refresh_token` в JSON-теле на `HttpOnly; Secure; SameSite` cookies для браузерных клиентов (при появлении веб-фронтенда с CSRF-защитой).
+- [ ] Добавить список активных сессий пользователя (`GET /auth/sessions`) и точечный отзыв конкретной сессии по ID.
+
 ## Этап 7 (Kubernetes)
 
 - [ ] За Ingress gateway будет видеть IP самого Ingress вместо IP клиента, поэтому настроить `real_ip` (`set_real_ip_from` только для доверенных адресов/CIDR Ingress, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`), не доверяя произвольному `X-Forwarded-For` от клиентов.

@@ -3,12 +3,14 @@
 import datetime
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.models import (
     AccountModerationLog,
+    AuthSession,
     PasswordResetToken,
+    RefreshToken,
     User,
     UserOutboxEvent,
 )
@@ -102,6 +104,8 @@ class UserRepository:
             "users",
             "account_moderation_logs",
             "password_reset_tokens",
+            "auth_sessions",
+            "refresh_tokens",
         ):
             seq = self._session.scalar(
                 text(f"SELECT pg_get_serial_sequence('{table}', 'id')")
@@ -173,3 +177,101 @@ class UserRepository:
         )
         self._session.execute(stmt)
         self._session.flush()
+
+    def create_auth_session(self, auth_session: AuthSession) -> AuthSession:
+        """Записва нова потребителска сесия и прави flush."""
+        self._session.add(auth_session)
+        self._session.flush()
+        return auth_session
+
+    def create_refresh_token(self, refresh_token: RefreshToken) -> RefreshToken:
+        """Записва нов хеширан refresh токен и прави flush."""
+        self._session.add(refresh_token)
+        self._session.flush()
+        return refresh_token
+
+    def get_refresh_token_by_hash(self, token_hash: str) -> RefreshToken | None:
+        """Извлича refresh токен по неговия SHA-256 хеш без заключване."""
+        stmt = select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        return self._session.scalar(stmt)
+
+    def lock_auth_session_by_id(self, session_id: int) -> AuthSession | None:
+        """Заключва потребителска сесия с FOR UPDATE и опреснява данните от БД."""
+        stmt = (
+            select(AuthSession)
+            .where(AuthSession.id == session_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalar(stmt)
+
+    def lock_refresh_token_by_id(self, token_id: int) -> RefreshToken | None:
+        """Заключва refresh токен с FOR UPDATE и опреснява данните от БД."""
+        stmt = (
+            select(RefreshToken)
+            .where(RefreshToken.id == token_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalar(stmt)
+
+    def revoke_session_tokens(self, session_id: int, now: datetime.datetime) -> None:
+        """Отменя всички все още неотменени refresh токени за дадена сесия."""
+        stmt = (
+            update(RefreshToken)
+            .where(
+                RefreshToken.session_id == session_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        self._session.execute(stmt)
+        self._session.flush()
+
+    def revoke_all_user_sessions(
+        self,
+        user_id: int,
+        reason: str,
+        now: datetime.datetime | None = None,
+    ) -> None:
+        """Отменя всички активни сесии и техните refresh токени за потребител."""
+        ts = now or datetime.datetime.now(datetime.UTC)
+        session_stmt = (
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user_id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=ts, revoked_reason=reason)
+        )
+        token_stmt = (
+            update(RefreshToken)
+            .where(
+                RefreshToken.user_id == user_id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=ts)
+        )
+        self._session.execute(session_stmt)
+        self._session.execute(token_stmt)
+        self._session.flush()
+
+    def delete_expired_sessions_batch(
+        self,
+        now: datetime.datetime,
+        batch_size: int,
+    ) -> int:
+        """Изтрива до batch_size изтекли сесии (с каскадно изтриване на refresh токените)."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
+        subq = (
+            select(AuthSession.id)
+            .where(AuthSession.expires_at <= now)
+            .order_by(AuthSession.expires_at.asc(), AuthSession.id.asc())
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        stmt = delete(AuthSession).where(AuthSession.id.in_(subq))
+        result = self._session.execute(stmt)
+        self._session.flush()
+        return int(result.rowcount or 0)

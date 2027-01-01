@@ -32,6 +32,7 @@ PostgreSQL (:5432)               ──► 6 изолированных БД и 
 > Централизованные логи, Loki/Alloy/Grafana, риск Docker socket и LogQL: [docs/logging.md](docs/logging.md).
 > Мониторинг, метрики Prometheus, дашборды Grafana, алерты Alertmanager и runbook: [docs/monitoring.md](docs/monitoring.md).
 > Уведомления (SMTP TLS/STARTTLS, Twilio, DLQ Catalog, `scripts/dlq_tool.py` и ручной smoke-тест): [docs/notifications.md](docs/notifications.md).
+> Аутентификация, refresh-токены, ротация, выход и очистка сессий: [docs/auth.md](docs/auth.md).
 
 ### Шесть независимых сервисов (`services/`)
 
@@ -129,7 +130,7 @@ docker compose down
 > - **`X-Request-ID`**: принимает клиентский ID только по формату `[A-Za-z0-9_-]{8,64}`, иначе генерирует новый `$request_id`; пробрасывает сервисам, возвращает во всех ответах (включая ошибки) и пишет в access log.
 > - **Rate limiting** (ключ — реальный адрес соединения `$binary_remote_addr`, `X-Forwarded-For` перезаписывается через `$remote_addr`):
 >   - `api_limit` (общий API): `30r/s`, `burst=60 nodelay`;
->   - `auth_limit` (`= /auth/login`, `= /users`, `= /auth/password-reset/request`, `= /auth/password-reset/confirm`, `= /users/me/change-password`): `10r/m`, `burst=5 nodelay` (для E2E в [gateway/conf/rate_limits_e2e.conf](gateway/conf/rate_limits_e2e.conf) задаётся отдельный `10r/s`, рабочее значение проверяется на `gateway/nginx.conf` в `make test-gateway-e2e`);
+>   - `auth_limit` (`= /auth/login`, `= /auth/refresh`, `= /auth/logout`, `= /auth/logout-all`, `= /users`, `= /auth/password-reset/request`, `= /auth/password-reset/confirm`, `= /users/me/change-password`): `10r/m`, `burst=5 nodelay` (для E2E в [gateway/conf/rate_limits_e2e.conf](gateway/conf/rate_limits_e2e.conf) задаётся отдельный `10r/s`, рабочее значение проверяется на `gateway/nginx.conf` в `make test-gateway-e2e`);
 >   - `webhook_limit` (`= /webhooks/stripe`): `60r/s`, `burst=120 nodelay`.
 >   При превышении возвращает `429` JSON (`RATE_LIMIT_EXCEEDED`) с заголовком `Retry-After` (`6` для `auth_limit`, `1` для `api_limit` и `webhook_limit`).
 > - **Защита, таймауты и CORS**: `server_tokens off`, заголовки `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Vary: Origin`; `client_max_body_size 1m`, `client_body_timeout 10s`, `client_header_timeout 10s`, `send_timeout 15s`, `proxy_connect_timeout 5s`, `proxy_send_timeout 15s`, `proxy_read_timeout 30s`. CORS задаётся явным списком `GATEWAY_CORS_ALLOWED_ORIGINS` (по умолчанию пусто, `*` запрещён).
@@ -229,15 +230,20 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /users`** — регистрация (`email`, `password` от 15 до 128 символов) → `201 Created`, роль по умолчанию `customer`.
-- **`POST /auth/login`** — вход (`email`, `password`) → `200 OK` с `access_token` (`RS256`, `token_type: "bearer"`). При блокировке/закрытии аккаунта возвращает `403`.
+- **`POST /auth/login`** — вход (`email`, `password`) → `200 OK` с `access_token` (`RS256`, `15` минут), `token_type: "bearer"`, а также новыми полями `expires_in`, `refresh_token` (`30` дней по умолчанию, в БД хранится только SHA-256 хеш), `refresh_expires_in` (`Cache-Control: no-store`). При блокировке/закрытии аккаунта возвращает `403`.
+- **`POST /auth/refresh`** — ротация `refresh_token` → `200 OK` с новой парой токенов. Повторное использование старого токена (или гонка двух одновременных запросов) отзывает всю сессию и возвращает `401 INVALID_REFRESH_TOKEN`.
+- **`POST /auth/logout`** — завершает текущую сессию по `refresh_token` → `204 No Content` (повтор безопасен, `Authorization` не требуется). После обычного logout уже выданный access-токен может оставаться действительным до 15 минут.
+- **`POST /auth/logout-all`** — завершает все сессии пользователя и сразу делает недействительными все access-токены через `token_version` → `204 No Content`.
 - **`GET /users/me`** — профиль текущего пользователя (`id`, `email`, `role`, `display_name`).
 - **`PATCH /users/me`** — обновление `display_name`.
-- **`POST /users/me/change-password`** — смена пароля (`current_password`, `new_password` 15–128 символов) → `204 No Content`. Увеличивает `token_version`, мгновенно инвалидируя старые JWT.
+- **`POST /users/me/change-password`** — смена пароля (`current_password`, `new_password` 15–128 символов) → `204 No Content`. Увеличивает `token_version` и отзывает все сессии.
 - **`POST /auth/password-reset/request`** — запрос сброса пароля по `email` → `202 Accepted` (письмо с одноразовой ссылкой `?token=...` отправляется в Mailpit; есть rate limiting `429`).
-- **`POST /auth/password-reset/confirm`** — установка нового пароля по `token` и `new_password` → `204 No Content`.
-- **`POST /users/{user_id}/block`**, **`/unblock`**, **`/close`** — администраторская модерация пользователей (`admin`).
+- **`POST /auth/password-reset/confirm`** — установка нового пароля по `token` и `new_password` → `204 No Content`. Увеличивает `token_version` и отзывает все сессии.
+- **`POST /users/{user_id}/block`**, **`/unblock`**, **`/close`** — администраторская модерация пользователей (`admin`); отзывает все сессии.
 - **`GET /auth/public-key`** — публичный RSA-ключ и метаданные (`algorithm`, `issuer`, `audience`).
 - **`GET /internal/users/{user_id}`** — внутренний контракт проверки актуального статуса/роли/`token_version` (требует `X-Internal-Token`).
+
+Подробности по refresh-токенам, ротации и очистке просроченных сессий (`scripts/cleanup_sessions.py`): [docs/auth.md](docs/auth.md).
 
 ### 2. Catalog (`:8003`, через Gateway: `/products`, `/categories`, `/users/me/products`)
 

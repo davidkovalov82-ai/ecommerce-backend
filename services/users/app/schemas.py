@@ -45,10 +45,43 @@ class UserLoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """Схема за отговор при успешен вход с издаден Bearer JWT токен."""
+    """Схема за отговор при успешен вход/обновление с издадена двойка access + refresh токени."""
 
     access_token: str
     token_type: str = "bearer"
+    expires_in: int
+    refresh_token: str
+    refresh_expires_in: int
+
+
+class RefreshTokenRequest(BaseModel):
+    """Схема за заявка за обновяване на токените чрез refresh токен."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=1, max_length=512)
+
+    @field_validator("refresh_token")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("refresh_token must not be empty")
+        return v
+
+
+class LogoutRequest(BaseModel):
+    """Схема за изход от текущата сесия по refresh токен."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=1, max_length=512)
+
+    @field_validator("refresh_token")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("refresh_token must not be empty")
+        return v
 
 
 class UserResponse(BaseModel):

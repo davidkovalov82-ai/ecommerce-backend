@@ -134,6 +134,9 @@ def clean_users_table() -> Generator[None]:
 
     def _clean() -> None:
         with TestingSessionLocal() as session:
+            session.execute(text("DELETE FROM refresh_tokens"))
+            session.execute(text("DELETE FROM auth_sessions"))
+            session.execute(text("DELETE FROM user_outbox_events"))
             session.execute(text("DELETE FROM account_moderation_logs"))
             session.execute(text("DELETE FROM password_reset_tokens"))
             session.execute(text("DELETE FROM users"))

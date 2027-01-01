@@ -2,7 +2,7 @@
 
 import contextlib
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -18,11 +18,13 @@ from app.schemas import (
     ChangePasswordRequest,
     HealthResponse,
     InternalUserResponse,
+    LogoutRequest,
     ModerationActionResponse,
     ModerationRequest,
     PasswordResetConfirmRequest,
     PasswordResetRequest,
     PasswordResetRequestResponse,
+    RefreshTokenRequest,
     TokenResponse,
     UserLoginRequest,
     UserRegisterRequest,
@@ -36,6 +38,7 @@ from app.service import (
     InvalidAccountState,
     InvalidCredentials,
     InvalidCurrentPassword,
+    InvalidRefreshToken,
     InvalidResetToken,
     RateLimitExceeded,
     SamePasswordError,
@@ -180,14 +183,48 @@ def change_password(
         )
 
 
+def _build_token_response(
+    user_id: int,
+    role: str,
+    email: str,
+    token_version: int,
+    raw_refresh_token: str,
+    refresh_expires_in: int,
+    response: Response,
+) -> TokenResponse:
+    """Създава TokenResponse и забранява кеширането на отговора с токени."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    private_key = settings.get_private_key()
+    access_token = create_access_token(
+        user_id=user_id,
+        role=role,
+        email=email,
+        token_version=token_version,
+        private_key=private_key,
+        algorithm=settings.jwt_algorithm,
+        expire_minutes=settings.jwt_access_token_expire_minutes,
+        issuer=settings.jwt_issuer,
+        audience=settings.jwt_audience,
+    )
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=settings.jwt_access_token_expire_minutes * 60,
+        refresh_token=raw_refresh_token,
+        refresh_expires_in=refresh_expires_in,
+    )
+
+
 @auth_router.post("/login", response_model=TokenResponse)
 def login(
     request: UserLoginRequest,
+    response: Response,
     user_service: UserServiceDep,
 ) -> TokenResponse:
-    """HTTP обработчик за вход на потребител и издаване на асиметрично подписан JWT токен."""
+    """HTTP обработчик за вход на потребител и издаване на двойка access + refresh токени."""
     try:
-        user = user_service.authenticate_user(
+        user, raw_refresh_token, refresh_expires_in = user_service.login_user(
             email=request.email,
             password=request.password,
         )
@@ -217,19 +254,69 @@ def login(
             },
         )
 
-    private_key = settings.get_private_key()
-    access_token = create_access_token(
+    return _build_token_response(
         user_id=user.id,
         role=user.role,
         email=user.email,
         token_version=user.token_version,
-        private_key=private_key,
-        algorithm=settings.jwt_algorithm,
-        expire_minutes=settings.jwt_access_token_expire_minutes,
-        issuer=settings.jwt_issuer,
-        audience=settings.jwt_audience,
+        raw_refresh_token=raw_refresh_token,
+        refresh_expires_in=refresh_expires_in,
+        response=response,
     )
-    return TokenResponse(access_token=access_token, token_type="bearer")
+
+
+@auth_router.post("/refresh", response_model=TokenResponse)
+def refresh_tokens(
+    body: RefreshTokenRequest,
+    response: Response,
+    user_service: UserServiceDep,
+) -> TokenResponse:
+    """Ротира refresh токен и издава нова двойка access + refresh токени."""
+    try:
+        user, new_refresh_token, refresh_expires_in = user_service.refresh_session(
+            raw_refresh_token=body.refresh_token
+        )
+    except InvalidRefreshToken:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "code": "INVALID_REFRESH_TOKEN",
+                "message": "Invalid or expired refresh token",
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return _build_token_response(
+        user_id=user.id,
+        role=user.role,
+        email=user.email,
+        token_version=user.token_version,
+        raw_refresh_token=new_refresh_token,
+        refresh_expires_in=refresh_expires_in,
+        response=response,
+    )
+
+
+@auth_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    body: LogoutRequest,
+    user_service: UserServiceDep,
+) -> None:
+    """Прекратява текущата сесия по refresh токен.
+
+    Повторно извикване е безопасно. Вече издаденият access токен може да остане
+    валиден до изтичане на срока му (до 15 минути).
+    """
+    user_service.logout_session(raw_refresh_token=body.refresh_token)
+
+
+@auth_router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+def logout_all(
+    current_user: CurrentUserDep,
+    user_service: UserServiceDep,
+) -> None:
+    """Прекратява всички сесии и веднага инвалидира access токените чрез token_version."""
+    user_service.logout_all_sessions(user_id=current_user.id)
 
 
 @auth_router.post(

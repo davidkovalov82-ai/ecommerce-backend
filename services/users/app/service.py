@@ -7,6 +7,8 @@ import secrets
 import smtplib
 import time
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
@@ -18,11 +20,14 @@ from app.logging_config import get_request_id
 from app.mailer import AccountMailer, EmailDeliveryError
 from app.models import (
     AccountModerationLog,
+    AuthSession,
     PasswordResetToken,
+    RefreshToken,
     User,
     UserOutboxEvent,
 )
 from app.repository import UserRepository
+from app.tokens import generate_refresh_token, hash_refresh_token
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +68,10 @@ class RateLimitExceeded(Exception):
 
 class InvalidResetToken(Exception):
     """Сигнализира за невалиден, изтекъл или вече използван токен за възстановяване на парола."""
+
+
+class InvalidRefreshToken(Exception):
+    """Сигнализира за невалиден, изтекъл, отменен или повторно използван refresh токен."""
 
 
 class SelfModerationForbidden(Exception):
@@ -118,6 +127,45 @@ class PasswordResetRateLimiter:
 
 
 _default_rate_limiter = PasswordResetRateLimiter()
+
+
+def cleanup_expired_sessions_batches(
+    session_factory: Callable[[], AbstractContextManager[Session]],
+    *,
+    batch_size: int = 500,
+    max_batches: int = 1,
+    now: datetime.datetime | None = None,
+) -> int:
+    """Изтрива изтекли сесии на ограничени порции без да изисква ApiSettings."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
+    if max_batches < 1:
+        raise ValueError("max_batches must be >= 1")
+
+    cutoff = now or datetime.datetime.now(datetime.UTC)
+    total_deleted = 0
+    for _ in range(max_batches):
+        with session_factory() as session:
+            repo = UserRepository(session)
+            try:
+                deleted = repo.delete_expired_sessions_batch(
+                    now=cutoff,
+                    batch_size=batch_size,
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+        total_deleted += deleted
+        if deleted < batch_size:
+            break
+    return total_deleted
+
+
+def _as_utc(dt: datetime.datetime) -> datetime.datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.UTC)
+    return dt
 
 
 class UserService:
@@ -192,6 +240,220 @@ class UserService:
 
         return user
 
+    def login_user(self, email: str, password: str) -> tuple[User, str, int]:
+        """Автентикира потребител и създава нова сесия с хеширан refresh токен."""
+        user = self.authenticate_user(email=email, password=password)
+
+        locked_user = self._user_repository.lock_by_id(user.id)
+        if locked_user is None:
+            raise InvalidCredentials("Invalid email or password")
+        if locked_user.status == "blocked":
+            raise AccountBlocked("Account is blocked")
+        if locked_user.status == "closed":
+            raise AccountClosed("Account is closed")
+
+        raw_refresh_token = generate_refresh_token()
+        token_hash = hash_refresh_token(raw_refresh_token)
+        now = datetime.datetime.now(datetime.UTC)
+        ttl = datetime.timedelta(days=settings.refresh_token_expire_days)
+        expires_at = now + ttl
+
+        auth_session = AuthSession(
+            user_id=locked_user.id,
+            created_at=now,
+            expires_at=expires_at,
+            last_used_at=now,
+        )
+        try:
+            self._user_repository.create_auth_session(auth_session)
+            refresh_token = RefreshToken(
+                session_id=auth_session.id,
+                user_id=locked_user.id,
+                token_hash=token_hash,
+                created_at=now,
+                expires_at=expires_at,
+            )
+            self._user_repository.create_refresh_token(refresh_token)
+            self._session.commit()
+            return locked_user, raw_refresh_token, int(ttl.total_seconds())
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def refresh_session(self, raw_refresh_token: str) -> tuple[User, str, int]:
+        """Ротира refresh токен в рамките на сесия; повторна употреба отменя цялата сесия.
+
+        Строг ред на заключване: User -> AuthSession -> RefreshToken.
+        При два едновременни запроса вторият вижда used_at != None и отменя сесията.
+        """
+        token_hash = hash_refresh_token(raw_refresh_token)
+        initial_token = self._user_repository.get_refresh_token_by_hash(token_hash)
+        if initial_token is None:
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        user = self._user_repository.lock_by_id(initial_token.user_id)
+        auth_session = self._user_repository.lock_auth_session_by_id(
+            initial_token.session_id
+        )
+        token_row = self._user_repository.lock_refresh_token_by_id(initial_token.id)
+
+        if (
+            user is None
+            or auth_session is None
+            or token_row is None
+            or auth_session.user_id != user.id
+            or token_row.user_id != user.id
+            or token_row.session_id != auth_session.id
+        ):
+            self._session.rollback()
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        now = datetime.datetime.now(datetime.UTC)
+        if user.status != "active":
+            if auth_session.revoked_at is None:
+                auth_session.revoked_at = now
+                auth_session.revoked_reason = "account_inactive"
+                self._user_repository.revoke_session_tokens(auth_session.id, now=now)
+                try:
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
+            else:
+                self._session.rollback()
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        if token_row.used_at is not None:
+            if auth_session.revoked_at is None:
+                auth_session.revoked_at = now
+                auth_session.revoked_reason = "refresh_token_reuse"
+                self._user_repository.revoke_session_tokens(auth_session.id, now=now)
+                try:
+                    self._session.commit()
+                except Exception:
+                    self._session.rollback()
+                    raise
+                logger.warning(
+                    "Refresh token reuse detected; revoked session_id=%s",
+                    auth_session.id,
+                )
+            else:
+                self._session.rollback()
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        if auth_session.revoked_at is not None or token_row.revoked_at is not None:
+            self._session.rollback()
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        if (
+            _as_utc(token_row.expires_at) <= now
+            or _as_utc(auth_session.expires_at) <= now
+        ):
+            self._session.rollback()
+            raise InvalidRefreshToken("Invalid or expired refresh token")
+
+        new_raw_token = generate_refresh_token()
+        new_token_hash = hash_refresh_token(new_raw_token)
+        ttl = datetime.timedelta(days=settings.refresh_token_expire_days)
+        new_expires_at = now + ttl
+
+        try:
+            new_token = RefreshToken(
+                session_id=auth_session.id,
+                user_id=user.id,
+                token_hash=new_token_hash,
+                created_at=now,
+                expires_at=new_expires_at,
+            )
+            self._user_repository.create_refresh_token(new_token)
+            token_row.used_at = now
+            token_row.replaced_by_id = new_token.id
+            auth_session.last_used_at = now
+            auth_session.expires_at = max(
+                _as_utc(auth_session.expires_at), new_expires_at
+            )
+            self._session.commit()
+            return user, new_raw_token, int(ttl.total_seconds())
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def logout_session(self, raw_refresh_token: str) -> None:
+        """Прекратява текущата сесия по refresh токен; повторът и неизвестен токен са безопасни.
+
+        Не увеличава token_version: останалите сесии остават активни, а издаденият
+        access токен на тази сесия изтича самостоятелно до 15 минути.
+        """
+        token_hash = hash_refresh_token(raw_refresh_token)
+        initial_token = self._user_repository.get_refresh_token_by_hash(token_hash)
+        if initial_token is None:
+            return
+
+        self._user_repository.lock_by_id(initial_token.user_id)
+        auth_session = self._user_repository.lock_auth_session_by_id(
+            initial_token.session_id
+        )
+        if auth_session is None or auth_session.revoked_at is not None:
+            return
+
+        now = datetime.datetime.now(datetime.UTC)
+        auth_session.revoked_at = now
+        auth_session.revoked_reason = "logout"
+        self._user_repository.revoke_session_tokens(auth_session.id, now=now)
+        try:
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def logout_all_sessions(self, user_id: int) -> None:
+        """Прекратява всички сесии на потребителя и незабавно инвалидира access токените."""
+        user = self._user_repository.lock_by_id(user_id)
+        if user is None:
+            raise UserNotFound(f"User with id {user_id} not found")
+
+        user.token_version += 1
+        self._user_repository.revoke_all_user_sessions(user.id, reason="logout_all")
+        try:
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def cleanup_expired_sessions(
+        self,
+        batch_size: int | None = None,
+        max_batches: int = 1,
+        now: datetime.datetime | None = None,
+    ) -> int:
+        """Изтрива изтекли сесии на ограничени порции."""
+        effective_batch_size = (
+            batch_size
+            if batch_size is not None
+            else settings.session_cleanup_batch_size
+        )
+        if effective_batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
+        if max_batches < 1:
+            raise ValueError("max_batches must be >= 1")
+
+        cutoff = now or datetime.datetime.now(datetime.UTC)
+        total_deleted = 0
+        for _ in range(max_batches):
+            try:
+                deleted = self._user_repository.delete_expired_sessions_batch(
+                    now=cutoff,
+                    batch_size=effective_batch_size,
+                )
+                self._session.commit()
+            except Exception:
+                self._session.rollback()
+                raise
+            total_deleted += deleted
+            if deleted < effective_batch_size:
+                break
+        return total_deleted
+
     def update_user_profile(self, user_id: int, display_name: str | None) -> User:
         """Сценарий: обновяване на профила на потребителя (display_name)."""
         user = self._user_repository.get_by_id(user_id)
@@ -234,6 +496,9 @@ class UserService:
         user.password_hash = self._password_hasher.hash(new_password)
         user.token_version += 1
         self._user_repository.invalidate_user_reset_tokens(user.id)
+        self._user_repository.revoke_all_user_sessions(
+            user.id, reason="password_changed"
+        )
 
         try:
             self._session.commit()
@@ -339,6 +604,7 @@ class UserService:
 
         token_record.used_at = now_fresh
         self._user_repository.invalidate_user_reset_tokens(user.id)
+        self._user_repository.revoke_all_user_sessions(user.id, reason="password_reset")
         user.password_hash = self._password_hasher.hash(new_password)
         user.token_version += 1
 
@@ -371,6 +637,9 @@ class UserService:
         target_user.status = "blocked"
         target_user.token_version += 1
         self._user_repository.invalidate_user_reset_tokens(target_user.id)
+        self._user_repository.revoke_all_user_sessions(
+            target_user.id, reason="account_blocked"
+        )
 
         log_entry = AccountModerationLog(
             user_id=target_user.id,
@@ -427,6 +696,9 @@ class UserService:
         target_user.status = "active"
         target_user.token_version += 1
         self._user_repository.invalidate_user_reset_tokens(target_user.id)
+        self._user_repository.revoke_all_user_sessions(
+            target_user.id, reason="account_unblocked"
+        )
 
         log_entry = AccountModerationLog(
             user_id=target_user.id,
@@ -483,6 +755,9 @@ class UserService:
         target_user.status = "closed"
         target_user.token_version += 1
         self._user_repository.invalidate_user_reset_tokens(target_user.id)
+        self._user_repository.revoke_all_user_sessions(
+            target_user.id, reason="account_closed"
+        )
 
         log_entry = AccountModerationLog(
             user_id=target_user.id,

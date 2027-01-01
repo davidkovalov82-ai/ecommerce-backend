@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.config import get_worker_settings
 from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH, write_heartbeat
 from app.logging_config import configure_logging
@@ -23,6 +24,7 @@ from app.metrics import (
 )
 from app.outbox_processor import OutboxProcessor
 from app.repository import UserRepository
+from app.service import cleanup_expired_sessions_batches
 
 configure_logging("users", "outbox")
 logger = logging.getLogger(__name__)
@@ -53,6 +55,11 @@ def run_outbox_daemon(
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
 
+    worker_settings = get_worker_settings()
+    cleanup_batch_size = worker_settings.session_cleanup_batch_size
+    cleanup_interval = worker_settings.session_cleanup_interval_seconds
+    last_cleanup_at = time.monotonic() - cleanup_interval
+
     processor = OutboxProcessor(session_factory=db.session)
     init_worker_metrics("users", "outbox")
     metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9104))
@@ -63,6 +70,28 @@ def run_outbox_daemon(
     try:
         refresh_outbox_metrics(db.session, "users", _query_backlog)
         while not stop_requested:
+            if cleanup_interval > 0 and (
+                time.monotonic() - last_cleanup_at >= cleanup_interval
+            ):
+                last_cleanup_at = time.monotonic()
+                try:
+                    deleted = cleanup_expired_sessions_batches(
+                        db.session,
+                        batch_size=cleanup_batch_size,
+                        max_batches=1,
+                    )
+                    if deleted > 0:
+                        logger.info(
+                            "Cleaned up expired auth sessions: deleted=%s batch_size=%s",
+                            deleted,
+                            cleanup_batch_size,
+                        )
+                except Exception:
+                    logger.warning(
+                        "Failed to clean up expired auth sessions",
+                        exc_info=True,
+                    )
+
             try:
                 stats = processor.process_pending_events(limit=limit)
             except Exception:
