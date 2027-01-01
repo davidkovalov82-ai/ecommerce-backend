@@ -22,7 +22,12 @@ from sqlalchemy.exc import (
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.contracts import EventContractError, ValidatedEvent, parse_and_validate_event
+from app.contracts import (
+    SUPPORTED_EVENT_TYPES,
+    EventContractError,
+    ValidatedEvent,
+    parse_and_validate_event,
+)
 from app.logging_config import extract_request_id_from_headers, request_id_context
 from app.metrics import record_worker_cycle, record_worker_event
 from app.repository import NotificationRepository
@@ -144,7 +149,7 @@ class RabbitMQEventConsumer:
                 "x-dead-letter-routing-key": self.dlq_routing_key,
             },
         )
-        for routing_key in ("order.paid", "shipment.shipped"):
+        for routing_key in SUPPORTED_EVENT_TYPES:
             channel.queue_bind(
                 queue=self.events_queue,
                 exchange=self.exchange,

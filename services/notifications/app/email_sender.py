@@ -48,6 +48,40 @@ class EmailSenderProtocol(Protocol):
         items: list[dict[str, Any]],
     ) -> None: ...
 
+    def send_order_created_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        total_minor: int,
+        currency: str,
+    ) -> None: ...
+
+    def send_order_cancelled_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        total_minor: int,
+        currency: str,
+    ) -> None: ...
+
+    def send_order_delivered_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+    ) -> None: ...
+
+    def send_order_refunded_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        amount_minor: int,
+        currency: str,
+    ) -> None: ...
+
 
 def _build_tls_context(ca_file: str | None = None) -> ssl.SSLContext:
     """Създава строг TLS контекст: сертификатът на сървъра се проверява винаги."""
@@ -256,6 +290,95 @@ class EmailSender:
             f"Благодарим ви, че пазарувахте при нас!\n"
         )
         msg.set_content(body)
+        self._send_message(msg)
+
+    def send_order_created_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        total_minor: int,
+        currency: str,
+    ) -> None:
+        """Изпраща имейл при създаване на поръчка."""
+        formatted_amount = f"{total_minor / 100:.2f}"
+        msg = EmailMessage()
+        msg["Subject"] = f"Поръчка #{order_id} е създадена"
+        msg["From"] = self.from_email
+        msg["To"] = to_email
+        msg.set_content(
+            f"Здравейте,\n\n"
+            f"Вашата поръчка #{order_id} беше успешно създадена и очаква плащане.\n\n"
+            f"- Номер на поръчка: #{order_id}\n"
+            f"- Обща сума: {formatted_amount} {currency} ({total_minor} цента)\n"
+            f"- Валута: {currency}\n\n"
+            f"Благодарим ви, че пазарувахте при нас!\n"
+        )
+        self._send_message(msg)
+
+    def send_order_cancelled_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        total_minor: int,
+        currency: str,
+    ) -> None:
+        """Изпраща имейл при отмяна на поръчка."""
+        formatted_amount = f"{total_minor / 100:.2f}"
+        msg = EmailMessage()
+        msg["Subject"] = f"Поръчка #{order_id} е отменена"
+        msg["From"] = self.from_email
+        msg["To"] = to_email
+        msg.set_content(
+            f"Здравейте,\n\n"
+            f"Вашата поръчка #{order_id} беше отменена.\n\n"
+            f"- Номер на поръчка: #{order_id}\n"
+            f"- Сума на поръчката: {formatted_amount} {currency} ({total_minor} цента)\n\n"
+            f"Ако имате въпроси, свържете се с нашата поддръжка.\n"
+        )
+        self._send_message(msg)
+
+    def send_order_delivered_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+    ) -> None:
+        """Изпраща имейл при потвърдена доставка на цялата поръчка."""
+        msg = EmailMessage()
+        msg["Subject"] = f"Поръчка #{order_id} е доставена"
+        msg["From"] = self.from_email
+        msg["To"] = to_email
+        msg.set_content(
+            f"Здравейте,\n\n"
+            f"Всички пратки по вашата поръчка #{order_id} са отбелязани като доставени.\n\n"
+            f"Благодарим ви, че пазарувахте при нас!\n"
+        )
+        self._send_message(msg)
+
+    def send_order_refunded_email(
+        self,
+        *,
+        to_email: str,
+        order_id: int,
+        amount_minor: int,
+        currency: str,
+    ) -> None:
+        """Изпраща имейл при потвърдено възстановяване на сумата."""
+        formatted_amount = f"{amount_minor / 100:.2f}"
+        msg = EmailMessage()
+        msg["Subject"] = f"Възстановена сума за поръчка #{order_id}"
+        msg["From"] = self.from_email
+        msg["To"] = to_email
+        msg.set_content(
+            f"Здравейте,\n\n"
+            f"Сумата за вашата поръчка #{order_id} беше успешно възстановена!\n\n"
+            f"- Номер на поръчка: #{order_id}\n"
+            f"- Възстановена сума: {formatted_amount} {currency} ({amount_minor} цента)\n"
+            f"- Валута: {currency}\n\n"
+            f"Благодарим ви!\n"
+        )
         self._send_message(msg)
 
     def send_test_email(
