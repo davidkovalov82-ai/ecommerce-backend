@@ -638,14 +638,254 @@ def verify_full_order_checkout_and_isolation(client: httpx.Client) -> None:
     print("    OK: K6.4 full flow, webhook, Mailpit, and DB isolation passed.")
 
 
+def verify_catalog_improvements(client: httpx.Client) -> None:
+    """Проверка описания, поиска (с экранированием % и _), фильтров, сортировки и архивирования."""
+    print("\n==> [SHOP-4] Catalog description, search, sorting, and archiving")
+    _seller_id, seller_token = register_and_login(
+        f"seller_cat_{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword12345!",
+        client=client,
+    )
+    seller_headers = {"Authorization": f"Bearer {seller_token}"}
+
+    _buyer_id, buyer_token = register_and_login(
+        f"buyer_cat_{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword12345!",
+        client=client,
+    )
+    buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
+
+    token_tag = uuid.uuid4().hex[:6]
+    p_low = client.post(
+        f"{GATEWAY_URL}/products",
+        json={
+            "title": f"Promo 50% {token_tag}",
+            "description": f"Budget gadget {token_tag}",
+            "price_minor": 1200,
+            "currency": "EUR",
+            "stock": 5,
+            "active": True,
+        },
+        headers=seller_headers,
+    )
+    assert p_low.status_code == 201, p_low.text
+    p_low_data = p_low.json()
+    assert p_low_data["description"] == f"Budget gadget {token_tag}"
+
+    p_mid = client.post(
+        f"{GATEWAY_URL}/products",
+        json={
+            "title": f"Promo 500 {token_tag}",
+            "description": f"Special_item_{token_tag}",
+            "price_minor": 2400,
+            "currency": "EUR",
+            "stock": 5,
+            "active": True,
+        },
+        headers=seller_headers,
+    )
+    assert p_mid.status_code == 201, p_mid.text
+    p_mid_data = p_mid.json()
+
+    p_arch = client.post(
+        f"{GATEWAY_URL}/products",
+        json={
+            "title": f"ArchiveMe {token_tag}",
+            "description": f"Archivable item {token_tag}",
+            "price_minor": 2400,
+            "currency": "EUR",
+            "stock": 5,
+            "active": True,
+        },
+        headers=seller_headers,
+    )
+    assert p_arch.status_code == 201, p_arch.text
+    arch_id = p_arch.json()["id"]
+
+    # Обновление и очистка описания
+    upd = client.patch(
+        f"{GATEWAY_URL}/products/{p_low_data['id']}",
+        json={"description": f"Updated desc {token_tag}"},
+        headers=seller_headers,
+    )
+    assert (
+        upd.status_code == 200
+        and upd.json()["description"] == f"Updated desc {token_tag}"
+    )
+
+    # Поиск по описанию без учёта регистра
+    q_desc = client.get(
+        f"{GATEWAY_URL}/products",
+        params={"q": f"UPDATED DESC {token_tag.upper()}"},
+    )
+    assert q_desc.status_code == 200
+    assert [x["id"] for x in q_desc.json()["items"]] == [p_low_data["id"]]
+
+    # Экранирование % и _
+    q_pct = client.get(f"{GATEWAY_URL}/products", params={"q": f"50% {token_tag}"})
+    assert q_pct.status_code == 200
+    assert [x["id"] for x in q_pct.json()["items"]] == [p_low_data["id"]]
+
+    q_und = client.get(
+        f"{GATEWAY_URL}/products", params={"q": f"special_item_{token_tag}"}
+    )
+    assert q_und.status_code == 200
+    assert [x["id"] for x in q_und.json()["items"]] == [p_mid_data["id"]]
+
+    # Фильтр по цене и сортировка
+    q_range = client.get(
+        f"{GATEWAY_URL}/products",
+        params={
+            "q": token_tag,
+            "price_min": 1000,
+            "price_max": 2400,
+            "sort": "price_desc",
+        },
+    )
+    assert q_range.status_code == 200
+    assert [x["id"] for x in q_range.json()["items"]] == [
+        p_mid_data["id"],
+        arch_id,
+        p_low_data["id"],
+    ]
+
+    # Покупатель 1 создаёт заказ ДО архивирования
+    assert (
+        client.put(
+            f"{GATEWAY_URL}/cart/items/{arch_id}",
+            json={"quantity": 2},
+            headers=buyer_headers,
+        ).status_code
+        == 200
+    )
+    old_order_resp = client.post(
+        f"{GATEWAY_URL}/orders",
+        json={"shipping_address": SHIPPING_ADDRESS_PLOVDIV},
+        headers={**buyer_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert old_order_resp.status_code == 201, old_order_resp.text
+    old_order_id = old_order_resp.json()["id"]
+
+    # Покупатель 2 кладёт тот же товар в корзину ДО архивирования
+    _buyer2_id, buyer2_token = register_and_login(
+        f"buyer2_cat_{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword12345!",
+        client=client,
+    )
+    buyer2_headers = {"Authorization": f"Bearer {buyer2_token}"}
+    assert (
+        client.put(
+            f"{GATEWAY_URL}/cart/items/{arch_id}",
+            json={"quantity": 1},
+            headers=buyer2_headers,
+        ).status_code
+        == 200
+    )
+
+    # Владелец архивирует товар (и повторный DELETE идемпотентен)
+    assert (
+        client.delete(
+            f"{GATEWAY_URL}/products/{arch_id}", headers=seller_headers
+        ).status_code
+        == 204
+    )
+    assert (
+        client.delete(
+            f"{GATEWAY_URL}/products/{arch_id}", headers=seller_headers
+        ).status_code
+        == 204
+    )
+
+    # Исчез из публичного каталога
+    assert client.get(f"{GATEWAY_URL}/products/{arch_id}").status_code == 404
+    listed_after = client.get(
+        f"{GATEWAY_URL}/products", params={"q": token_tag}
+    ).json()["items"]
+    assert arch_id not in [x["id"] for x in listed_after]
+
+    # Продавец видит архивный товар через ?archived=true / ?archived=all
+    mine_default = [
+        x["id"]
+        for x in client.get(
+            f"{GATEWAY_URL}/users/me/products", headers=seller_headers
+        ).json()["items"]
+    ]
+    assert arch_id not in mine_default
+    mine_arch = [
+        x["id"]
+        for x in client.get(
+            f"{GATEWAY_URL}/users/me/products",
+            params={"archived": "true"},
+            headers=seller_headers,
+        ).json()["items"]
+    ]
+    assert mine_arch == [arch_id]
+    mine_all = [
+        x["id"]
+        for x in client.get(
+            f"{GATEWAY_URL}/users/me/products",
+            params={"archived": "all"},
+            headers=seller_headers,
+        ).json()["items"]
+    ]
+    assert set(mine_all) == {p_low_data["id"], p_mid_data["id"], arch_id}
+
+    # В корзине покупателя 2 товар показан недоступным, checkout -> 409
+    b2_cart = client.get(f"{GATEWAY_URL}/cart", headers=buyer2_headers).json()["items"]
+    assert (
+        len(b2_cart) == 1
+        and b2_cart[0]["product_id"] == arch_id
+        and b2_cart[0]["available"] is False
+    )
+    b2_checkout = client.post(
+        f"{GATEWAY_URL}/orders",
+        json={"shipping_address": SHIPPING_ADDRESS_VARNA},
+        headers={**buyer2_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert b2_checkout.status_code == 409, b2_checkout.text
+
+    # Старый заказ покупателя 1 читается и отменяется с возвратом остатка
+    old_detail = client.get(
+        f"{GATEWAY_URL}/orders/{old_order_id}", headers=buyer_headers
+    )
+    assert old_detail.status_code == 200
+    assert old_detail.json()["items"][0]["product_id"] == arch_id
+    cancel_resp = client.post(
+        f"{GATEWAY_URL}/orders/{old_order_id}/cancel", headers=buyer_headers
+    )
+    assert (
+        cancel_resp.status_code == 200 and cancel_resp.json()["status"] == "cancelled"
+    )
+
+    deadline = time.monotonic() + 20.0
+    restored_stock = None
+    while time.monotonic() < deadline:
+        arch_items = client.get(
+            f"{GATEWAY_URL}/users/me/products",
+            params={"archived": "true"},
+            headers=seller_headers,
+        ).json()["items"]
+        match = [x for x in arch_items if x["id"] == arch_id]
+        if match and match[0]["stock"] == 5:
+            restored_stock = match[0]["stock"]
+            break
+        time.sleep(0.5)
+    assert restored_stock == 5, (
+        f"Expected stock=5 after cancelling order with archived product, got {restored_stock}"
+    )
+
+    print("    OK: Catalog description, search, sorting, and archiving passed.")
+
+
 def run_e2e() -> None:
     wait_for_shop_services()
     with httpx.Client(timeout=15.0) as client:
         verify_catalog_concurrency(client)
         verify_cart_lifecycle(client)
         verify_full_order_checkout_and_isolation(client)
+        verify_catalog_improvements(client)
     print("\n=====================================================================")
-    print("==> [SUCCESS] All shop E2E checks (K6.2 + K6.3 + K6.4) passed!")
+    print("==> [SUCCESS] All shop E2E checks (K6.2 + K6.3 + K6.4 + Catalog) passed!")
     print("=====================================================================")
 
 
