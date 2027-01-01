@@ -98,3 +98,33 @@ def test_init_worker_metrics_sets_cold_start_gauges() -> None:
         )._value.get()
         == 0.0
     )
+
+
+def test_init_delivery_worker_preinitializes_all_failure_label_combinations() -> None:
+    """Все комбинации (channel, reason) должны быть инициализированы нулём до первой ошибки."""
+    from prometheus_client import generate_latest
+
+    metrics.init_worker_metrics("notifications-init-test", "delivery-worker")
+    body = generate_latest().decode("utf-8")
+
+    expected_pairs = {
+        (ch, reason)
+        for ch in metrics.NOTIFICATION_CHANNELS
+        for reason in metrics.NOTIFICATION_FAILURE_REASONS
+    }
+    found_pairs: set[tuple[str, str]] = set()
+    for family in text_string_to_metric_families(body):
+        for sample in family.samples:
+            if sample.name == "notification_deliveries_failed_total":
+                found_pairs.add((sample.labels["channel"], sample.labels["reason"]))
+
+    assert expected_pairs.issubset(found_pairs)
+    assert metrics.NOTIFICATION_EXHAUSTED_REASON in metrics.NOTIFICATION_FAILURE_REASONS
+    for ch, provider in metrics.NOTIFICATION_AUTH_PROVIDERS:
+        val = _metric_value(
+            body,
+            "notification_provider_auth_errors_total",
+            channel=ch,
+            provider=provider,
+        )
+        assert val >= 0.0
