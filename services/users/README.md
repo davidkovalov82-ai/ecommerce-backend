@@ -12,12 +12,12 @@
 - Users издава access JWT токени, подписани с частен RSA 2048 ключ (`RS256`), със срок по подразбиране 15 минути (`JWT_ACCESS_TOKEN_EXPIRE_MINUTES`).
 - Публичният ключ се предоставя през `GET /auth/public-key` за локална проверка от външни микросервизи (Commerce, Orders и др.) без необходимост от обратна връзка при всяка заявка.
 - Задължителни claims: `sub` (потребителско ID), `role`, `email`, `token_version`, `iss` (`ecommerce-users`), `aud` (`ecommerce`), `iat`, `exp`.
-- При `POST /auth/login` се създава сесия в `auth_sessions` и се издава случаен refresh токен (`rt_...`, по подразбиране 30 дни чрез `REFRESH_TOKEN_EXPIRE_DAYS`). В БД се пази само SHA-256 хешът му (`refresh_tokens.token_hash`).
-- `POST /auth/refresh` ротира refresh токена; повторна употреба на стар токен (или две едновременни заявки) отменя цялата сесия (`401 INVALID_REFRESH_TOKEN`).
-- `POST /auth/logout` отменя текущата сесия (`204`, повторът е безопасен; издаденият access токен може да остане валиден до 15 минути).
-- `POST /auth/logout-all` отменя всички сесии и веднага инвалидира access токените чрез `token_version` (`204`).
+- При `POST /auth/login` се създава сесия в `auth_sessions` и се издава случаен refresh токен (`rt_...`, по подразбиране 30 дни чрез `REFRESH_TOKEN_EXPIRE_DAYS`). В БД се пази само SHA-256 хешът му (`refresh_tokens.token_hash`). При `X-Auth-Mode: cookie` refresh токенът се връща само в `HttpOnly; SameSite=Strict; Path=/api/auth` cookie (`REFRESH_COOKIE_SECURE=true` по подразбиране; `false` само за локален HTTP).
+- `POST /auth/refresh` ротира refresh токена; повторна употреба в прозореца `REFRESH_REUSE_GRACE_SECONDS` (по подразбиране `10`, `0` изключва) при активна сесия издава нова двойка без да мести `used_at`, а след прозореца отменя цялата сесия (`401 INVALID_REFRESH_TOKEN`).
+- `POST /auth/logout` отменя текущата сесия (`204`, повторът е безопасен; издаденият access токен може да остане валиден до 15 минути; в cookie режим чете и изтрива cookie).
+- `POST /auth/logout-all` отменя всички сесии, изтрива cookie и веднага инвалидира access токените чрез `token_version` (`204`).
 - Смяна/нулиране на парола, блокиране и закриване на акаунт отменят всички сесии.
-- Изтеклите сесии се изтриват на ограничени порции от `users-outbox` (`SESSION_CLEANUP_BATCH_SIZE`, `SESSION_CLEANUP_INTERVAL_SECONDS`) или ръчно чрез:
+- Изтеклите сесии и изтеклите `refresh_tokens` (включително при активни сесии) се изтриват на ограничени порции от `users-outbox` (`SESSION_CLEANUP_BATCH_SIZE`, `SESSION_CLEANUP_INTERVAL_SECONDS`) или ръчно чрез:
   ```bash
   uv run --locked python scripts/cleanup_sessions.py --batch-size 500 --max-batches 10
   ```

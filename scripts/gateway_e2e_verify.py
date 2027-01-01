@@ -1,5 +1,6 @@
 """Изолированная E2E-проверка API Gateway (Этап 2)."""
 
+import http.client
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 from e2e_common import (
@@ -124,18 +126,66 @@ def verify_request_id() -> None:
 
 
 def verify_internal_blocked() -> None:
-    print("-> [GW-2] /internal/* returns 404 JSON with security headers")
-    for path in (
+    print(
+        "-> [GW-2] /internal/*, /metrics*, /api/internal*, /api/metrics* (nested & encoded) return 404 JSON"
+    )
+    parsed = urlparse(GATEWAY_URL)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 80
+
+    paths = (
         "/internal",
         "/internal/users/1",
         "/internal/payments/checkout-sessions",
-    ):
-        r = httpx.get(f"{GATEWAY_URL}{path}", timeout=5.0)
-        assert r.status_code == 404, f"{path} returned {r.status_code}"
-        assert "application/json" in r.headers.get("content-type", "")
-        assert r.json()["detail"]["code"] == "NOT_FOUND"
-        assert_security_headers(r, f"internal-{path}")
-    print("   OK: /internal/* blocked with 404 JSON.")
+        "/metrics",
+        "/metrics/sub",
+        "/api",
+        "/api/",
+        "/api/internal",
+        "/api/internal/users/1",
+        "/api/internal/a/b",
+        "/api/%69nternal/users/1",
+        "/api/internal%2Fusers%2F1",
+        "/api/internal%252Fusers%252F1",
+        "/api/users/../internal/users/1",
+        "/api/api/internal/users/1",
+        "/api/metrics",
+        "/api/metrics/a/b",
+        "/api/%6detrics",
+        "/api/metrics%252Fsub",
+    )
+    for raw_path in paths:
+        conn = http.client.HTTPConnection(host, port, timeout=5.0)
+        try:
+            conn.request("GET", raw_path)
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8", errors="replace")
+            headers = {k.lower(): v for k, v in resp.getheaders()}
+        finally:
+            conn.close()
+        assert resp.status == 404, f"{raw_path} returned {resp.status}: {body}"
+        assert "application/json" in headers.get("content-type", ""), (
+            f"{raw_path} non-JSON content-type: {headers}"
+        )
+        assert json.loads(body)["detail"]["code"] == "NOT_FOUND", (
+            f"{raw_path} unexpected body: {body}"
+        )
+        assert headers.get("x-content-type-options") == "nosniff"
+        assert headers.get("x-frame-options") == "DENY"
+        assert REQUEST_ID_RE.match(headers.get("x-request-id", ""))
+
+    # /api/products works with the same behavior and X-Request-ID
+    r_api = httpx.get(
+        f"{GATEWAY_URL}/api/products",
+        headers={"X-Request-ID": "req_api_prefix_check"},
+        timeout=5.0,
+    )
+    assert r_api.status_code == 200, f"/api/products failed: {r_api.status_code}"
+    assert r_api.headers.get("X-Request-ID") == "req_api_prefix_check"
+    assert_security_headers(r_api, "api-products")
+    print(
+        "   OK: /internal*, /metrics*, and /api/* variants blocked with 404 JSON; /api/products works."
+    )
 
 
 def verify_cors() -> None:
@@ -179,7 +229,7 @@ def verify_cors() -> None:
     assert_security_headers(r_ok_get, "cors-allowed-get")
 
     r_ok_opt = httpx.options(
-        f"{GATEWAY_URL}/orders",
+        f"{GATEWAY_URL}/api/orders",
         headers={
             "Origin": ALLOWED_ORIGIN,
             "Access-Control-Request-Method": "POST",
@@ -188,6 +238,10 @@ def verify_cors() -> None:
     )
     assert r_ok_opt.status_code == 204
     assert r_ok_opt.headers.get("Access-Control-Allow-Origin") == ALLOWED_ORIGIN
+    allow_headers = r_ok_opt.headers.get("Access-Control-Allow-Headers", "")
+    assert "x-auth-mode" not in allow_headers.lower(), (
+        f"X-Auth-Mode must NOT be in CORS Allow-Headers: {allow_headers!r}"
+    )
     assert "POST" in r_ok_opt.headers.get("Access-Control-Allow-Methods", "")
     assert_security_headers(r_ok_opt, "cors-allowed-options")
     print("   OK: CORS allowlist verified.")
@@ -278,7 +332,7 @@ def verify_upstream_down_and_gateway_health() -> None:
 
 def verify_rate_limit_and_xff_spoof() -> None:
     print(
-        "-> [GW-7] Production auth_limit (10r/m, burst=5 nodelay, Retry-After: 6) on gateway/nginx.conf"
+        "-> [GW-7] Prod auth_limit (10r/m burst=5, Retry-After: 6) and auth_refresh_limit (30r/m burst=10, Retry-After: 2), shared across /api"
     )
     wait_until(
         "prod-config gateway ready",
@@ -289,10 +343,11 @@ def verify_rate_limit_and_xff_spoof() -> None:
     )
 
     with httpx.Client(timeout=5.0) as client:
-        # 1 + burst=5 = 6 быстрых запросов проходят к users (401, не 429)
+        # 1 + burst=5 = 6 быстрых запросов пополам между /auth/login и /api/auth/login (общий счётчик)
         for i in range(6):
+            path = "/auth/login" if i % 2 == 0 else "/api/auth/login"
             r = client.post(
-                f"{GATEWAY_PROD_URL}/auth/login",
+                f"{GATEWAY_PROD_URL}{path}",
                 json={
                     "email": "ratelimit@example.com",
                     "password": "wrong-password-123",
@@ -300,12 +355,12 @@ def verify_rate_limit_and_xff_spoof() -> None:
                 headers={"X-Forwarded-For": f"10.10.0.{i + 1}"},
             )
             assert r.status_code == 401, (
-                f"Expected 401 for burst request {i + 1}/6, got {r.status_code}: {r.text}"
+                f"Expected 401 for burst request {i + 1}/6 on {path}, got {r.status_code}: {r.text}"
             )
 
-        # 7-й запрос обязан получить 429 с Retry-After: 6 даже при смене X-Forwarded-For
+        # 7-й запрос через /api/auth/login обязан получить 429 с Retry-After: 6 (обход через /api невозможен)
         r_blocked = client.post(
-            f"{GATEWAY_PROD_URL}/auth/login",
+            f"{GATEWAY_PROD_URL}/api/auth/login",
             json={
                 "email": "ratelimit@example.com",
                 "password": "wrong-password-123",
@@ -313,29 +368,17 @@ def verify_rate_limit_and_xff_spoof() -> None:
             headers={"X-Forwarded-For": "10.10.0.7"},
         )
         assert r_blocked.status_code == 429, (
-            f"Expected 429 on 7th login request, got {r_blocked.status_code}: {r_blocked.text}"
+            f"Expected 429 on 7th login request via /api, got {r_blocked.status_code}: {r_blocked.text}"
         )
         assert "application/json" in r_blocked.headers.get("content-type", "")
         assert r_blocked.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
         assert r_blocked.headers.get("Retry-After") == "6", (
             f"Expected Retry-After: 6, got {r_blocked.headers.get('Retry-After')!r}"
         )
-        assert_security_headers(r_blocked, "rate-limit-429-auth-login")
+        assert_security_headers(r_blocked, "rate-limit-429-auth-login-api")
 
-        # Все остальные auth-маршруты разделяют ту же зону auth_limit (10r/m, Retry-After: 6)
+        # Все остальные маршруты auth_limit (старые и /api) разделяют ту же зону (10r/m, Retry-After: 6)
         other_auth_requests = [
-            (
-                "/auth/refresh",
-                {"refresh_token": "rt_rate_limit_check_1234567890"},
-            ),
-            (
-                "/auth/logout",
-                {"refresh_token": "rt_rate_limit_check_1234567890"},
-            ),
-            (
-                "/auth/logout-all",
-                {},
-            ),
             (
                 "/users",
                 {
@@ -344,7 +387,18 @@ def verify_rate_limit_and_xff_spoof() -> None:
                 },
             ),
             (
+                "/api/users",
+                {
+                    "email": "ratelimit@example.com",
+                    "password": "VeryStrongPassword123!",
+                },
+            ),
+            (
                 "/auth/password-reset/request",
+                {"email": "ratelimit@example.com"},
+            ),
+            (
+                "/api/auth/password-reset/request",
                 {"email": "ratelimit@example.com"},
             ),
             (
@@ -378,20 +432,68 @@ def verify_rate_limit_and_xff_spoof() -> None:
             )
             assert_security_headers(r_other, f"rate-limit-429-{path}")
 
-        # Общий API-лимит (api_limit) не затронут исчерпанием auth_limit
-        # (ждём обновления DNS-кэша prod-контейнера после рестарта catalog в GW-6)
+        # Отдельная зона auth_refresh_limit (30r/m, burst=10 nodelay, Retry-After: 2)
+        # не затронута исчерпанием auth_limit; счётчик общий между /auth/* и /api/auth/*
+        for i in range(11):
+            path = "/auth/refresh" if i % 2 == 0 else "/api/auth/refresh"
+            r_ref = client.post(
+                f"{GATEWAY_PROD_URL}{path}",
+                json={"refresh_token": "rt_rate_limit_check_1234567890"},
+                headers={"X-Forwarded-For": f"10.20.0.{i + 1}"},
+            )
+            assert r_ref.status_code == 401, (
+                f"Expected 401 for refresh burst {i + 1}/11 on {path}, got {r_ref.status_code}: {r_ref.text}"
+            )
+
+        for idx, (path, payload) in enumerate(
+            [
+                (
+                    "/api/auth/refresh",
+                    {"refresh_token": "rt_rate_limit_check_1234567890"},
+                ),
+                (
+                    "/auth/refresh",
+                    {"refresh_token": "rt_rate_limit_check_1234567890"},
+                ),
+                (
+                    "/auth/logout",
+                    {"refresh_token": "rt_rate_limit_check_1234567890"},
+                ),
+                (
+                    "/api/auth/logout",
+                    {"refresh_token": "rt_rate_limit_check_1234567890"},
+                ),
+                ("/auth/logout-all", {}),
+                ("/api/auth/logout-all", {}),
+            ],
+            start=12,
+        ):
+            r_rl = client.post(
+                f"{GATEWAY_PROD_URL}{path}",
+                json=payload,
+                headers={"X-Forwarded-For": f"10.20.0.{idx}"},
+            )
+            assert r_rl.status_code == 429, (
+                f"Expected 429 on {path} (auth_refresh_limit), got {r_rl.status_code}: {r_rl.text}"
+            )
+            assert "application/json" in r_rl.headers.get("content-type", "")
+            assert r_rl.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
+            assert r_rl.headers.get("Retry-After") == "2", (
+                f"Expected Retry-After: 2 on {path}, got {r_rl.headers.get('Retry-After')!r}"
+            )
+            assert_security_headers(r_rl, f"rate-limit-refresh-429-{path}")
+
+        # Общий API-лимит (api_limit) не затронут исчерпанием auth_limit / auth_refresh_limit
         wait_until(
             "catalog reachable over prod gateway",
             lambda: client.get(f"{GATEWAY_PROD_URL}/products").status_code == 200,
             timeout=15.0,
         )
-        r_products = client.get(f"{GATEWAY_PROD_URL}/products")
-        assert r_products.status_code == 200, (
-            f"Expected /products to remain 200, got {r_products.status_code}: {r_products.text}"
-        )
+        assert client.get(f"{GATEWAY_PROD_URL}/products").status_code == 200
+        assert client.get(f"{GATEWAY_PROD_URL}/api/products").status_code == 200
 
     print(
-        "   OK: Prod auth_limit (10r/m burst=5 nodelay) returned JSON 429 + Retry-After: 6 on all 8 auth routes despite spoofed XFF; /products stayed 200."
+        "   OK: Shared auth_limit (10r/m burst=5, Retry-After: 6) and auth_refresh_limit (30r/m burst=10, Retry-After: 2) verified across old and /api routes despite spoofed XFF."
     )
 
 

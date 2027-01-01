@@ -227,4 +227,5 @@ class RefreshToken(Base):
         ForeignKey("refresh_tokens.id", ondelete="SET NULL"),
         nullable=True,
         default=None,
+        index=True,
     )

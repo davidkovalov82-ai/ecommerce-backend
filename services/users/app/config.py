@@ -109,6 +109,9 @@ class ApiSettings(DatabaseSettings):
     jwt_algorithm: str = "RS256"
     jwt_access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
+    refresh_reuse_grace_seconds: int = 10
+    refresh_cookie_name: str = "refresh_token"
+    refresh_cookie_secure: bool = True
     jwt_issuer: str = "ecommerce-users"
     jwt_audience: str = "ecommerce"
 
@@ -125,6 +128,21 @@ class ApiSettings(DatabaseSettings):
         if v < 1:
             raise ValueError("REFRESH_TOKEN_EXPIRE_DAYS must be >= 1")
         return v
+
+    @field_validator("refresh_reuse_grace_seconds")
+    @classmethod
+    def validate_refresh_reuse_grace_seconds(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("REFRESH_REUSE_GRACE_SECONDS must be >= 0")
+        return v
+
+    @field_validator("refresh_cookie_name")
+    @classmethod
+    def validate_refresh_cookie_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("REFRESH_COOKIE_NAME must not be empty")
+        return cleaned
 
     # Асиметрични RSA ключове: директно като PEM текст или път към файл
     jwt_private_key: str = ""

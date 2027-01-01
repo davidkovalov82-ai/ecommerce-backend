@@ -10,7 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import get_db_settings
 from app.db import db
 from app.logging_config import configure_logging
-from app.service import cleanup_expired_sessions_batches
+from app.service import (
+    cleanup_expired_refresh_tokens_batches,
+    cleanup_expired_sessions_batches,
+)
 
 configure_logging("users", "session-cleanup")
 logger = logging.getLogger(__name__)
@@ -19,13 +22,13 @@ logger = logging.getLogger(__name__)
 def main() -> None:
     db_settings = get_db_settings()
     parser = argparse.ArgumentParser(
-        description="Изтрива изтекли auth_sessions (и каскадно refresh_tokens) на ограничени порции."
+        description="Изтрива изтекли auth_sessions и refresh_tokens на ограничени порции."
     )
     parser.add_argument(
         "--batch-size",
         type=int,
         default=db_settings.session_cleanup_batch_size,
-        help="Максимален брой изтрити сесии в една транзакция.",
+        help="Максимален брой изтрити записи в една транзакция.",
     )
     parser.add_argument(
         "--max-batches",
@@ -35,18 +38,27 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    deleted = cleanup_expired_sessions_batches(
+    deleted_sessions = cleanup_expired_sessions_batches(
+        db.session,
+        batch_size=args.batch_size,
+        max_batches=args.max_batches,
+    )
+    deleted_tokens = cleanup_expired_refresh_tokens_batches(
         db.session,
         batch_size=args.batch_size,
         max_batches=args.max_batches,
     )
     logger.info(
-        "Expired auth sessions cleanup completed: deleted=%s batch_size=%s max_batches=%s",
-        deleted,
+        "Expired auth cleanup completed: sessions=%s refresh_tokens=%s batch_size=%s max_batches=%s",
+        deleted_sessions,
+        deleted_tokens,
         args.batch_size,
         args.max_batches,
     )
-    print(f"Expired auth sessions deleted: {deleted}")
+    print(
+        f"Expired auth sessions deleted: {deleted_sessions}, "
+        f"expired refresh tokens deleted: {deleted_tokens}"
+    )
 
 
 if __name__ == "__main__":

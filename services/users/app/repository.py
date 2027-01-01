@@ -275,3 +275,23 @@ class UserRepository:
         result = self._session.execute(stmt)
         self._session.flush()
         return int(result.rowcount or 0)
+
+    def delete_expired_refresh_tokens_batch(
+        self,
+        now: datetime.datetime,
+        batch_size: int,
+    ) -> int:
+        """Изтрива до batch_size изтекли refresh токени, включително при активни сесии."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
+        subq = (
+            select(RefreshToken.id)
+            .where(RefreshToken.expires_at <= now)
+            .order_by(RefreshToken.expires_at.asc(), RefreshToken.id.asc())
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        stmt = delete(RefreshToken).where(RefreshToken.id.in_(subq))
+        result = self._session.execute(stmt)
+        self._session.flush()
+        return int(result.rowcount or 0)

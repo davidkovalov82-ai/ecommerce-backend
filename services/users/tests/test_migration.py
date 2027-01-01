@@ -108,6 +108,23 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "ix_refresh_tokens_expires_at" in rt_indexes
         assert "ix_refresh_tokens_session_id" in rt_indexes
         assert "ix_refresh_tokens_user_id" in rt_indexes
+        assert "ix_refresh_tokens_replaced_by_id" in rt_indexes
+
+        # Стъпково връщане към 0005 премахва само индекса на replaced_by_id
+        command.downgrade(alembic_cfg, "0005")
+        inspector_0005 = inspect(engine)
+        indexes_0005 = {
+            idx["name"] for idx in inspector_0005.get_indexes("refresh_tokens")
+        }
+        assert "ix_refresh_tokens_replaced_by_id" not in indexes_0005
+        assert "ix_refresh_tokens_expires_at" in indexes_0005
+
+        # Повторно upgrade към head възстановява индекса
+        command.upgrade(alembic_cfg, "head")
+        inspector_reup_0006 = inspect(engine)
+        assert "ix_refresh_tokens_replaced_by_id" in {
+            idx["name"] for idx in inspector_reup_0006.get_indexes("refresh_tokens")
+        }
 
         # Стъпково връщане към 0004 премахва само новите таблици и пази users
         command.downgrade(alembic_cfg, "0004")

@@ -1041,17 +1041,37 @@ def verify_auth_sessions_e2e(admin_headers: dict[str, str]) -> None:
     s2 = s2_login.json()
     all_secrets.extend([s2["access_token"], s2["refresh_token"]])
 
-    # 2. Theft / reuse of old refresh token revokes s1, preserves s2
+    # 2. Grace window (10s): immediate reuse succeeds in the same session; after 10s revokes session
+    replay_in_grace = _auth_post(
+        "/auth/refresh", json={"refresh_token": s1["refresh_token"]}
+    )
+    assert replay_in_grace.status_code == 200, (
+        f"replay_in_grace {replay_in_grace.status_code}: {replay_in_grace.text}"
+    )
+    s1_grace = replay_in_grace.json()
+    all_secrets.extend([s1_grace["access_token"], s1_grace["refresh_token"]])
+
+    # Backdate original s1 token used_at by 15s -> replay outside grace window revokes whole session
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE refresh_tokens
+            SET used_at = NOW() - INTERVAL '15 seconds'
+            WHERE user_id = %s AND used_at IS NOT NULL
+            """,
+            (uid,),
+        )
+        conn.commit()
+
     replay = _auth_post("/auth/refresh", json={"refresh_token": s1["refresh_token"]})
     assert replay.status_code == 401, f"replay {replay.status_code}: {replay.text}"
-    s1_rot_after = _auth_post(
-        "/auth/refresh", json={"refresh_token": s1_rot["refresh_token"]}
-    )
-    assert s1_rot_after.status_code == 401, (
-        f"s1_rot_after {s1_rot_after.status_code}: {s1_rot_after.text}"
-    )
+    for tok_after in (s1_rot["refresh_token"], s1_grace["refresh_token"]):
+        r_after = _auth_post("/auth/refresh", json={"refresh_token": tok_after})
+        assert r_after.status_code == 401, (
+            f"after post-window replay {r_after.status_code}: {r_after.text}"
+        )
 
-    # 3. Concurrent refresh race on s2 -> exactly [200, 401], session revoked
+    # 3. Concurrent refresh race on s2 -> both succeed in same session under 10s grace window
     time.sleep(0.3)
     barrier = threading.Barrier(2)
 
@@ -1069,14 +1089,43 @@ def verify_auth_sessions_e2e(admin_headers: dict[str, str]) -> None:
         f2 = pool.submit(_race_refresh)
         r1_out = f1.result(timeout=15.0)
         r2_out = f2.result(timeout=15.0)
-    assert sorted([r1_out[0], r2_out[0]]) == [200, 401], (r1_out, r2_out)
-    winner = r1_out[1] if r1_out[0] == 200 else r2_out[1]
-    all_secrets.extend([winner["access_token"], winner["refresh_token"]])
-    race_check = _auth_post(
-        "/auth/refresh", json={"refresh_token": winner["refresh_token"]}
+    assert sorted([r1_out[0], r2_out[0]]) == [200, 200], (r1_out, r2_out)
+    all_secrets.extend(
+        [
+            r1_out[1]["access_token"],
+            r1_out[1]["refresh_token"],
+            r2_out[1]["access_token"],
+            r2_out[1]["refresh_token"],
+        ]
     )
-    assert race_check.status_code == 401, (
-        f"race_check {race_check.status_code}: {race_check.text}"
+    # Confirm s2 replay after window revokes s2
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE refresh_tokens
+            SET used_at = NOW() - INTERVAL '15 seconds'
+            WHERE user_id = %s AND used_at IS NOT NULL
+            """,
+            (uid,),
+        )
+        conn.commit()
+    assert (
+        _auth_post(
+            "/auth/refresh", json={"refresh_token": s2["refresh_token"]}
+        ).status_code
+        == 401
+    )
+    assert (
+        _auth_post(
+            "/auth/refresh", json={"refresh_token": r1_out[1]["refresh_token"]}
+        ).status_code
+        == 401
+    )
+    assert (
+        _auth_post(
+            "/auth/refresh", json={"refresh_token": r2_out[1]["refresh_token"]}
+        ).status_code
+        == 401
     )
 
     # 4. Single-session logout (idempotent; access token lives up to 15 min)
@@ -1290,6 +1339,90 @@ def verify_auth_sessions_e2e(admin_headers: dict[str, str]) -> None:
         "/auth/refresh", json={"refresh_token": c_active["refresh_token"]}
     )
     assert act_ref.status_code == 200, f"act_ref {act_ref.status_code}: {act_ref.text}"
+
+    # 8.5. Browser cookie mode via /api/auth/*
+    ck_uid, ck_email, ck_json = _register_login_pair("cookie")
+    ck_pwd = ck_json["pwd"]
+    ck_login = _auth_post(
+        "/api/auth/login",
+        json={"email": ck_email, "password": ck_pwd},
+        headers={"X-Auth-Mode": "cookie"},
+    )
+    assert ck_login.status_code == 200, (
+        f"ck_login {ck_login.status_code}: {ck_login.text}"
+    )
+    assert "refresh_token" not in ck_login.json()
+    ck_set = ck_login.headers.get("set-cookie", "")
+    assert "HttpOnly" in ck_set and "Path=/api/auth" in ck_set
+    assert "SameSite=strict" in ck_set or "SameSite=Strict" in ck_set
+    assert "Secure" in ck_set and "Domain=" not in ck_set
+    ck_val = ck_set.split(";", 1)[0].split("=", 1)[1]
+    all_secrets.extend([ck_login.json()["access_token"], ck_val])
+
+    # Without X-Auth-Mode: cookie, cookie is ignored and session stays active
+    assert (
+        _auth_post(
+            "/api/auth/refresh", headers={"Cookie": f"refresh_token={ck_val}"}
+        ).status_code
+        == 422
+    )
+    assert (
+        _auth_post(
+            "/api/auth/logout", headers={"Cookie": f"refresh_token={ck_val}"}
+        ).status_code
+        == 422
+    )
+
+    ck_ref = _auth_post(
+        "/api/auth/refresh",
+        headers={"X-Auth-Mode": "cookie", "Cookie": f"refresh_token={ck_val}"},
+    )
+    assert ck_ref.status_code == 200, f"ck_ref {ck_ref.status_code}: {ck_ref.text}"
+    assert "refresh_token" not in ck_ref.json()
+    ck_val_2 = ck_ref.headers.get("set-cookie", "").split(";", 1)[0].split("=", 1)[1]
+    all_secrets.extend([ck_ref.json()["access_token"], ck_val_2])
+
+    ck_lo = _auth_post(
+        "/api/auth/logout",
+        headers={"X-Auth-Mode": "cookie", "Cookie": f"refresh_token={ck_val_2}"},
+    )
+    assert ck_lo.status_code == 204
+    assert "Max-Age=0" in ck_lo.headers.get("set-cookie", "")
+
+    ck_bad_ref = _auth_post(
+        "/api/auth/refresh",
+        headers={"X-Auth-Mode": "cookie", "Cookie": f"refresh_token={ck_val_2}"},
+    )
+    assert ck_bad_ref.status_code == 401
+    assert "Max-Age=0" in ck_bad_ref.headers.get("set-cookie", "")
+
+    # Expired refresh_token inside an active session cleaned up in bounded batches
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM refresh_tokens WHERE expires_at <= NOW()")
+        cur.execute(
+            """
+            UPDATE refresh_tokens SET expires_at = NOW() - INTERVAL '5 minutes'
+            WHERE user_id = %s AND used_at IS NOT NULL
+            """,
+            (ck_uid,),
+        )
+        conn.commit()
+    clean_rt = _compose_cmd(
+        COMPOSE_PROJECT,
+        "exec",
+        "-T",
+        "users",
+        "python",
+        "scripts/cleanup_sessions.py",
+        "--batch-size",
+        "1",
+        "--max-batches",
+        "1",
+        capture_output=True,
+    )
+    assert "expired refresh tokens deleted: 1" in clean_rt.stdout, (
+        clean_rt.stdout + clean_rt.stderr
+    )
 
     # 9. No tokens or passwords leaked in logs or /metrics
     logs_res = _compose_cmd(
