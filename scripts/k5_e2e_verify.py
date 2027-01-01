@@ -147,14 +147,20 @@ def sign_and_post_stripe_webhook(event_payload: dict[str, Any]) -> httpx.Respons
     )
 
 
-def get_mailpit_messages(recipient_email: str) -> list[dict[str, Any]]:
+def get_mailpit_messages(
+    recipient_email: str,
+    subject_contains: str | None = None,
+) -> list[dict[str, Any]]:
     resp = httpx.get(f"{MAILPIT_API_URL}/api/v1/messages", timeout=3.0)
     resp.raise_for_status()
-    return [
+    matched = [
         m
         for m in resp.json().get("messages", [])
         if any(r.get("Address") == recipient_email for r in m.get("To", []))
     ]
+    if subject_contains is not None:
+        matched = [m for m in matched if subject_contains in m.get("Subject", "")]
+    return matched
 
 
 def get_sms_sent_for_phone(phone: str) -> list[dict[str, Any]]:
@@ -543,7 +549,11 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
 
     wait_until(
         "Offline recovery delivered exactly 1 email",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Offline recovery delivered exactly 1 SMS",
@@ -617,7 +627,11 @@ def verify_rabbitmq_down_during_payment_recovery(seller_token: str) -> None:
     )
     wait_until(
         "Email delivered after RabbitMQ recovery",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "SMS delivered after RabbitMQ recovery",
@@ -797,7 +811,11 @@ def verify_async_failure_retry_and_success(seller_token: str) -> None:
     assert get_product_stock(pid) == 4
     wait_until(
         "Retry delivered 1 email",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Retry delivered 1 SMS",
@@ -882,7 +900,15 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     assert detail["payment_discrepancies"][0]["reason"] == "payment_on_cancelled_order"
     assert get_product_stock(pid) == 10
     assert get_commerce_outbox_rows(oid, event_type="order.paid") == []
-    assert get_mailpit_messages(email) == []
+    assert get_mailpit_messages(email, subject_contains="платена") == []
+    wait_until(
+        "Cancelled order email delivered once",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="отменена")) == 1
+            else None
+        ),
+    )
     assert get_sms_sent_for_phone(phone) == []
 
     # Допълнителна проверка #2: cancel без предишен опит записва closure и блокира закъснял checkout към Payments
@@ -1365,7 +1391,11 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     assert get_product_stock(pid) == 8
     wait_until(
         "Reconcile delivered 1 email",
-        lambda: m if len(m := get_mailpit_messages(email2)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email2, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Reconcile delivered 1 SMS",
@@ -1467,7 +1497,7 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
         capture_output=True,
     )
     assert get_product_stock(pid) == 8
-    assert get_mailpit_messages(email3) == []
+    assert get_mailpit_messages(email3, subject_contains="платена") == []
     assert get_sms_sent_for_phone(phone3) == []
 
     # D) Изгубен отговор за сесия, която клиентът вече е платил -> reconcile_payments в безопасното окно я открива като paid
@@ -1531,7 +1561,11 @@ def verify_reconciliation_scripts(seller_token: str) -> None:
     assert get_product_stock(pid) == 7
     wait_until(
         "Lost paid recovery delivered 1 email",
-        lambda: m if len(m := get_mailpit_messages(email4)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email4, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Lost paid recovery delivered 1 SMS",
@@ -1644,6 +1678,452 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     )
 
 
+def _pay_order_via_webhook(
+    buyer_token: str,
+    oid: int,
+    amount_minor: int,
+) -> tuple[str, str]:
+    co = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid}/checkout-session",
+        headers={"Authorization": f"Bearer {buyer_token}"},
+        timeout=5.0,
+    )
+    assert co.status_code == 200, co.text
+    session_id = co.json()["session_id"]
+    mock_sess = httpx.get(
+        f"{STRIPE_MOCK_URL}/v1/checkout/sessions/{session_id}", timeout=5.0
+    ).json()
+    payment_intent_id = mock_sess.get("payment_intent")
+    wh = sign_and_post_stripe_webhook(
+        {
+            "id": f"evt_pay_{uuid.uuid4().hex[:14]}",
+            "type": "checkout.session.completed",
+            "livemode": False,
+            "data": {
+                "object": {
+                    "id": session_id,
+                    "payment_intent": payment_intent_id,
+                    "livemode": False,
+                    "payment_status": "paid",
+                    "amount_total": amount_minor,
+                    "currency": "eur",
+                    "client_reference_id": str(oid),
+                    "metadata": {
+                        "order_id": str(oid),
+                        "attempt_key": f"order_{oid}_attempt_1",
+                    },
+                }
+            },
+        }
+    )
+    assert wh.status_code == 200, wh.text
+    wait_until(
+        f"Order {oid} became paid",
+        lambda: (
+            True if get_order_detail(buyer_token, oid)["status"] == "paid" else None
+        ),
+    )
+    return session_id, str(payment_intent_id or "")
+
+
+def verify_delivery_and_refunds(seller_token: str) -> None:
+    """E2E проверка доставки, возвратов Stripe, гонки, ошибок/таймаутов, падения воркера и писем."""
+    print(
+        "-> [K5-9] Delivery confirmation, full refunds, double cancel, race, Stripe error/timeout, crash recovery & webhooks"
+    )
+    from concurrent.futures import ThreadPoolExecutor
+
+    # 1) Полный возврат + двойная отмена + проверка ровно 1 возврата, 1 возврата остатка и 1 письма (0 лишних SMS)
+    email1 = f"k5_ref1_{uuid.uuid4().hex[:8]}@example.com"
+    phone1 = f"+359881{uuid.uuid4().int % 1000000:06d}"
+    _, buyer1 = register_and_login(email1)
+    pid1 = create_product(
+        seller_token, title="Refundable Item", price_minor=3000, stock=5
+    )
+    add_to_cart(buyer1, pid1, 2)  # stock=3
+    oid1 = int(create_order(buyer1, phone=phone1)["id"])
+    _pay_order_via_webhook(buyer1, oid1, 6000)
+
+    c1 = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid1}/cancel",
+        headers={"Authorization": f"Bearer {buyer1}"},
+        timeout=5.0,
+    )
+    c2 = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid1}/cancel",
+        headers={"Authorization": f"Bearer {buyer1}"},
+        timeout=5.0,
+    )
+    assert c1.status_code == 200 and c1.json()["status"] == "refund_pending"
+    assert c2.status_code == 200 and c2.json()["status"] in (
+        "refund_pending",
+        "refunded",
+    )
+
+    wait_until(
+        "Order 1 becomes refunded",
+        lambda: (
+            True if get_order_detail(buyer1, oid1)["status"] == "refunded" else None
+        ),
+    )
+    wait_until(
+        "Order 1 stock restored to 5",
+        lambda: True if get_product_stock(pid1) == 5 else None,
+    )
+    wait_until(
+        "Order 1 refunded email delivered once",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email1, subject_contains="Възстановена"))
+            == 1
+            else None
+        ),
+    )
+    wait_until(
+        "Order 1 created email delivered once",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email1, subject_contains="създадена")) == 1
+            else None
+        ),
+    )
+    assert len(get_sms_sent_for_phone(phone1)) == 1, "Refund/created must NOT send SMS"
+
+    refunds_snap = httpx.get(f"{STRIPE_MOCK_URL}/_refunds", timeout=5.0).json()
+    oid1_refunds = [
+        r
+        for r in refunds_snap["refunds"]
+        if str(r.get("metadata", {}).get("order_id")) == str(oid1)
+    ]
+    assert len(oid1_refunds) == 1, (
+        f"Expected 1 refund for order {oid1}, got {oid1_refunds}"
+    )
+
+    # 2) Таймаут Stripe с неизвестным результатом (drop_next_refund_after_commit) + повтор с тем же idempotency_key
+    email2 = f"k5_refto_{uuid.uuid4().hex[:8]}@example.com"
+    _, buyer2 = register_and_login(email2)
+    pid2 = create_product(
+        seller_token, title="Timeout Refund Item", price_minor=2000, stock=4
+    )
+    add_to_cart(buyer2, pid2, 1)
+    oid2 = int(create_order(buyer2)["id"])
+    _pay_order_via_webhook(buyer2, oid2, 2000)
+
+    httpx.post(
+        f"{STRIPE_MOCK_URL}/_control",
+        json={"drop_next_refund_after_commit": True},
+        timeout=5.0,
+    ).raise_for_status()
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/orders/{oid2}/cancel",
+            headers={"Authorization": f"Bearer {buyer2}"},
+            timeout=5.0,
+        ).status_code
+        == 200
+    )
+    wait_until(
+        "Order 2 reaches refunded after timeout retry with same idempotency key",
+        lambda: (
+            True if get_order_detail(buyer2, oid2)["status"] == "refunded" else None
+        ),
+    )
+    refunds_snap2 = httpx.get(f"{STRIPE_MOCK_URL}/_refunds", timeout=5.0).json()
+    oid2_refunds = [
+        r
+        for r in refunds_snap2["refunds"]
+        if str(r.get("metadata", {}).get("order_id")) == str(oid2)
+    ]
+    assert len(oid2_refunds) == 1, (
+        f"Expected 1 refund for timeout order {oid2}, got {oid2_refunds}"
+    )
+
+    # 3) Ошибка Stripe refund -> метрика payment_refund_failures_total растёт, затем поздний webhook refund.updated (succeeded)
+    email3 = f"k5_referr_{uuid.uuid4().hex[:8]}@example.com"
+    _, buyer3 = register_and_login(email3)
+    pid3 = create_product(
+        seller_token, title="Error Refund Item", price_minor=2500, stock=3
+    )
+    add_to_cart(buyer3, pid3, 1)
+    oid3 = int(create_order(buyer3)["id"])
+    _sid3, pi3 = _pay_order_via_webhook(buyer3, oid3, 2500)
+
+    httpx.post(
+        f"{STRIPE_MOCK_URL}/_control",
+        json={
+            "fail_next_refund_error": {
+                "status_code": 400,
+                "type": "invalid_request_error",
+                "message": "Simulated permanent refund error",
+            }
+        },
+        timeout=5.0,
+    ).raise_for_status()
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/orders/{oid3}/cancel",
+            headers={"Authorization": f"Bearer {buyer3}"},
+            timeout=5.0,
+        ).status_code
+        == 200
+    )
+    wait_until(
+        "Order 3 records refund_failed discrepancy while staying refund_pending",
+        lambda: (
+            True
+            if (d := get_order_detail(buyer3, oid3))["status"] == "refund_pending"
+            and any(x["reason"] == "refund_failed" for x in d["payment_discrepancies"])
+            else None
+        ),
+    )
+
+    metrics_proc = compose_cmd(
+        "exec",
+        "-T",
+        "payments-outbox",
+        "python",
+        "-c",
+        (
+            "import urllib.request; "
+            "print(urllib.request.urlopen('http://127.0.0.1:9103/metrics', timeout=5).read().decode())"
+        ),
+        capture_output=True,
+    )
+    failure_lines = [
+        line.strip()
+        for line in metrics_proc.stdout.splitlines()
+        if line.startswith("payment_refund_failures_total{")
+        and 'reason="stripe_permanent_error"' in line
+    ]
+    assert len(failure_lines) == 1, (
+        f"Expected stripe_permanent_error metric series, got: {failure_lines}"
+    )
+    failure_val = float(failure_lines[0].split()[-1])
+    assert failure_val >= 1.0, (
+        f"Expected payment_refund_failures_total >= 1.0, got {failure_lines[0]}"
+    )
+
+    # Поздний webhook refund.updated (succeeded) + дубликат
+    late_evt = {
+        "id": f"evt_late_ref_{uuid.uuid4().hex[:12]}",
+        "type": "refund.updated",
+        "livemode": False,
+        "data": {
+            "object": {
+                "id": f"re_late_{uuid.uuid4().hex[:12]}",
+                "payment_intent": pi3,
+                "status": "succeeded",
+                "livemode": False,
+                "metadata": {"order_id": str(oid3)},
+            }
+        },
+    }
+    assert sign_and_post_stripe_webhook(late_evt).status_code == 200
+    assert sign_and_post_stripe_webhook(late_evt).status_code == 200
+    wait_until(
+        "Order 3 becomes refunded after late succeeded webhook",
+        lambda: (
+            True if get_order_detail(buyer3, oid3)["status"] == "refunded" else None
+        ),
+    )
+    wait_until(
+        "Order 3 delivered exactly 1 refunded email after duplicate webhook",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email3, subject_contains="Възстановена"))
+            == 1
+            else None
+        ),
+    )
+
+    # 4) Падение payments-outbox посередине возврата -> восстановление после рестарта
+    email4 = f"k5_refcrash_{uuid.uuid4().hex[:8]}@example.com"
+    _, buyer4 = register_and_login(email4)
+    pid4 = create_product(
+        seller_token, title="Crash Refund Item", price_minor=1900, stock=5
+    )
+    add_to_cart(buyer4, pid4, 1)
+    oid4 = int(create_order(buyer4)["id"])
+    _pay_order_via_webhook(buyer4, oid4, 1900)
+
+    compose_cmd("stop", "payments-outbox")
+    try:
+        assert (
+            httpx.post(
+                f"{COMMERCE_API_URL}/orders/{oid4}/cancel",
+                headers={"Authorization": f"Bearer {buyer4}"},
+                timeout=5.0,
+            ).status_code
+            == 200
+        )
+        wait_until(
+            "Order 4 refund stays refund_pending while payments-outbox is stopped",
+            lambda: (
+                True
+                if get_order_detail(buyer4, oid4)["status"] == "refund_pending"
+                else None
+            ),
+        )
+    finally:
+        compose_cmd("start", "payments-outbox")
+
+    wait_until(
+        "Order 4 reaches refunded after payments-outbox restart",
+        lambda: (
+            True if get_order_detail(buyer4, oid4)["status"] == "refunded" else None
+        ),
+    )
+    wait_until(
+        "Order 4 delivered 1 refunded email after worker restart",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email4, subject_contains="Възстановена"))
+            == 1
+            else None
+        ),
+    )
+
+    # 5) Гонка отмены и отправки на одном оплаченном заказе: проходит строго ОДНА операция
+    _, buyer_race = register_and_login(f"k5_race_{uuid.uuid4().hex[:8]}@example.com")
+    pid_race = create_product(
+        seller_token, title="Race Item", price_minor=1500, stock=5
+    )
+    add_to_cart(buyer_race, pid_race, 1)
+    oid_race = int(create_order(buyer_race)["id"])
+    _pay_order_via_webhook(buyer_race, oid_race, 1500)
+    sh_race = next(
+        s["id"]
+        for s in httpx.get(
+            f"{COMMERCE_API_URL}/seller/shipments",
+            headers={"Authorization": f"Bearer {seller_token}"},
+            timeout=5.0,
+        ).json()["items"]
+        if s["order_id"] == oid_race
+    )
+
+    def _do_cancel() -> int:
+        return httpx.post(
+            f"{COMMERCE_API_URL}/orders/{oid_race}/cancel",
+            headers={"Authorization": f"Bearer {buyer_race}"},
+            timeout=5.0,
+        ).status_code
+
+    def _do_ship() -> int:
+        return httpx.post(
+            f"{COMMERCE_API_URL}/seller/shipments/{sh_race}/ship",
+            headers={"Authorization": f"Bearer {seller_token}"},
+            timeout=5.0,
+        ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fc = pool.submit(_do_cancel)
+        fs = pool.submit(_do_ship)
+        rc, rs = fc.result(), fs.result()
+    assert sorted([rc, rs]) == [200, 409], (
+        f"Expected [200, 409] in cancel/ship race, got ({rc}, {rs})"
+    )
+
+    # 6) Многопродавцовый заказ: частичная отправка блокирует отмену, доставка по частям -> delivered + 1 письмо (0 лишних SMS)
+    _, seller2_tok = register_and_login(f"k5_s2_{uuid.uuid4().hex[:8]}@example.com")
+    email_ms = f"k5_ms_{uuid.uuid4().hex[:8]}@example.com"
+    phone_ms = f"+359889{uuid.uuid4().int % 1000000:06d}"
+    _, buyer_ms = register_and_login(email_ms)
+    pm1 = create_product(seller_token, title="MS Item 1", price_minor=1200, stock=5)
+    pm2 = create_product(seller2_tok, title="MS Item 2", price_minor=1800, stock=5)
+    add_to_cart(buyer_ms, pm1, 1)
+    add_to_cart(buyer_ms, pm2, 1)
+    oid_ms = int(create_order(buyer_ms, phone=phone_ms)["id"])
+    _pay_order_via_webhook(buyer_ms, oid_ms, 3000)
+
+    sh1_ms = next(
+        s["id"]
+        for s in httpx.get(
+            f"{COMMERCE_API_URL}/seller/shipments",
+            headers={"Authorization": f"Bearer {seller_token}"},
+            timeout=5.0,
+        ).json()["items"]
+        if s["order_id"] == oid_ms
+    )
+    sh2_ms = next(
+        s["id"]
+        for s in httpx.get(
+            f"{COMMERCE_API_URL}/seller/shipments",
+            headers={"Authorization": f"Bearer {seller2_tok}"},
+            timeout=5.0,
+        ).json()["items"]
+        if s["order_id"] == oid_ms
+    )
+
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/seller/shipments/{sh1_ms}/ship",
+            headers={"Authorization": f"Bearer {seller_token}"},
+            timeout=5.0,
+        ).status_code
+        == 200
+    )
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/orders/{oid_ms}/cancel",
+            headers={"Authorization": f"Bearer {buyer_ms}"},
+            timeout=5.0,
+        ).status_code
+        == 409
+    )
+
+    d1 = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid_ms}/shipments/{sh1_ms}/deliver",
+        headers={"Authorization": f"Bearer {buyer_ms}"},
+        timeout=5.0,
+    )
+    assert (
+        d1.status_code == 200
+        and d1.json()["fulfillment_status"] == "partially_delivered"
+    )
+    assert d1.json()["status"] == "paid"
+
+    assert (
+        httpx.post(
+            f"{COMMERCE_API_URL}/seller/shipments/{sh2_ms}/ship",
+            headers={"Authorization": f"Bearer {seller2_tok}"},
+            timeout=5.0,
+        ).status_code
+        == 200
+    )
+    d2 = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid_ms}/shipments/{sh2_ms}/deliver",
+        headers={"Authorization": f"Bearer {buyer_ms}"},
+        timeout=5.0,
+    )
+    assert d2.status_code == 200 and d2.json()["status"] == "delivered"
+    assert d2.json()["fulfillment_status"] == "delivered"
+
+    # Повторное подтверждение безопасно
+    d2_dup = httpx.post(
+        f"{COMMERCE_API_URL}/orders/{oid_ms}/shipments/{sh2_ms}/deliver",
+        headers={"Authorization": f"Bearer {buyer_ms}"},
+        timeout=5.0,
+    )
+    assert d2_dup.status_code == 200 and d2_dup.json()["status"] == "delivered"
+
+    wait_until(
+        "Multi-seller order delivered email sent once",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email_ms, subject_contains="доставена"))
+            == 1
+            else None
+        ),
+    )
+    wait_until(
+        "Multi-seller order sent exactly 3 SMS (paid + 2 shipped, 0 for created/delivered)",
+        lambda: s if len(s := get_sms_sent_for_phone(phone_ms)) == 3 else None,
+    )
+    print(
+        "    OK: [K5-9] Delivery, refunds, race, Stripe error/timeout, crash & webhooks passed."
+    )
+
+
 def main() -> None:
     wait_until(
         "Orders API ready",
@@ -1700,6 +2180,7 @@ def main() -> None:
     verify_cancel_and_late_payment_discrepancy(seller_token)
     verify_reconciliation_scripts(seller_token)
     verify_payment_dlq_and_consumer_resilience(seller_token)
+    verify_delivery_and_refunds(seller_token)
     print("✅ All K5 isolated E2E scenarios passed!")
 
 
