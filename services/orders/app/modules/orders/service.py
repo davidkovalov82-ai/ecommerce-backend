@@ -297,7 +297,7 @@ class OrderService:
 
             for item in cart_items:
                 product = products_by_id.get(item.product_id)
-                if product is None or not product.active:
+                if product is None or not product.active or product.is_archived:
                     raise CartProductUnavailable(item.product_id)
 
                 if product.seller_id is None or product.seller_id not in sellers_by_id:

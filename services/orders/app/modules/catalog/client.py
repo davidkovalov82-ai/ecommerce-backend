@@ -45,6 +45,7 @@ class RemoteProductInfo:
     currency: str
     stock: int
     active: bool
+    is_archived: bool = False
     seller_active: bool = True
 
 
@@ -112,6 +113,7 @@ class CatalogClient:
             currency=data["currency"],
             stock=data["stock"],
             active=data["active"],
+            is_archived=data.get("is_archived", False),
             seller_active=data.get("seller_active", True),
         )
 
@@ -153,6 +155,7 @@ class CatalogClient:
                 currency=item["currency"],
                 stock=item["stock"],
                 active=item["active"],
+                is_archived=item.get("is_archived", False),
                 seller_active=item.get("seller_active", True),
             )
             for item in resp.json()

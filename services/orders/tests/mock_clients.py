@@ -77,6 +77,7 @@ class LocalTestCatalogClient(CatalogClient):
         seller_id: int = 1,
         seller_active: bool = True,
         category_id: int | None = None,
+        is_archived: bool = False,
     ) -> RemoteProductInfo:
         prod = RemoteProductInfo(
             id=product_id,
@@ -87,6 +88,7 @@ class LocalTestCatalogClient(CatalogClient):
             currency=currency,
             stock=stock,
             active=active,
+            is_archived=is_archived,
             seller_active=seller_active,
         )
         self._products[product_id] = prod
@@ -104,6 +106,7 @@ class LocalTestCatalogClient(CatalogClient):
                 "currency": p.currency,
                 "stock": p.stock,
                 "active": p.active,
+                "is_archived": p.is_archived,
                 "seller_active": p.seller_active,
             }
             data[key] = value
@@ -129,7 +132,11 @@ class LocalTestCatalogClient(CatalogClient):
             if pid not in self._products:
                 raise CatalogProductUnavailableError(pid)
             p = self._products[pid]
-            if not p.active or not getattr(p, "seller_active", True):
+            if (
+                not p.active
+                or getattr(p, "is_archived", False)
+                or not getattr(p, "seller_active", True)
+            ):
                 raise CatalogProductUnavailableError(pid)
             if p.stock < qty:
                 raise CatalogInsufficientStockError(pid)
@@ -147,6 +154,7 @@ class LocalTestCatalogClient(CatalogClient):
                 currency=p.currency,
                 stock=p.stock - qty,
                 active=p.active,
+                is_archived=p.is_archived,
                 seller_active=p.seller_active,
             )
 
@@ -172,6 +180,7 @@ class LocalTestCatalogClient(CatalogClient):
                         currency=p.currency,
                         stock=p.stock + qty,
                         active=p.active,
+                        is_archived=p.is_archived,
                         seller_active=p.seller_active,
                     )
 

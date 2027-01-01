@@ -344,3 +344,40 @@ def test_cart_readded_item_version_increment_and_safety(
     current_cart = client.get("/cart", headers=headers).json()
     assert len(current_cart["items"]) == 1
     assert current_cart["items"][0]["quantity"] == 3
+
+
+def test_archived_product_in_cart_is_unavailable_and_cannot_be_added(
+    client: TestClient,
+    mock_catalog: MockCatalogClient,
+) -> None:
+    """Архивированный товар нельзя добавить в корзину; уже добавленный показан недоступным."""
+    mock_catalog.set_mock_product(product_id=501, title="Archived Mug", stock=10)
+    buyer_headers = make_auth_headers(user_id=77)
+
+    # 1. Пока активен — добавляется
+    assert (
+        client.put(
+            "/cart/items/501", json={"quantity": 2}, headers=buyer_headers
+        ).status_code
+        == 200
+    )
+
+    # 2. Архивируем товар (даже если active=True в данных — is_archived=True)
+    mock_catalog.products[501].is_archived = True
+
+    # 3. В корзине он остаётся, но available=False
+    cart_data = client.get("/cart", headers=buyer_headers).json()
+    assert len(cart_data["items"]) == 1
+    assert cart_data["items"][0]["product_id"] == 501
+    assert cart_data["items"][0]["available"] is False
+
+    # 4. Повторное добавление / изменение количества запрещено (404)
+    put_resp = client.put(
+        "/cart/items/501", json={"quantity": 1}, headers=buyer_headers
+    )
+    assert put_resp.status_code == 404
+
+    # 5. Удалить из корзины можно свободно
+    del_resp = client.delete("/cart/items/501", headers=buyer_headers)
+    assert del_resp.status_code == 204
+    assert client.get("/cart", headers=buyer_headers).json()["items"] == []

@@ -60,6 +60,7 @@ class CartService:
             total_minor += subtotal_minor
             available = bool(
                 product.active
+                and not getattr(product, "is_archived", False)
                 and getattr(product, "seller_active", True)
                 and product.stock >= item.quantity
             )
@@ -99,6 +100,7 @@ class CartService:
             if (
                 product is None
                 or not product.active
+                or getattr(product, "is_archived", False)
                 or not getattr(product, "seller_active", True)
             ):
                 raise ProductNotFound(f"Product with id {product_id} not found")

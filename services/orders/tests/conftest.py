@@ -491,6 +491,7 @@ def _hooked_session_add(self: Session, instance: Any, **kwargs: Any) -> None:
         instance.active = (
             instance.active if getattr(instance, "active", None) is not None else True
         )
+        instance.is_archived = bool(getattr(instance, "is_archived", False))
         shared_catalog_client.set_mock_product(
             product_id=instance.id,
             seller_id=instance.seller_id,
@@ -500,6 +501,7 @@ def _hooked_session_add(self: Session, instance: Any, **kwargs: Any) -> None:
             currency=instance.currency,
             stock=instance.stock,
             active=instance.active,
+            is_archived=instance.is_archived,
         )
         return
     if isinstance(instance, User):
@@ -554,6 +556,7 @@ def _hooked_session_refresh(self: Session, instance: Any, **kwargs: Any) -> None
             instance.price_minor = p_info.price_minor
             instance.stock = p_info.stock
             instance.active = p_info.active
+            instance.is_archived = p_info.is_archived
         return
     if isinstance(instance, User):
         u_info = shared_users_client.get_user_status(instance.id)
