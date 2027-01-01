@@ -82,3 +82,19 @@ def test_metrics_server_bind_failure_does_not_raise() -> None:
         metrics, "ThreadingHTTPServer", side_effect=OSError("port in use")
     ):
         assert metrics.start_worker_metrics_server(9999, host="127.0.0.1") is None
+
+
+def test_init_worker_metrics_sets_cold_start_gauges() -> None:
+    metrics.init_worker_metrics("notifications-cold-test", "consumer")
+    assert (
+        metrics.WORKER_START_TIMESTAMP_SECONDS.labels(
+            service="notifications-cold-test", worker="consumer"
+        )._value.get()
+        > 0
+    )
+    assert (
+        metrics.WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS.labels(
+            service="notifications-cold-test", worker="consumer"
+        )._value.get()
+        == 0.0
+    )

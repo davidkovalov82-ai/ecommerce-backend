@@ -488,6 +488,54 @@ jobs:
       - name: Run users tests
         run: uv run --locked pytest -q
 
+  observability-checks:
+    name: observability-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Validate Prometheus config, rules, and rule unit tests
+        run: |
+          docker run --rm \
+            -v "$PWD/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm \
+            -v "$PWD/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 check rules /etc/prometheus/rules/alerts.yml
+          docker run --rm \
+            -v "$PWD/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+            -v "$PWD/observability/prometheus/tests:/etc/prometheus/tests:ro" \
+            --entrypoint /bin/promtool prom/prometheus:v3.2.1 test rules /etc/prometheus/tests/alerts_test.yml
+
+      - name: Validate Alertmanager config
+        run: |
+          docker run --rm \
+            -v "$PWD/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+            --entrypoint /bin/amtool prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml
+
+      - name: Validate nginx gateway configs
+        run: |
+          TLS_TMP="$(mktemp -d)"
+          trap 'rm -rf "$TLS_TMP"' EXIT
+          bash scripts/generate_gateway_tls_cert.sh "$TLS_TMP" >/dev/null
+          for cfg in nginx.conf nginx.e2e.conf; do
+            docker run --rm \
+              -v "$PWD/gateway/$cfg:/etc/nginx/nginx.conf:ro" \
+              -v "$PWD/gateway/conf:/etc/nginx/gateway:ro" \
+              -v "$PWD/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+              --entrypoint /bin/sh nginx:1.27.5-alpine -c "/docker-entrypoint.d/25-cors-map.sh && nginx -t"
+          done
+          docker run --rm \
+            -v "$PWD/gateway/nginx.tls.conf:/etc/nginx/nginx.conf:ro" \
+            -v "$PWD/gateway/conf:/etc/nginx/gateway:ro" \
+            -v "$PWD/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+            -v "$TLS_TMP:/etc/nginx/certs:ro" \
+            --entrypoint /bin/sh nginx:1.27.5-alpine -c "/docker-entrypoint.d/25-cors-map.sh && nginx -t"
+
   e2e-checks:
     name: e2e (${{ matrix.suite }})
     runs-on: ubuntu-latest

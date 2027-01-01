@@ -161,10 +161,10 @@ class NotificationRepository:
             skipped_channels=skipped_channels,
         )
 
-    def expire_exhausted_processing_leases(
+    def expire_exhausted_processing_leases_by_channel(
         self, now: datetime.datetime | None = None
-    ) -> int:
-        """Маркира като 'failed' изоставени задачи с изтекъл lease и изчерпани опити."""
+    ) -> dict[str, int]:
+        """Маркира като 'failed' изоставени задачи с изтекъл lease и изчерпани опити (по канали)."""
         current_time = now or datetime.datetime.now(datetime.UTC)
         stmt = (
             update(NotificationDelivery)
@@ -181,9 +181,18 @@ class NotificationRepository:
                 last_error="worker_lease_expired_max_attempts",
                 updated_at=current_time,
             )
+            .returning(NotificationDelivery.channel)
         )
-        result = self._session.execute(stmt)
-        return int(result.rowcount or 0)
+        counts: dict[str, int] = {}
+        for channel in self._session.execute(stmt).scalars().all():
+            counts[channel] = counts.get(channel, 0) + 1
+        return counts
+
+    def expire_exhausted_processing_leases(
+        self, now: datetime.datetime | None = None
+    ) -> int:
+        """Маркира като 'failed' изоставени задачи с изтекъл lease и изчерпани опити."""
+        return sum(self.expire_exhausted_processing_leases_by_channel(now=now).values())
 
     def claim_due_deliveries(
         self,
@@ -304,9 +313,10 @@ class NotificationRepository:
         *,
         error_message: str,
         retry_delay_seconds: int,
+        retryable: bool = True,
         now: datetime.datetime | None = None,
     ) -> str:
-        """Планира повторен опит или финализира 'failed' според лимита на канала."""
+        """Планира повторен опит при временна грешка или финализира 'failed'."""
         current_time = now or datetime.datetime.now(datetime.UTC)
         row = self._session.scalars(
             select(NotificationDelivery)
@@ -325,7 +335,7 @@ class NotificationRepository:
         row.last_error = error_message[:500]
         row.updated_at = current_time
 
-        if row.attempt_count < row.max_attempts:
+        if retryable and row.attempt_count < row.max_attempts:
             row.status = "pending"
             row.next_retry_at = current_time + datetime.timedelta(
                 seconds=retry_delay_seconds

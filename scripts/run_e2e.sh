@@ -70,6 +70,10 @@ case "${SUITE}" in
     docker run --rm \
       -v "${ROOT_DIR}/observability/prometheus/rules:/etc/prometheus/rules:ro" \
       --entrypoint /bin/promtool prom/prometheus:v3.2.1 check rules /etc/prometheus/rules/alerts.yml
+    docker run --rm \
+      -v "${ROOT_DIR}/observability/prometheus/rules:/etc/prometheus/rules:ro" \
+      -v "${ROOT_DIR}/observability/prometheus/tests:/etc/prometheus/tests:ro" \
+      --entrypoint /bin/promtool prom/prometheus:v3.2.1 test rules /etc/prometheus/tests/alerts_test.yml
 
     OBS_TMP_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_obs_${PROJECT_NAME}_XXXXXX")"
     mkdir -p "${OBS_TMP_DIR}/rules"

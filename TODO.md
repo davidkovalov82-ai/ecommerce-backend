@@ -25,7 +25,12 @@
 - [ ] Добавить метрики API Gateway (`nginx-prometheus-exporter` или `stub_status` / VTS) в Prometheus и на дашборд Grafana.
 - [ ] Настроить внешние каналы доставки Alertmanager (Slack / Telegram / PagerDuty / production SMTP) для staging и production.
 - [ ] Вынести `app/metrics.py` в общий переиспользуемый модуль вместе с `heartbeat.py` и `logging_config.py`, когда появится политика общих зависимостей.
-- [ ] Добавить unit-тесты на правила алертов через `promtool test rules` (симулируя `HighHttp5xxRate`, `HighHttpLatencyP95`, `RabbitMQDLQMessages`, `OutboxStaleEvents`, `WorkerStuck`).
+
+## Уведомления (будущие этапы)
+
+- [ ] Версионированные HTML/текстовые шаблоны email и SMS (включая локализацию) и защита от повторного спама при массовых переотправках.
+- [ ] Фильтрация в `scripts/dlq_tool.py` по `event_type` и диапазону времени `x-death` для выборочного разбора больших DLQ.
+- [ ] Автоматизированный запуск `scripts/smoke_notifications.py` в отдельном ручном workflow/staging-окружении с реальными провайдерами после настройки staging-секретов.
 
 ## Этап 7 (Kubernetes)
 

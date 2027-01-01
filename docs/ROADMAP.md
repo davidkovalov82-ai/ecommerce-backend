@@ -6,7 +6,7 @@
 | **2** | Gateway | **Готово** |
 | **3** | Логи | **Готово** |
 | **4** | Мониторинг | **Готово** |
-| **5** | Уведомления | Не начат |
+| **5** | Уведомления | **Готово** |
 | **6** | Образы в CI | Не начат |
 | **7** | Kubernetes | Не начат |
 | **8** | Деплой | Не начат |
@@ -45,10 +45,13 @@
 - [x] Автопровижининг datasource `Prometheus` и дашборда `Ecommerce Monitoring Overview` в Grafana.
 - [x] Проверенные `promtool` правила алертов (`ServiceDown` с учётом `absent` для Docker DNS, `PostgresDown`, `HighHttp5xxRate`, `HighHttpLatencyP95`, `RabbitMQDLQMessages`, `OutboxStaleEvents`, `WorkerStuck`), runbook [docs/monitoring.md](monitoring.md) и E2E `make test-monitoring-e2e`.
 
-### Этап 5. Уведомления
-- [ ] Интеграция и smoke-тестирование реальных провайдеров Email/SMS в staging.
-- [ ] Версионированные шаблоны сообщений и защита от дублей/повторного спама.
-- [ ] Процедура и инструменты разбора и повторной отправки сообщений из DLQ.
+### Этап 5. Уведомления — **Готово**
+- [x] Реальный SMTP в `services/notifications` и `services/users` (`SMTP_SECURITY=none|starttls|tls`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_CA_FILE`), постоянная проверка TLS-сертификата, запрет логина/пароля при `none`, совместимость с Mailpit и разделение временных (`4xx`, таймаут, обрыв) и постоянных (`5xx`, `auth_error`, `tls_error`) ошибок.
+- [x] Twilio SMS: повторение `429`/`5xx`/`408`/сетевых сбоев; отсутствие повторов для неверного номера (`400`) и ошибок авторизации (`401`/`403`) с логом `ERROR` и метриками `notification_provider_auth_errors_total` / `notification_deliveries_failed_total`.
+- [x] DLX/DLQ для `catalog.user_events` (`catalog.dlx` → `catalog.user_events.dlq`) через RabbitMQ policy без пересоздания durable-очереди и потери сообщений на существующем volume.
+- [x] Единый инструмент `scripts/dlq_tool.py` (по умолчанию только просмотр, `--replay --limit N`, `confirm_delivery()` перед `ack`, маскирование ПДн/секретов, обработка `x-death` с `datetime`/`bytes`, идемпотентность).
+- [x] Долги этапа 4: `WorkerStuck` для холодных воркеров (`worker_start_timestamp_seconds`), `promtool test rules` для всех 8 алертов в CI, метрики/алерт `NotificationDeliveryPermanentFailure` и панели 17/18 в Grafana.
+- [x] Ручной smoke-скрипт `scripts/smoke_notifications.py` (не запускается в pytest и CI), документация [docs/notifications.md](notifications.md), runbook в [docs/monitoring.md](monitoring.md) и E2E-проверки в `make test-k4-e2e` / `make test-users-e2e`.
 
 ### Этап 6. Образы в CI
 - [ ] Воспроизводимая сборка Docker-образов всех 6 сервисов в CI и публикация в container registry.

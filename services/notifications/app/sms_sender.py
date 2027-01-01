@@ -1,5 +1,6 @@
 """Адаптер за SMS провайдър (Twilio REST контракт с безопасен тестов режим)."""
 
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -8,9 +9,22 @@ import httpx
 
 from app.config import settings
 
+logger = logging.getLogger(__name__)
+
 
 class SmsDeliveryError(Exception):
     """Грешка при доставка на SMS (без включване на телефонни номера или тайни)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = True,
+        error_kind: str = "delivery_error",
+    ) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        self.error_kind = error_kind
 
 
 @dataclass(frozen=True)
@@ -95,7 +109,11 @@ class TwilioSmsProvider:
         """Изпраща SMS по Twilio договора или в локален тестов режим."""
         cleaned_phone = to_phone.strip()
         if not cleaned_phone:
-            raise SmsDeliveryError("empty_recipient_phone")
+            raise SmsDeliveryError(
+                "empty_recipient_phone",
+                retryable=False,
+                error_kind="invalid_recipient",
+            )
 
         if self.mode == "test" and not self.api_base_url and self._transport is None:
             return SmsSendResult(
@@ -124,7 +142,9 @@ class TwilioSmsProvider:
                 )
         except httpx.HTTPError as exc:
             raise SmsDeliveryError(
-                f"twilio_network_error:{type(exc).__name__}"
+                f"twilio_network_error:{type(exc).__name__}",
+                retryable=True,
+                error_kind="network_error",
             ) from exc
 
         if response.status_code >= 400:
@@ -136,15 +156,51 @@ class TwilioSmsProvider:
             except ValueError:
                 pass
             suffix = f":code={error_code}" if error_code is not None else ""
-            raise SmsDeliveryError(f"twilio_http_{response.status_code}{suffix}")
+            status = response.status_code
+            if status in (401, 403):
+                logger.error(
+                    "Twilio authentication failed status=%s code=%s",
+                    status,
+                    error_code,
+                )
+                raise SmsDeliveryError(
+                    f"twilio_http_{status}{suffix}",
+                    retryable=False,
+                    error_kind="auth_error",
+                )
+            if status == 429:
+                raise SmsDeliveryError(
+                    f"twilio_http_429{suffix}",
+                    retryable=True,
+                    error_kind="rate_limited",
+                )
+            if status >= 500 or status == 408:
+                raise SmsDeliveryError(
+                    f"twilio_http_{status}{suffix}",
+                    retryable=True,
+                    error_kind="provider_5xx",
+                )
+            raise SmsDeliveryError(
+                f"twilio_http_{status}{suffix}",
+                retryable=False,
+                error_kind="invalid_recipient",
+            )
 
         try:
             data = response.json()
         except ValueError as exc:
-            raise SmsDeliveryError("twilio_invalid_json_response") from exc
+            raise SmsDeliveryError(
+                "twilio_invalid_json_response",
+                retryable=True,
+                error_kind="invalid_response",
+            ) from exc
 
         if not isinstance(data, dict) or not data.get("sid"):
-            raise SmsDeliveryError("twilio_missing_message_sid")
+            raise SmsDeliveryError(
+                "twilio_missing_message_sid",
+                retryable=True,
+                error_kind="invalid_response",
+            )
 
         return SmsSendResult(
             provider="twilio",

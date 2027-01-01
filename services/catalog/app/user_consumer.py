@@ -4,11 +4,14 @@ import contextlib
 import datetime
 import json
 import logging
+import re
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import pika
 import pika.exceptions
 import psycopg
@@ -67,6 +70,12 @@ class RabbitMQUserEventConsumer:
         vhost: str | None = None,
         exchange: str | None = None,
         events_queue: str | None = None,
+        management_port: int | None = None,
+        dlx_exchange: str | None = None,
+        dlq_queue: str | None = None,
+        dlq_routing_key: str | None = None,
+        dlx_policy_name: str | None = None,
+        apply_dlx_policy: bool = True,
         prefetch_count: int | None = None,
         retry_delay: float = 1.0,
         heartbeat_path: str | None = None,
@@ -82,6 +91,16 @@ class RabbitMQUserEventConsumer:
         self.vhost = vhost or settings.rabbitmq_vhost
         self.exchange = exchange or settings.rabbitmq_users_exchange
         self.events_queue = events_queue or settings.rabbitmq_users_queue
+        self.management_port = (
+            management_port
+            if management_port is not None
+            else settings.rabbitmq_management_port
+        )
+        self.dlx_exchange = dlx_exchange or settings.rabbitmq_dlx_exchange
+        self.dlq_queue = dlq_queue or settings.rabbitmq_dlq_queue
+        self.dlq_routing_key = dlq_routing_key or settings.rabbitmq_dlq_routing_key
+        self.dlx_policy_name = dlx_policy_name or settings.rabbitmq_dlx_policy_name
+        self.apply_dlx_policy = apply_dlx_policy
         self.prefetch_count = (
             prefetch_count
             if prefetch_count is not None
@@ -101,13 +120,52 @@ class RabbitMQUserEventConsumer:
             connection_attempts=1,
         )
 
+    def _ensure_dlx_policy(self) -> None:
+        """Назначает DLX/DLQ через RabbitMQ policy без пересоздания существующей очереди."""
+        encoded_vhost = urllib.parse.quote(self.vhost, safe="")
+        encoded_policy = urllib.parse.quote(self.dlx_policy_name, safe="")
+        url = f"http://{self.host}:{self.management_port}/api/policies/{encoded_vhost}/{encoded_policy}"
+        body = {
+            "pattern": f"^{re.escape(self.events_queue)}$",
+            "definition": {
+                "dead-letter-exchange": self.dlx_exchange,
+                "dead-letter-routing-key": self.dlq_routing_key,
+            },
+            "apply-to": "queues",
+            "priority": 1,
+        }
+        response = httpx.put(
+            url,
+            auth=(self.user, self.password),
+            json=body,
+            timeout=5.0,
+        )
+        if response.status_code not in (200, 201, 204):
+            raise RuntimeError(
+                f"Failed to apply RabbitMQ DLX policy {self.dlx_policy_name}: "
+                f"HTTP {response.status_code}"
+            )
+
     def ensure_topology(self, channel: Any) -> None:
-        """Декларира топология (users.events -> catalog.user_events)."""
+        """Декларира топология (users.events -> catalog.user_events + catalog.dlx/DLQ через policy)."""
         channel.exchange_declare(
             exchange=self.exchange,
             exchange_type="topic",
             durable=True,
         )
+        channel.exchange_declare(
+            exchange=self.dlx_exchange,
+            exchange_type="direct",
+            durable=True,
+        )
+        channel.queue_declare(queue=self.dlq_queue, durable=True)
+        channel.queue_bind(
+            queue=self.dlq_queue,
+            exchange=self.dlx_exchange,
+            routing_key=self.dlq_routing_key,
+        )
+        # Намеренно без arguments (x-dead-letter-*), чтобы не ломать существующую durable-очередь;
+        # маршрутизация в DLQ подключается через RabbitMQ policy.
         channel.queue_declare(
             queue=self.events_queue,
             durable=True,
@@ -117,6 +175,8 @@ class RabbitMQUserEventConsumer:
             exchange=self.exchange,
             routing_key="user.*",
         )
+        if self.apply_dlx_policy:
+            self._ensure_dlx_policy()
 
     def _touch_heartbeat(self) -> None:
         if self.heartbeat_path:
@@ -351,6 +411,10 @@ class RabbitMQUserEventConsumer:
             except (
                 pika.exceptions.AMQPConnectionError,
                 pika.exceptions.AMQPChannelError,
+                httpx.HTTPError,
+                OSError,
+                TimeoutError,
+                RuntimeError,
             ) as exc:
                 record_worker_cycle("catalog", "user-consumer", success=False)
                 logger.warning(

@@ -1,0 +1,283 @@
+rule_files:
+  - /etc/prometheus/rules/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="users", service="users", instance="users:8002"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="catalog", service="catalog", instance="catalog:8003"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="cart", service="cart", instance="cart:8004"}'
+        values: "1 0 0 0 0"
+      - series: 'up{job="orders", service="orders", instance="orders:8000"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="payments", service="payments", instance="payments:8001"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="orders-outbox", service="orders", instance="orders-outbox:9101"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="orders-payment-consumer", service="orders", instance="orders-payment-consumer:9102"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="payments-outbox", service="payments", instance="payments-outbox:9103"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="users-outbox", service="users", instance="users-outbox:9104"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="catalog-user-consumer", service="catalog", instance="catalog-user-consumer:9105"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="notifications", service="notifications", instance="notifications:9106"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="rabbitmq", service="rabbitmq", instance="rabbitmq:15692"}'
+        values: "1 1 1 1 1"
+      - series: 'up{job="postgres-exporter", service="postgres", instance="postgres-exporter:9187"}'
+        values: "1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: cart
+              service: cart
+              instance: cart:8004
+            exp_annotations:
+              summary: "Сервис cart недоступен"
+              description: "Сервис cart (service=cart, instance=cart:8004) недоступен для Prometheus более 1 минуты. Инструкция: docs/monitoring.md#servicedown."
+
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres-exporter", service="postgres"}'
+        values: "1 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PostgresDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres-exporter", service="postgres"}'
+        values: "0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              service: postgres
+            exp_annotations:
+              summary: "PostgreSQL недоступен для exporter"
+              description: "Метрика pg_up равна 0 более 1 минуты. Проверьте контейнер db и роль статистики. Инструкция: docs/monitoring.md#postgresdown."
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{service="orders", method="GET", route="/orders", status_code="200"}'
+        values: "0+100x10"
+      - series: 'http_request_errors_total{service="orders", method="GET", route="/orders", status_class="5xx"}'
+        values: "0+10x10"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HighHttp5xxRate
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HighHttp5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: orders
+            exp_annotations:
+              summary: "Высокая доля 5xx в сервисе orders"
+              description: "Доля ответов 5xx превышает 5% за последние 5 минут (текущее значение: 10%). Инструкция: docs/monitoring.md#highhttp5xxrate."
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{service="orders", method="GET", route="/orders", status_code="200"}'
+        values: "0+100x10"
+      - series: 'http_request_errors_total{service="orders", method="GET", route="/orders", status_class="5xx"}'
+        values: "0+1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighHttp5xxRate
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="0.5"}'
+        values: "0+1x10"
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="1.0"}'
+        values: "0+2x10"
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="2.5"}'
+        values: "0+10x10"
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="+Inf"}'
+        values: "0+10x10"
+      - series: 'http_request_duration_seconds_count{service="catalog", method="GET", route="/products"}'
+        values: "0+10x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HighHttpLatencyP95
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: HighHttpLatencyP95
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: catalog
+            exp_annotations:
+              summary: "Высокая задержка p95 в сервисе catalog"
+              description: "p95 времени ответа превышает 1.0 с за последние 5 минут (текущее значение: 2.406s). Инструкция: docs/monitoring.md#highhttplatencyp95."
+
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="0.5"}'
+        values: "0+10x10"
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="1.0"}'
+        values: "0+10x10"
+      - series: 'http_request_duration_seconds_bucket{service="catalog", method="GET", route="/products", le="+Inf"}'
+        values: "0+10x10"
+      - series: 'http_request_duration_seconds_count{service="catalog", method="GET", route="/products"}'
+        values: "0+10x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HighHttpLatencyP95
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages{queue="catalog.user_events.dlq"}'
+        values: "0 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RabbitMQDLQMessages
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: RabbitMQDLQMessages
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: catalog.user_events.dlq
+            exp_annotations:
+              summary: "Сообщения в DLQ catalog.user_events.dlq"
+              description: "В очереди dead-letter catalog.user_events.dlq находится 1 сообщений. Инструкция: docs/monitoring.md#rabbitmqdlqmessages."
+
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages{queue="catalog.user_events.dlq"}'
+        values: "0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RabbitMQDLQMessages
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'outbox_oldest_pending_age_seconds{service="payments"}'
+        values: "10 90 90 90 90"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: OutboxStaleEvents
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: OutboxStaleEvents
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: payments
+            exp_annotations:
+              summary: "Старые неотправленные события в outbox payments"
+              description: "Самое старое pending-событие в outbox сервиса payments ожидает 1m 30s (порог 60 с). Инструкция: docs/monitoring.md#outboxstaleevents."
+
+  - interval: 1m
+    input_series:
+      - series: 'outbox_oldest_pending_age_seconds{service="payments"}'
+        values: "0 5 10 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OutboxStaleEvents
+        exp_alerts: []
+
+  # WorkerStuck: здоровый воркер (не срабатывает)
+  - interval: 1m
+    input_series:
+      - series: 'worker_start_timestamp_seconds{service="orders", worker="outbox"}'
+        values: "0+0x10"
+      - series: 'worker_last_success_timestamp_seconds{service="orders", worker="outbox"}'
+        values: "0+60x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: WorkerStuck
+        exp_alerts: []
+
+  # WorkerStuck: ранее работал, потом завис > 120s (срабатывает)
+  - interval: 1m
+    input_series:
+      - series: 'worker_start_timestamp_seconds{service="orders", worker="outbox"}'
+        values: "0+0x10"
+      - series: 'worker_last_success_timestamp_seconds{service="orders", worker="outbox"}'
+        values: "10+0x10"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WorkerStuck
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WorkerStuck
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: orders
+              worker: outbox
+            exp_annotations:
+              summary: "Воркер orders/outbox завис"
+              description: "Воркер orders/outbox не завершал успешный цикл более 120 секунд (в том числе после старта). Инструкция: docs/monitoring.md#workerstuck."
+
+  # WorkerStuck: холодный воркер, ни разу не завершивший цикл (срабатывает)
+  - interval: 1m
+    input_series:
+      - series: 'worker_start_timestamp_seconds{service="notifications", worker="consumer"}'
+        values: "0+0x10"
+      - series: 'worker_last_success_timestamp_seconds{service="notifications", worker="consumer"}'
+        values: "0+0x10"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WorkerStuck
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WorkerStuck
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: notifications
+              worker: consumer
+            exp_annotations:
+              summary: "Воркер notifications/consumer завис"
+              description: "Воркер notifications/consumer не завершал успешный цикл более 120 секунд (в том числе после старта). Инструкция: docs/monitoring.md#workerstuck."
+
+  - interval: 1m
+    input_series:
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="auth_error"}'
+        values: "0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              channel: sms
+            exp_annotations:
+              summary: "Окончательно неотправленные уведомления (sms)"
+              description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу sms (1). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."
+
+  - interval: 1m
+    input_series:
+      - series: 'notification_deliveries_failed_total{channel="email", reason="auth_error"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts: []

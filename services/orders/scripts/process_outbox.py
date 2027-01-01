@@ -15,6 +15,7 @@ from app.db import db
 from app.heartbeat import DEFAULT_HEARTBEAT_PATH, write_heartbeat
 from app.logging_config import configure_logging
 from app.metrics import (
+    init_worker_metrics,
     record_worker_cycle,
     refresh_outbox_metrics,
     resolve_worker_metrics_port,
@@ -56,6 +57,7 @@ def run_outbox_daemon(
     signal.signal(signal.SIGINT, _handle_stop)
 
     processor = OutboxProcessor(session_factory=db.session)
+    init_worker_metrics("orders", "outbox")
     metrics_server = start_worker_metrics_server(resolve_worker_metrics_port(9101))
 
     def _query_backlog(session: object) -> tuple[int, float]:

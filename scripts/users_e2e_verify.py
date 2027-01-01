@@ -16,14 +16,21 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 import os
+import subprocess
+import sys
 import time
 import uuid
+from pathlib import Path
 
 import httpx
+import pika
 import psycopg
 from e2e_common import (
     CATALOG_DSN,
+    RABBITMQ_MGMT_URL,
     USERS_API_URL,
     USERS_DSN,
     wait_for_http_ok,
@@ -662,7 +669,316 @@ def main() -> None:
             )
         print("    Commerce DB: users table is removed or zero shadow rows.")
 
+    verify_stage5_catalog_dlq_migration_and_replay([seller_password, admin_password])
     print("\n✅ SUCCESS: Full Commerce -> Users E2E workflow verified in Docker!")
+
+
+def _get_rabbitmq_queue_info(queue_name: str) -> dict:
+    resp = httpx.get(
+        f"{RABBITMQ_MGMT_URL}/api/queues/%2F/{queue_name}",
+        auth=("guest", "guest"),
+        timeout=5.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _wait_for_condition(description: str, predicate, timeout_seconds: float = 25.0):
+    deadline = time.monotonic() + timeout_seconds
+    last_err: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            res = predicate()
+            if res:
+                return res
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+        time.sleep(0.5)
+    suffix = f" (last error: {last_err})" if last_err else ""
+    raise AssertionError(f"Timeout waiting for: {description}{suffix}")
+
+
+def _get_seller_status(seller_id: int) -> str | None:
+    with psycopg.connect(CATALOG_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT status FROM seller_statuses WHERE seller_id = %s",
+            (seller_id,),
+        )
+        row = cur.fetchone()
+        return row[0] if row else None
+
+
+def _count_catalog_inbox_event(event_id: str) -> int:
+    with psycopg.connect(CATALOG_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM seller_inbox_events WHERE event_id = %s",
+            (event_id,),
+        )
+        return int(cur.fetchone()[0])
+
+
+def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) -> None:
+    print(
+        "==> Step 7 (Stage 5): Catalog DLX policy migration on existing volume, DLQ inspect/replay, idempotency, and log hygiene"
+    )
+    root_dir = Path(__file__).resolve().parent.parent
+    tool_path = str(root_dir / "scripts" / "dlq_tool.py")
+
+    assert _get_rabbitmq_queue_info("catalog.user_events.dlq").get("messages", 0) == 0
+
+    # Stop consumer, drop policy, and verify queue has no x-dead-letter-* arguments
+    _compose_cmd(COMPOSE_PROJECT, "stop", "catalog-user-consumer")
+    try:
+        del_resp = httpx.delete(
+            f"{RABBITMQ_MGMT_URL}/api/policies/%2F/catalog-user-events-dlx",
+            auth=("guest", "guest"),
+            timeout=5.0,
+        )
+        assert del_resp.status_code in (200, 204, 404), del_resp.text
+
+        queue_before = _get_rabbitmq_queue_info("catalog.user_events")
+        assert "x-dead-letter-exchange" not in (queue_before.get("arguments") or {})
+
+        seller_id = 800_000_000 + (uuid.uuid4().int % 100_000_000)
+        t1 = datetime.datetime.now(datetime.UTC)
+        t2 = t1 + datetime.timedelta(seconds=5)
+        valid_event_id = str(uuid.uuid4())
+        bad_event_id = str(uuid.uuid4())
+
+        params = pika.ConnectionParameters(
+            host="127.0.0.1",
+            port=55672,
+            credentials=pika.PlainCredentials("guest", "guest"),
+            connection_attempts=1,
+            socket_timeout=5.0,
+        )
+        conn = pika.BlockingConnection(params)
+        try:
+            ch = conn.channel()
+            ch.confirm_delivery()
+            ch.basic_publish(
+                exchange="users.events",
+                routing_key="user.blocked",
+                body=json.dumps(
+                    {
+                        "event_id": valid_event_id,
+                        "event_type": "user.blocked",
+                        "user_id": seller_id,
+                        "status": "blocked",
+                        "occurred_at": t1.isoformat(),
+                    }
+                ).encode("utf-8"),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    content_type="application/json",
+                    message_id=valid_event_id,
+                    type="user.blocked",
+                ),
+                mandatory=True,
+            )
+            ch.basic_publish(
+                exchange="users.events",
+                routing_key="user.unblocked",
+                body=json.dumps(
+                    {
+                        "event_id": bad_event_id,
+                        "event_type": "user.unblocked",
+                        "user_id": seller_id,
+                        "status": "active",
+                        # Missing occurred_at -> routed to catalog.user_events.dlq
+                    }
+                ).encode("utf-8"),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    content_type="application/json",
+                    message_id=bad_event_id,
+                    type="user.unblocked",
+                ),
+                mandatory=True,
+            )
+        finally:
+            conn.close()
+
+        # Restart RabbitMQ to confirm durable messages survive on the existing volume
+        _compose_cmd(COMPOSE_PROJECT, "restart", "rabbitmq")
+        _wait_for_condition(
+            "RabbitMQ management API ready after restart",
+            lambda: (
+                True
+                if httpx.get(
+                    f"{RABBITMQ_MGMT_URL}/api/overview",
+                    auth=("guest", "guest"),
+                    timeout=3.0,
+                ).status_code
+                == 200
+                else None
+            ),
+            timeout_seconds=45.0,
+        )
+    finally:
+        _compose_cmd(COMPOSE_PROJECT, "start", "catalog-user-consumer")
+
+    _wait_for_condition(
+        "catalog-user-events-dlx policy re-applied by consumer",
+        lambda: (
+            True
+            if httpx.get(
+                f"{RABBITMQ_MGMT_URL}/api/policies/%2F/catalog-user-events-dlx",
+                auth=("guest", "guest"),
+                timeout=3.0,
+            ).status_code
+            == 200
+            else None
+        ),
+        timeout_seconds=30.0,
+    )
+    queue_after = _get_rabbitmq_queue_info("catalog.user_events")
+    assert "x-dead-letter-exchange" not in (queue_after.get("arguments") or {})
+
+    # Valid message persisted across restart and applied; invalid landed in DLQ
+    _wait_for_condition(
+        "valid user.blocked event applied in catalog.seller_statuses",
+        lambda: _get_seller_status(seller_id) == "blocked",
+        timeout_seconds=25.0,
+    )
+    _wait_for_condition(
+        "invalid user.unblocked event dead-lettered into catalog.user_events.dlq",
+        lambda: (
+            True
+            if _get_rabbitmq_queue_info("catalog.user_events.dlq").get("messages", 0)
+            == 1
+            else None
+        ),
+        timeout_seconds=25.0,
+    )
+
+    # Read-only inspect keeps message in DLQ
+    inspect_res = subprocess.run(
+        [
+            sys.executable,
+            tool_path,
+            "--queue",
+            "catalog",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "55672",
+            "--limit",
+            "5",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert inspect_res.returncode == 0, (
+        f"dlq_tool catalog inspect failed (rc={inspect_res.returncode}): "
+        f"stdout={inspect_res.stdout!r} stderr={inspect_res.stderr!r}"
+    )
+    assert "remain in DLQ" in inspect_res.stdout
+    assert _get_rabbitmq_queue_info("catalog.user_events.dlq").get("messages", 0) == 1
+
+    # Replay with fixed occurred_at -> processed once
+    replay_res = subprocess.run(
+        [
+            sys.executable,
+            tool_path,
+            "--queue",
+            "catalog",
+            "--replay",
+            "--limit",
+            "1",
+            "--set",
+            f"occurred_at={t2.isoformat()}",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "55672",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert replay_res.returncode == 0, (
+        f"dlq_tool catalog replay failed (rc={replay_res.returncode}): "
+        f"stdout={replay_res.stdout!r} stderr={replay_res.stderr!r}"
+    )
+    assert "replayed=1" in replay_res.stdout
+
+    _wait_for_condition(
+        "catalog.user_events.dlq emptied and seller unblocked",
+        lambda: (
+            True
+            if _get_rabbitmq_queue_info("catalog.user_events.dlq").get("messages", 0)
+            == 0
+            and _get_seller_status(seller_id) == "active"
+            else None
+        ),
+        timeout_seconds=25.0,
+    )
+    assert _count_catalog_inbox_event(bad_event_id) == 1
+
+    # Duplicate replay with the same event_id must remain idempotent
+    conn = pika.BlockingConnection(
+        pika.ConnectionParameters(
+            host="127.0.0.1",
+            port=55672,
+            credentials=pika.PlainCredentials("guest", "guest"),
+            connection_attempts=1,
+            socket_timeout=5.0,
+        )
+    )
+    try:
+        ch = conn.channel()
+        ch.confirm_delivery()
+        ch.basic_publish(
+            exchange="",
+            routing_key="catalog.user_events",
+            body=json.dumps(
+                {
+                    "event_id": bad_event_id,
+                    "event_type": "user.unblocked",
+                    "user_id": seller_id,
+                    "status": "active",
+                    "occurred_at": t2.isoformat(),
+                }
+            ).encode("utf-8"),
+            properties=pika.BasicProperties(
+                delivery_mode=2,
+                content_type="application/json",
+                message_id=bad_event_id,
+                type="user.unblocked",
+            ),
+            mandatory=True,
+        )
+    finally:
+        conn.close()
+
+    _wait_for_condition(
+        "catalog.user_events drained after duplicate replay",
+        lambda: (
+            True
+            if _get_rabbitmq_queue_info("catalog.user_events").get("messages", 0) == 0
+            else None
+        ),
+        timeout_seconds=15.0,
+    )
+    time.sleep(0.5)
+    assert _count_catalog_inbox_event(bad_event_id) == 1
+
+    # Verify passwords do not appear in users / catalog-user-consumer logs
+    logs_res = _compose_cmd(
+        COMPOSE_PROJECT,
+        "logs",
+        "--no-color",
+        "users",
+        "catalog-user-consumer",
+        capture_output=True,
+    )
+    for pwd in secret_passwords:
+        assert pwd not in logs_res.stdout, "Secret password leaked in logs!"
+    print(
+        "    Catalog DLQ policy migration, persistence across RabbitMQ restart, replay idempotency, and log hygiene confirmed."
+    )
 
 
 if __name__ == "__main__":
