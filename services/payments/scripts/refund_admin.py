@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -27,6 +28,9 @@ from app.service import PaymentService
 from app.stripe_client import StripeClient
 
 configure_logging("payments", "refund_admin")
+for _handler in logging.getLogger().handlers:
+    if isinstance(_handler, logging.StreamHandler):
+        _handler.setStream(sys.stderr)
 
 
 def _default_actor() -> str:
