@@ -279,14 +279,15 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`GET /orders`** — список заказов текущего пользователя (`limit`, `offset`).
 - **`GET /orders/{order_id}`** — детали заказа (снимки товаров/цен/адреса, отправления и флаг `has_payment_discrepancy` / `payment_discrepancies`).
 - **`POST /orders/{order_id}/checkout-session`** — создание/возврат Stripe Checkout Session через `Payments`.
-- **`POST /orders/{order_id}/cancel`** — идемпотентная отмена заказа (запись отмены и отложенного освобождения резерва через outbox).
-- **`GET /seller/shipments`**, **`GET /seller/shipments/{shipment_id}`**, **`POST /seller/shipments/{shipment_id}/ship`** — работа продавца со своими отправлениями.
+- **`POST /orders/{order_id}/cancel`** — идемпотентная отмена заказа. Для неоплаченного `pending_payment` переводит заказ в `cancelled`, освобождает резерв и отправляет email `order.cancelled`. Для оплаченного `paid` заказа (если **ни одна** посылка не отправлена) переводит заказ в `refund_pending` и ставит `order.refund_requested` в outbox для полного возврата через Stripe; повторный вызов безопасен. Если хотя бы одна посылка уже отправлена → `409 ORDER_ALREADY_SHIPPED`.
+- **`POST /orders/{order_id}/shipments/{shipment_id}/deliver`** — подтверждение получения отправленной посылки покупателем или администратором (`200 OK`, повтор безопасен; неотправленная → `409 SHIPMENT_NOT_SHIPPED`, чужая → `404`). Когда доставлены все посылки, заказ переходит в `delivered` и отправляется email `order.delivered`.
+- **`GET /seller/shipments`**, **`GET /seller/shipments/{shipment_id}`**, **`POST /seller/shipments/{shipment_id}/ship`** — работа продавца со своими отправлениями (строгий порядок блокировки `Order → Shipment` исключает одновременную отмену и отправку).
 
 ### 5. Payments (`:8001`, публичный `POST /webhooks/stripe` доступен через Gateway)
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /webhooks/stripe`** — приём подписанных webhook-событий Stripe (`Stripe-Signature`).
-- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`).
+- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`**, **`POST /internal/payments/orders/{order_id}/refund`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`). Регистрируемый возврат выполняется асинхронно воркером `payments-outbox` с `idempotency_key` вне DB-транзакции; обрабатываются `refund.created`, `refund.updated`, `refund.failed` и `charge.refunded`.
 
 ---
 
@@ -331,8 +332,34 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 | `payment_processing` | `processing` | Webhook `checkout.session.async_payment_failed` (после срока) | **`expired`** | **`failed`** | **Восстанавливается** |
 | `pending_payment` | `open` | Webhook `checkout.session.expired` (после срока) | **`expired`** | **`expired`** | **Восстанавливается** |
 | `pending_payment` | `open` | `POST /orders/{id}/cancel` | **`cancelled`** | **`expired`** | **Восстанавливается** |
+| `paid` (`unshipped`) | `completed` | `POST /orders/{id}/cancel` | **`refund_pending`** | `completed` (`refund`: `pending` → `submitting`) | Резерв сохранён |
+| `refund_pending` | `completed` | Webhook `refund.updated` (`succeeded`) / `charge.refunded` / `payments-outbox` | **`refunded`** | `completed` (`refund`: **`succeeded`**) | **Восстанавливается (1 раз)** |
+| `refund_pending` | `completed` | Ошибка Stripe / `refund.failed` | `refund_pending` | `completed` (`refund`: `failed`, алерт `PaymentRefundFailure`) | Резерв сохранён (запись `refund_failed`) |
+| `paid` (`shipped` / `partially_shipped`) | `completed` | `POST /orders/{id}/cancel` | `paid` | `completed` | Резерв сохранён (**`409 ORDER_ALREADY_SHIPPED`**) |
+| `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (часть посылок) | `paid` (`partially_delivered`) | `completed` | Резерв сохранён |
+| `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (все посылки) | **`delivered`** (`delivered`) | `completed` | Резерв сохранён |
 | `payment_processing` | `processing` | `POST /orders/{id}/cancel` | `payment_processing` | `processing` | Резерв сохранён (**`409 ORDER_STATUS_CONFLICT`**) |
 | `cancelled` / `expired` | `open` / `processing` | Запоздалый платёж (`paid`) | `cancelled` / `expired` | `completed` | Не меняется (**записывается расхождение**) |
+
+#### Схема статусов
+
+- **`orders.status`**: `pending_payment` → `payment_processing` → `paid` → `delivered`; отмена до оплаты → `cancelled` (или `expired` по таймауту); отмена оплаченного без отправок → `refund_pending` → `refunded` (только после подтверждения Stripe).
+- **`orders.fulfillment_status`**: `unshipped` → `partially_shipped` → `shipped` → `partially_delivered` → `delivered`.
+- **`shipments.status`**: `unshipped` → `shipped` → `delivered`.
+- **`payment_refunds.status`**: `pending` → `submitting` → `pending_confirmation` → `succeeded` / `failed`.
+
+#### Уведомления (события жизненного цикла)
+
+| Событие | Каналы | Когда отправляется |
+|---|---|---|
+| `order.created` | **Email** (без SMS) | При создании заказа |
+| `order.paid` | **Email + SMS** | После подтверждения оплаты |
+| `shipment.shipped` | **Email + SMS** | При отправке посылки продавцом |
+| `order.delivered` | **Email** (без SMS) | Когда доставлены все посылки заказа |
+| `order.cancelled` | **Email** (без SMS) | При отмене неоплаченного заказа |
+| `order.refunded` | **Email** (без SMS) | После подтверждения полного возврата Stripe |
+
+> **Порядок выкатки:** сначала обновляйте `notifications` (чтобы консьюмер понимал новые события и не отправлял их в DLQ), затем `payments`, затем `orders`.
 
 ### Поток оплаты и уведомления
 
