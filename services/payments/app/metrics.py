@@ -128,11 +128,67 @@ class PrometheusMetricsMiddleware:
 
 def register_metrics(app: FastAPI, service_name: str) -> None:
     """Подключает middleware сбора HTTP-метрик и внутренний эндпоинт /metrics."""
+    init_refund_metrics()
     app.add_middleware(PrometheusMetricsMiddleware, service_name=service_name)
 
     @app.get("/metrics", include_in_schema=False)
     def metrics_endpoint() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+PAYMENT_REFUND_FAILURE_REASONS: tuple[str, ...] = (
+    "stripe_transient_error",
+    "stripe_permanent_error",
+    "timeout",
+    "stripe_refund_failed",
+    "config_error",
+    "max_retries_exhausted",
+)
+PAYMENT_REFUND_OUTCOMES: tuple[str, ...] = ("succeeded", "failed")
+
+PAYMENT_REFUND_FAILURES_TOTAL = Counter(
+    "payment_refund_failures_total",
+    "Total payment refund failures in Payments service",
+    ["reason"],
+)
+PAYMENT_REFUNDS_TOTAL = Counter(
+    "payment_refunds_total",
+    "Total finalized payment refunds",
+    ["status"],
+)
+
+
+def init_refund_metrics() -> None:
+    """Инициализирует нулём все комбинации label метрик возвратов, чтобы алерт видел первую ошибку."""
+    try:
+        for reason in PAYMENT_REFUND_FAILURE_REASONS:
+            PAYMENT_REFUND_FAILURES_TOTAL.labels(reason=reason)
+        for status in PAYMENT_REFUND_OUTCOMES:
+            PAYMENT_REFUNDS_TOTAL.labels(status=status)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to initialize refund metrics: %s", exc)
+
+
+def record_refund_failure(reason: str) -> None:
+    """Фиксирует ошибку или сбой при выполнении возврата Stripe."""
+    try:
+        normalized = (
+            reason
+            if reason in PAYMENT_REFUND_FAILURE_REASONS
+            else "stripe_transient_error"
+        )
+        PAYMENT_REFUND_FAILURES_TOTAL.labels(reason=normalized).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record refund failure metric: %s", exc)
+
+
+def record_refund_outcome(status: str) -> None:
+    """Фиксирует терминальный результат возврата (succeeded или failed)."""
+    try:
+        normalized = status if status in PAYMENT_REFUND_OUTCOMES else "failed"
+        PAYMENT_REFUNDS_TOTAL.labels(status=normalized).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record refund outcome metric: %s", exc)
 
 
 WORKER_CYCLES_TOTAL = Counter(
@@ -247,6 +303,7 @@ def init_worker_metrics(service: str, worker: str) -> None:
         ).set(0.0)
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="success")
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="error")
+        init_refund_metrics()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to initialize worker metrics: %s", exc)
 

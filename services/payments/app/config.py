@@ -62,7 +62,7 @@ class DatabaseSettings(_BaseServiceSettings):
 
 
 class WorkerSettings(DatabaseSettings):
-    """Настройки за payments-outbox worker (БД + RabbitMQ, без Stripe/API токен)."""
+    """Настройки за payments-outbox worker (БД + RabbitMQ + Stripe за обработка на refunds)."""
 
     rabbitmq_host: str = "localhost"
     rabbitmq_port: int = 5672
@@ -75,6 +75,13 @@ class WorkerSettings(DatabaseSettings):
     rabbitmq_dlq_queue: str = "commerce.payment_events.dlq"
     rabbitmq_dlq_routing_key: str = "commerce.payment_events.dead"
     rabbitmq_socket_timeout_seconds: float = 5.0
+
+    stripe_mode: Literal["test", "live"] = "test"
+    stripe_secret_key: str | None = None
+    stripe_api_base: str | None = None
+    stripe_timeout_seconds: float = 10.0
+    refund_max_retries: int = 5
+    refund_retry_delay_seconds: float = 5.0
 
     @field_validator("rabbitmq_user", "rabbitmq_password")
     @classmethod
@@ -105,6 +112,8 @@ class ApiSettings(DatabaseSettings):
     stripe_cancel_url: str = "http://localhost:8000/orders/{order_id}?payment=cancelled"
     stripe_timeout_seconds: float = 10.0
     stripe_idempotency_window_seconds: int = MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
+    refund_max_retries: int = 5
+    refund_retry_delay_seconds: float = 5.0
 
     @field_validator("internal_auth_token")
     @classmethod

@@ -14,6 +14,7 @@ from app.models import (
     PaymentDiscrepancy,
     PaymentOrderClosure,
     PaymentOutboxEvent,
+    PaymentRefund,
     StripeCheckoutSession,
     StripeProcessedEvent,
 )
@@ -351,6 +352,83 @@ class PaymentRepository:
     def record_discrepancy(self, discrepancy: PaymentDiscrepancy) -> PaymentDiscrepancy:
         self._session.add(discrepancy)
         return discrepancy
+
+    def add_refund(self, refund: PaymentRefund) -> PaymentRefund:
+        self._session.add(refund)
+        return refund
+
+    def get_refund_by_order_id_for_update(self, order_id: int) -> PaymentRefund | None:
+        stmt = (
+            select(PaymentRefund)
+            .where(PaymentRefund.order_id == order_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).first()
+
+    def get_refund_by_id_for_update(self, refund_id: int) -> PaymentRefund | None:
+        stmt = (
+            select(PaymentRefund)
+            .where(PaymentRefund.id == refund_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).first()
+
+    def get_refund_by_stripe_refund_id_for_update(
+        self, stripe_refund_id: str
+    ) -> PaymentRefund | None:
+        stmt = (
+            select(PaymentRefund)
+            .where(PaymentRefund.stripe_refund_id == stripe_refund_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).first()
+
+    def get_refund_by_payment_intent_for_update(
+        self, payment_intent_id: str
+    ) -> PaymentRefund | None:
+        stmt = (
+            select(PaymentRefund)
+            .where(PaymentRefund.stripe_payment_intent_id == payment_intent_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).first()
+
+    def list_due_refund_ids(
+        self,
+        now: datetime.datetime,
+        limit: int = 50,
+    ) -> Sequence[int]:
+        stmt = (
+            select(PaymentRefund.id)
+            .where(
+                PaymentRefund.status.in_(
+                    ["pending", "submitting", "pending_confirmation"]
+                ),
+                PaymentRefund.next_retry_at <= now,
+            )
+            .order_by(PaymentRefund.next_retry_at.asc(), PaymentRefund.id.asc())
+            .limit(limit)
+        )
+        return self._session.scalars(stmt).all()
+
+    def has_refund_discrepancy(
+        self,
+        *,
+        order_id: int,
+        reason: str,
+    ) -> bool:
+        stmt = select(
+            exists().where(
+                PaymentDiscrepancy.order_id == order_id,
+                PaymentDiscrepancy.source == "refund",
+                PaymentDiscrepancy.reason == reason,
+            )
+        )
+        return bool(self._session.scalar(stmt))
 
     def sync_sequences(self) -> None:
         """Синхронизира PostgreSQL sequence броячите след пренос на исторически данни."""

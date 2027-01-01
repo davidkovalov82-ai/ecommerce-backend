@@ -15,6 +15,8 @@ from app.schemas import (
     InternalCancelPaymentResponse,
     InternalCheckoutSessionRequest,
     InternalCheckoutSessionResponse,
+    InternalRefundRequest,
+    InternalRefundResponse,
 )
 from app.service import (
     AttemptTerminalError,
@@ -152,6 +154,35 @@ def cancel_order_payment(
             detail={
                 "code": "STRIPE_ERROR",
                 "message": "Failed to expire Stripe session",
+            },
+        )
+
+
+@internal_router.post(
+    "/orders/{order_id}/refund",
+    response_model=InternalRefundResponse,
+    status_code=status.HTTP_200_OK,
+)
+def request_order_refund(
+    order_id: int,
+    payload: InternalRefundRequest,
+    payment_service: PaymentServiceDep,
+) -> InternalRefundResponse:
+    """Регистрира пълно възстановяване за платена поръчка (изпълнява се асинхронно през outbox)."""
+    try:
+        return payment_service.request_refund(order_id, payload)
+    except InvalidPaymentAmount as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_REFUND_AMOUNT", "message": str(exc)},
+        )
+    except PaymentStateConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "ORDER_STATUS_CONFLICT",
+                "message": str(exc),
+                "current_status": exc.current_status,
             },
         )
 

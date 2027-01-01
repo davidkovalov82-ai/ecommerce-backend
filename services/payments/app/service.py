@@ -5,14 +5,18 @@ import logging
 import uuid
 from typing import Any, Literal
 
+import stripe
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.config import get_worker_settings, settings
+from app.logging_config import get_request_id
+from app.metrics import record_refund_failure, record_refund_outcome
 from app.models import (
     PaymentAttempt,
     PaymentDiscrepancy,
     PaymentOrderClosure,
+    PaymentRefund,
     StripeCheckoutSession,
     StripeProcessedEvent,
 )
@@ -24,6 +28,8 @@ from app.schemas import (
     InternalCancelPaymentResponse,
     InternalCheckoutSessionRequest,
     InternalCheckoutSessionResponse,
+    InternalRefundRequest,
+    InternalRefundResponse,
 )
 from app.stripe_client import StripeClient, StripeNotConfigured
 
@@ -61,10 +67,36 @@ class PaymentService:
         repository: PaymentRepository,
         session: Session,
         stripe_client: StripeClient | None = None,
+        refund_max_retries: int | None = None,
+        refund_retry_delay_seconds: float | None = None,
     ) -> None:
         self._repo = repository
         self._session = session
         self._stripe_client = stripe_client or StripeClient()
+        self._refund_max_retries = refund_max_retries
+        self._refund_retry_delay_seconds = refund_retry_delay_seconds
+
+    def _get_refund_policy(self) -> tuple[int, float]:
+        if (
+            self._refund_max_retries is not None
+            and self._refund_retry_delay_seconds is not None
+        ):
+            return self._refund_max_retries, self._refund_retry_delay_seconds
+        try:
+            cfg = get_worker_settings()
+        except Exception:  # noqa: BLE001
+            cfg = settings
+        max_retries = (
+            self._refund_max_retries
+            if self._refund_max_retries is not None
+            else int(getattr(cfg, "refund_max_retries", 5))
+        )
+        retry_delay = (
+            self._refund_retry_delay_seconds
+            if self._refund_retry_delay_seconds is not None
+            else float(getattr(cfg, "refund_retry_delay_seconds", 5.0))
+        )
+        return max_retries, retry_delay
 
     def _enqueue_outbox_event(
         self,
@@ -285,9 +317,12 @@ class PaymentService:
         session_rec: StripeCheckoutSession,
         retrieved_sid: str | None = None,
         stripe_event_id: str | None = None,
+        payment_intent_id: str | None = None,
     ) -> None:
         if session_rec.stripe_session_id is None and retrieved_sid:
             session_rec.stripe_session_id = retrieved_sid
+        if payment_intent_id and not session_rec.stripe_payment_intent_id:
+            session_rec.stripe_payment_intent_id = str(payment_intent_id)
         attempt.status = "succeeded"
         session_rec.status = "completed"
         self._repo.clear_transient_order_closure(attempt.order_id)
@@ -1053,6 +1088,9 @@ class PaymentService:
                 attempt=attempt_rec,
                 session_rec=session_rec,
                 retrieved_sid=stripe_session_id,
+                payment_intent_id=_read_session_field(
+                    stripe_session, "payment_intent", None
+                ),
             )
             self._session.commit()
             raise OrderAlreadyPaid("Payment completed before cancellation could finish")
@@ -1149,12 +1187,34 @@ class PaymentService:
             "checkout.session.async_payment_succeeded",
             "checkout.session.async_payment_failed",
             "checkout.session.expired",
+            "refund.created",
+            "refund.updated",
+            "refund.failed",
+            "charge.refunded",
         }
         if event_type not in supported_events:
             return self._record_ignored_stripe_event(
                 event_id=event_id,
                 event_type=event_type,
                 response_status="ignored",
+            )
+
+        if event_type in (
+            "refund.created",
+            "refund.updated",
+            "refund.failed",
+            "charge.refunded",
+        ):
+            raw_refund_obj = event.get("data", {}).get("object", {})
+            refund_data: dict[str, Any] = (
+                raw_refund_obj.to_dict()
+                if hasattr(raw_refund_obj, "to_dict")
+                else dict(raw_refund_obj)
+            )
+            return self._process_refund_webhook(
+                event_id=event_id,
+                event_type=event_type,
+                obj_data=refund_data,
             )
 
         raw_obj = event.get("data", {}).get("object", {})
@@ -1366,6 +1426,9 @@ class PaymentService:
                     session_rec=session_rec,
                     retrieved_sid=stripe_session_id,
                     stripe_event_id=event_id,
+                    payment_intent_id=_read_session_field(
+                        session_data, "payment_intent", None
+                    ),
                 )
                 return self._commit_processed_event(
                     event_id=event_id,
@@ -1706,6 +1769,9 @@ class PaymentService:
                     attempt=attempt_rec,
                     session_rec=session_rec,
                     retrieved_sid=stripe_session_id,
+                    payment_intent_id=_read_session_field(
+                        stripe_session, "payment_intent", None
+                    ),
                 )
                 self._session.commit()
                 return "paid"
@@ -1932,6 +1998,9 @@ class PaymentService:
                     attempt=attempt_rec,
                     session_rec=session_rec,
                     retrieved_sid=stripe_session_id,
+                    payment_intent_id=_read_session_field(
+                        stripe_session, "payment_intent", None
+                    ),
                 )
                 self._session.commit()
                 return "paid"
@@ -2042,10 +2111,628 @@ class PaymentService:
             self._session.rollback()
             raise
 
+    def _enqueue_refund_outbox_event(
+        self,
+        *,
+        refund: PaymentRefund,
+        event_type: str,
+        stripe_event_id: str | None = None,
+        failure_reason: str | None = None,
+        occurred_at: datetime.datetime | None = None,
+    ) -> None:
+        now = occurred_at or datetime.datetime.now(datetime.UTC)
+        payload: dict[str, Any] = {
+            "order_id": refund.order_id,
+            "payment_attempt_id": refund.payment_attempt_id,
+            "attempt_key": f"order_{refund.order_id}_refund_{refund.id}",
+            "stripe_session_id": None,
+            "stripe_event_id": stripe_event_id,
+            "stripe_refund_id": refund.stripe_refund_id,
+            "amount_minor": refund.amount_minor,
+            "currency": refund.currency.upper(),
+            "mode": refund.mode,
+        }
+        if failure_reason:
+            payload["failure_reason"] = failure_reason
+        self._repo.record_outbox_event_idempotent(
+            event_id=str(uuid.uuid4()),
+            payment_attempt_id=refund.payment_attempt_id,
+            order_id=refund.order_id,
+            event_type=event_type,
+            payload=payload,
+            occurred_at=now,
+            request_id=refund.request_id,
+        )
+
+    def _to_refund_response(self, refund: PaymentRefund) -> InternalRefundResponse:
+        return InternalRefundResponse(
+            refund_id=refund.id,
+            order_id=refund.order_id,
+            payment_attempt_id=refund.payment_attempt_id,
+            status=refund.status,
+            amount_minor=refund.amount_minor,
+            currency=refund.currency,
+            stripe_refund_id=refund.stripe_refund_id,
+        )
+
+    def request_refund(
+        self,
+        order_id: int,
+        payload: InternalRefundRequest,
+    ) -> InternalRefundResponse:
+        """Регистрира пълно възстановяване в БД (изпълнява се извън HTTP/DB транзакцията през outbox)."""
+        try:
+            self._repo.acquire_order_lock(order_id)
+            existing = self._repo.get_refund_by_order_id_for_update(order_id)
+            if existing is not None:
+                if (
+                    payload.amount_minor != existing.amount_minor
+                    or payload.currency.upper() != existing.currency.upper()
+                ):
+                    raise InvalidPaymentAmount(
+                        "Refund amount or currency does not match existing full refund"
+                    )
+                resp = self._to_refund_response(existing)
+                self._session.commit()
+                return resp
+
+            attempt = self._repo.get_succeeded_attempt_by_order_for_update(order_id)
+            if attempt is None:
+                raise PaymentStateConflict(
+                    current_status="not_paid",
+                    message=f"No succeeded payment found for order {order_id}",
+                )
+
+            if (
+                payload.amount_minor != attempt.amount_minor
+                or payload.currency.upper() != attempt.currency.upper()
+            ):
+                raise InvalidPaymentAmount(
+                    "Only full refunds matching the paid order amount are supported"
+                )
+
+            session_rec = self._repo.get_stripe_session_by_attempt_id_for_update(
+                attempt.id
+            )
+            now = datetime.datetime.now(datetime.UTC)
+            refund = PaymentRefund(
+                order_id=order_id,
+                payment_attempt_id=attempt.id,
+                idempotency_key=f"refund_order_{order_id}_attempt_{attempt.id}",
+                stripe_payment_intent_id=(
+                    session_rec.stripe_payment_intent_id if session_rec else None
+                ),
+                amount_minor=attempt.amount_minor,
+                currency=attempt.currency.upper(),
+                mode=attempt.mode,
+                status="pending",
+                retry_count=0,
+                next_retry_at=now,
+                request_id=get_request_id(),
+                created_at=now,
+                updated_at=now,
+            )
+            self._repo.add_refund(refund)
+            self._session.flush()
+            resp = self._to_refund_response(refund)
+            self._session.commit()
+            return resp
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def _finalize_refund_succeeded(
+        self,
+        refund: PaymentRefund,
+        *,
+        stripe_refund_id: str | None,
+        payment_intent_id: str | None,
+        stripe_event_id: str | None = None,
+        now: datetime.datetime | None = None,
+        late_after_failure: bool = False,
+    ) -> None:
+        ts = now or datetime.datetime.now(datetime.UTC)
+        if stripe_refund_id and not refund.stripe_refund_id:
+            refund.stripe_refund_id = stripe_refund_id
+        if payment_intent_id and not refund.stripe_payment_intent_id:
+            refund.stripe_payment_intent_id = payment_intent_id
+        if late_after_failure and not self._repo.has_refund_discrepancy(
+            order_id=refund.order_id,
+            reason="late_refund_succeeded_after_failure",
+        ):
+            self._record_discrepancy(
+                source="refund",
+                reason="late_refund_succeeded_after_failure",
+                order_id=refund.order_id,
+                payment_attempt_id=refund.payment_attempt_id,
+                stripe_event_id=stripe_event_id,
+                expected_amount_minor=refund.amount_minor,
+                actual_amount_minor=refund.amount_minor,
+                expected_currency=refund.currency,
+                actual_currency=refund.currency,
+                details={"stripe_refund_id": refund.stripe_refund_id},
+            )
+        refund.status = "succeeded"
+        refund.completed_at = ts
+        refund.updated_at = ts
+        refund.last_error = None
+        self._enqueue_refund_outbox_event(
+            refund=refund,
+            event_type="payment.refunded",
+            stripe_event_id=stripe_event_id,
+            occurred_at=ts,
+        )
+        record_refund_outcome("succeeded")
+
+    def _finalize_refund_failed(
+        self,
+        refund: PaymentRefund,
+        *,
+        reason: str,
+        error_message: str,
+        stripe_event_id: str | None = None,
+        now: datetime.datetime | None = None,
+    ) -> None:
+        ts = now or datetime.datetime.now(datetime.UTC)
+        refund.status = "failed"
+        refund.completed_at = ts
+        refund.updated_at = ts
+        refund.last_error = error_message[:1000]
+        if not self._repo.has_refund_discrepancy(
+            order_id=refund.order_id,
+            reason=reason,
+        ):
+            self._record_discrepancy(
+                source="refund",
+                reason=reason,
+                order_id=refund.order_id,
+                payment_attempt_id=refund.payment_attempt_id,
+                stripe_event_id=stripe_event_id,
+                expected_amount_minor=refund.amount_minor,
+                expected_currency=refund.currency,
+                details={
+                    "stripe_refund_id": refund.stripe_refund_id,
+                    "error": error_message[:300],
+                },
+            )
+        self._enqueue_refund_outbox_event(
+            refund=refund,
+            event_type="payment.refund_failed",
+            stripe_event_id=stripe_event_id,
+            failure_reason=reason,
+            occurred_at=ts,
+        )
+        record_refund_outcome("failed")
+
+    def process_single_refund(
+        self,
+        refund_id: int,
+        *,
+        now: datetime.datetime | None = None,
+    ) -> str:
+        """Изпълнява един чакащ refund към Stripe извън DB транзакция с idempotency key."""
+        current_time = now or datetime.datetime.now(datetime.UTC)
+        max_retries, retry_delay = self._get_refund_policy()
+
+        # Фаза 1: Кратка транзакция за захват и снимка на параметрите
+        try:
+            peek = self._session.get(PaymentRefund, refund_id)
+            if peek is None:
+                self._session.commit()
+                return "skipped"
+            order_id = peek.order_id
+            self._repo.acquire_order_lock(order_id)
+            refund = self._repo.get_refund_by_id_for_update(refund_id)
+            if refund is None or refund.status in ("succeeded", "failed"):
+                self._session.commit()
+                return "skipped"
+            if refund.next_retry_at and _ensure_utc(refund.next_retry_at) > _ensure_utc(
+                current_time
+            ):
+                self._session.commit()
+                return "deferred"
+            if refund.status == "pending":
+                refund.status = "submitting"
+                refund.updated_at = current_time
+
+            session_rec = self._repo.get_stripe_session_by_attempt_id_for_update(
+                refund.payment_attempt_id
+            )
+            snapshot_order_id = refund.order_id
+            snapshot_attempt_id = refund.payment_attempt_id
+            snapshot_idempotency_key = refund.idempotency_key
+            snapshot_stripe_refund_id = refund.stripe_refund_id
+            snapshot_payment_intent_id = refund.stripe_payment_intent_id or (
+                session_rec.stripe_payment_intent_id if session_rec else None
+            )
+            snapshot_stripe_session_id = (
+                session_rec.stripe_session_id if session_rec else None
+            )
+            snapshot_amount_minor = refund.amount_minor
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+
+        # Фаза 2: Комуникация със Stripe извън DB транзакция
+        resolved_pi = snapshot_payment_intent_id
+        stripe_refund_obj: Any = None
+        failure_kind: str | None = None
+        failure_retryable = False
+        failure_msg = ""
+
+        try:
+            if snapshot_stripe_refund_id:
+                stripe_refund_obj = self._stripe_client.retrieve_refund(
+                    snapshot_stripe_refund_id
+                )
+            else:
+                if not resolved_pi and snapshot_stripe_session_id:
+                    cs = self._stripe_client.retrieve_checkout_session(
+                        snapshot_stripe_session_id
+                    )
+                    raw_pi = _read_session_field(cs, "payment_intent", None)
+                    if raw_pi:
+                        resolved_pi = str(raw_pi)
+                if not resolved_pi:
+                    raise stripe.InvalidRequestError(
+                        "Missing payment_intent for refund",
+                        param="payment_intent",
+                    )
+                stripe_refund_obj = self._stripe_client.create_refund(
+                    payment_intent=resolved_pi,
+                    amount=snapshot_amount_minor,
+                    idempotency_key=snapshot_idempotency_key,
+                    metadata={
+                        "order_id": str(snapshot_order_id),
+                        "payment_attempt_id": str(snapshot_attempt_id),
+                    },
+                )
+        except StripeNotConfigured as exc:
+            failure_kind = "config_error"
+            failure_retryable = False
+            failure_msg = str(exc)
+        except (stripe.APIConnectionError, TimeoutError, OSError) as exc:
+            failure_kind = "timeout"
+            failure_retryable = True
+            failure_msg = f"{type(exc).__name__}: {exc}"
+        except stripe.RateLimitError as exc:
+            failure_kind = "stripe_transient_error"
+            failure_retryable = True
+            failure_msg = f"{type(exc).__name__}: {exc}"
+        except (
+            stripe.InvalidRequestError,
+            stripe.CardError,
+            stripe.AuthenticationError,
+            stripe.PermissionError,
+        ) as exc:
+            failure_kind = "stripe_permanent_error"
+            failure_retryable = False
+            failure_msg = f"{type(exc).__name__}: {exc}"
+        except stripe.APIError as exc:
+            http_status = getattr(exc, "http_status", None)
+            if http_status is not None and 400 <= int(http_status) < 500:
+                failure_kind = "stripe_permanent_error"
+                failure_retryable = False
+            else:
+                failure_kind = "stripe_transient_error"
+                failure_retryable = True
+            failure_msg = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # noqa: BLE001
+            failure_kind = "stripe_transient_error"
+            failure_retryable = True
+            failure_msg = f"{type(exc).__name__}: {exc}"
+
+        # Фаза 3: Запис на резултата в кратка транзакция под advisory lock
+        done_time = now or datetime.datetime.now(datetime.UTC)
+        try:
+            self._repo.acquire_order_lock(order_id)
+            refund = self._repo.get_refund_by_id_for_update(refund_id)
+            if refund is None:
+                self._session.commit()
+                return "skipped"
+            if refund.status == "succeeded":
+                self._session.commit()
+                return "already_succeeded"
+            if refund.status == "failed":
+                self._session.commit()
+                return "already_failed"
+
+            if resolved_pi and not refund.stripe_payment_intent_id:
+                refund.stripe_payment_intent_id = resolved_pi
+
+            if failure_kind is not None:
+                record_refund_failure(failure_kind)
+                refund.last_error = failure_msg[:1000]
+                refund.updated_at = done_time
+                if failure_retryable:
+                    refund.retry_count += 1
+                    if refund.retry_count >= max_retries:
+                        record_refund_failure("max_retries_exhausted")
+                        self._finalize_refund_failed(
+                            refund,
+                            reason="max_retries_exhausted",
+                            error_message=failure_msg,
+                            now=done_time,
+                        )
+                        self._session.commit()
+                        return "failed"
+                    refund.status = "pending_confirmation"
+                    refund.next_retry_at = done_time + datetime.timedelta(
+                        seconds=retry_delay
+                    )
+                    self._session.commit()
+                    return "retry_scheduled"
+                self._finalize_refund_failed(
+                    refund,
+                    reason=failure_kind,
+                    error_message=failure_msg,
+                    now=done_time,
+                )
+                self._session.commit()
+                return "failed"
+
+            sr_id = _read_session_field(stripe_refund_obj, "id", None)
+            sr_status = str(
+                _read_session_field(stripe_refund_obj, "status", "") or ""
+            ).lower()
+            sr_pi = _read_session_field(stripe_refund_obj, "payment_intent", None)
+            if sr_id and not refund.stripe_refund_id:
+                refund.stripe_refund_id = str(sr_id)
+            if sr_pi and not refund.stripe_payment_intent_id:
+                refund.stripe_payment_intent_id = str(sr_pi)
+
+            if sr_status == "succeeded":
+                self._finalize_refund_succeeded(
+                    refund,
+                    stripe_refund_id=str(sr_id) if sr_id else None,
+                    payment_intent_id=str(sr_pi) if sr_pi else resolved_pi,
+                    now=done_time,
+                )
+                self._session.commit()
+                return "succeeded"
+
+            if sr_status in ("failed", "canceled"):
+                record_refund_failure("stripe_refund_failed")
+                fail_detail = (
+                    _read_session_field(stripe_refund_obj, "failure_reason", None)
+                    or sr_status
+                )
+                self._finalize_refund_failed(
+                    refund,
+                    reason="stripe_refund_failed",
+                    error_message=f"Stripe refund status={sr_status}: {fail_detail}",
+                    now=done_time,
+                )
+                self._session.commit()
+                return "failed"
+
+            # pending или неизвестен междинен статус -> изчакваме webhook или повторна проверка
+            refund.status = "pending_confirmation"
+            refund.updated_at = done_time
+            refund.next_retry_at = done_time + datetime.timedelta(seconds=retry_delay)
+            self._session.commit()
+            return "pending_confirmation"
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def process_pending_refunds(
+        self,
+        *,
+        limit: int = 50,
+        now: datetime.datetime | None = None,
+    ) -> dict[str, int]:
+        """Обработва партида чакащи и висящи refund заявки."""
+        current_time = now or datetime.datetime.now(datetime.UTC)
+        with (
+            self._session.begin_nested()
+            if self._session.in_transaction()
+            else (self._session.begin())
+        ):
+            due_ids = list(self._repo.list_due_refund_ids(current_time, limit=limit))
+        stats = {
+            "checked": len(due_ids),
+            "succeeded": 0,
+            "failed": 0,
+            "pending_confirmation": 0,
+            "retry_scheduled": 0,
+            "skipped": 0,
+            "deferred": 0,
+        }
+        for rid in due_ids:
+            try:
+                outcome = self.process_single_refund(rid, now=now)
+                if outcome in stats:
+                    stats[outcome] += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Unexpected error processing refund_id=%s error=%s",
+                    rid,
+                    type(exc).__name__,
+                )
+                stats["deferred"] += 1
+        return stats
+
+    def _process_refund_webhook(
+        self,
+        *,
+        event_id: str,
+        event_type: str,
+        obj_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        expected_livemode = settings.stripe_mode == "live"
+        if "livemode" in obj_data and obj_data["livemode"] != expected_livemode:
+            self._record_discrepancy(
+                source="refund",
+                reason="mode_mismatch",
+                stripe_event_id=event_id,
+                details={
+                    "expected_livemode": expected_livemode,
+                    "object_livemode": obj_data.get("livemode"),
+                },
+            )
+            return self._record_ignored_stripe_event(
+                event_id=event_id,
+                event_type=event_type,
+                response_status="ignored",
+                reason="mode_mismatch",
+            )
+
+        metadata = obj_data.get("metadata") or {}
+        order_id = _parse_optional_int(metadata.get("order_id"))
+        stripe_refund_id: str | None = None
+        payment_intent_id: str | None = None
+        if event_type == "charge.refunded":
+            raw_pi = obj_data.get("payment_intent")
+            payment_intent_id = str(raw_pi) if raw_pi else None
+        else:
+            raw_rid = obj_data.get("id")
+            stripe_refund_id = str(raw_rid) if raw_rid else None
+            raw_pi = obj_data.get("payment_intent")
+            payment_intent_id = str(raw_pi) if raw_pi else None
+
+        if order_id is None:
+            refund_peek: PaymentRefund | None = None
+            if stripe_refund_id:
+                refund_peek = self._repo.get_refund_by_stripe_refund_id_for_update(
+                    stripe_refund_id
+                )
+            if refund_peek is None and payment_intent_id:
+                refund_peek = self._repo.get_refund_by_payment_intent_for_update(
+                    payment_intent_id
+                )
+            if refund_peek is not None:
+                order_id = refund_peek.order_id
+            self._session.commit()
+
+        if order_id is None:
+            return self._record_ignored_stripe_event(
+                event_id=event_id,
+                event_type=event_type,
+                response_status="ignored",
+                reason="refund_not_found",
+            )
+
+        try:
+            self._repo.acquire_order_lock(order_id)
+            if self._repo.is_stripe_event_processed(event_id):
+                self._session.commit()
+                return {"status": "already_processed", "event_id": event_id}
+
+            refund = self._repo.get_refund_by_order_id_for_update(order_id)
+            if refund is None:
+                self._session.commit()
+                return self._record_ignored_stripe_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    response_status="ignored",
+                    reason="refund_not_found",
+                )
+
+            if refund.mode != settings.stripe_mode:
+                self._record_discrepancy(
+                    source="refund",
+                    reason="attempt_mode_mismatch",
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    stripe_event_id=event_id,
+                )
+                return self._record_ignored_stripe_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    response_status="mismatched",
+                    reason="attempt_mode_mismatch",
+                )
+
+            if refund.status == "succeeded":
+                return self._commit_processed_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    response_status="already_refunded",
+                )
+
+            is_succeeded = False
+            is_failed = False
+            fail_reason_text = ""
+            if event_type == "charge.refunded":
+                refunded_flag = bool(obj_data.get("refunded"))
+                amount_refunded = _parse_optional_int(obj_data.get("amount_refunded"))
+                if refunded_flag and (
+                    amount_refunded is not None
+                    and amount_refunded >= refund.amount_minor
+                ):
+                    is_succeeded = True
+            else:
+                obj_status = str(obj_data.get("status") or "").lower()
+                if event_type == "refund.failed" or obj_status in (
+                    "failed",
+                    "canceled",
+                ):
+                    is_failed = True
+                    fail_reason_text = str(
+                        obj_data.get("failure_reason") or obj_status or "failed"
+                    )
+                elif obj_status == "succeeded":
+                    is_succeeded = True
+
+            if is_succeeded:
+                was_failed = refund.status == "failed"
+                self._finalize_refund_succeeded(
+                    refund,
+                    stripe_refund_id=stripe_refund_id,
+                    payment_intent_id=payment_intent_id,
+                    stripe_event_id=event_id,
+                    late_after_failure=was_failed,
+                )
+                return self._commit_processed_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    response_status="refunded",
+                )
+
+            if is_failed and refund.status != "failed":
+                record_refund_failure("stripe_refund_failed")
+                if stripe_refund_id and not refund.stripe_refund_id:
+                    refund.stripe_refund_id = stripe_refund_id
+                self._finalize_refund_failed(
+                    refund,
+                    reason="stripe_refund_failed",
+                    error_message=f"Stripe webhook {event_type}: {fail_reason_text}",
+                    stripe_event_id=event_id,
+                )
+                return self._commit_processed_event(
+                    event_id=event_id,
+                    event_type=event_type,
+                    order_id=order_id,
+                    payment_attempt_id=refund.payment_attempt_id,
+                    response_status="failed",
+                )
+
+            if stripe_refund_id and not refund.stripe_refund_id:
+                refund.stripe_refund_id = stripe_refund_id
+            return self._commit_processed_event(
+                event_id=event_id,
+                event_type=event_type,
+                order_id=order_id,
+                payment_attempt_id=refund.payment_attempt_id,
+                response_status="ignored",
+            )
+        except Exception:
+            self._session.rollback()
+            raise
+
     def reconcile_unresolved_payments(
         self, now: datetime.datetime | None = None
     ) -> dict[str, int]:
-        """Сверява всички незавършени платежни опити и прекъснати отмени в Payments."""
+        """Сверява всички незавършени платежни опити, прекъснати отмени и refund заявки в Payments."""
         current_time = now or datetime.datetime.now(datetime.UTC)
         interrupted_order_ids = self._repo.list_transient_order_closure_ids()
         attempt_ids = self._repo.list_unresolved_attempt_ids()
@@ -2078,6 +2765,14 @@ class PaymentService:
                     stats[res] += 1
             except Exception:  # noqa: BLE001
                 stats["deferred"] += 1
+
+        refund_stats = self.process_pending_refunds(now=current_time)
+        stats["checked"] += refund_stats["checked"]
+        stats["deferred"] += (
+            refund_stats["deferred"]
+            + refund_stats["pending_confirmation"]
+            + refund_stats["retry_scheduled"]
+        )
         return stats
 
 
