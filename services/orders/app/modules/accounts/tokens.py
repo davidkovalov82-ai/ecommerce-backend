@@ -1,13 +1,11 @@
-"""Генериране и верификация на JWT токени за Commerce.
+"""Верификация на JWT токени за Orders.
 
-След отделянето на микросервиса Users, Commerce приема само асиметрично
+След отделянето на микросервиса Users, Orders приема само асиметрично
 подписани RS256 токени, издадени от Users с issuer 'ecommerce-users'
 и audience 'ecommerce'.
 """
 
 import logging
-import os
-from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import jwt
@@ -26,43 +24,6 @@ class TokenData(NamedTuple):
     role: str
     email: str
     token_version: int
-
-
-def create_access_token(
-    user_id: int,
-    secret: str | None = None,
-    private_key: str | None = None,
-    algorithm: str = "RS256",
-    expire_minutes: int = 15,
-    token_version: int = 0,
-    role: str = "customer",
-    email: str = "",
-    issuer: str = "ecommerce-users",
-    audience: str = "ecommerce",
-) -> str:
-    """Генерира подписан JWT access-токен (за тестове и интеграция)."""
-    now = datetime.now(UTC)
-    payload = {
-        "sub": str(user_id),
-        "role": role,
-        "email": email,
-        "token_version": token_version,
-        "iss": issuer,
-        "aud": audience,
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=expire_minutes)).timestamp()),
-    }
-    key = private_key
-    if not key and secret and "BEGIN" in str(secret):
-        key = secret
-    if not key and secret and algorithm == "HS256":
-        return jwt.encode(payload, secret, algorithm="HS256")
-    if not key:
-        key = os.environ.get("JWT_PRIVATE_KEY", "")
-    if not key:
-        raise ValueError("RSA private key is required to sign RS256 token")
-
-    return jwt.encode(payload, key, algorithm="RS256")
 
 
 def decode_access_token(

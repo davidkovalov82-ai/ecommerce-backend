@@ -281,3 +281,80 @@ tests:
       - eval_time: 3m
         alertname: NotificationDeliveryPermanentFailure
         exp_alerts: []
+
+  # Предварительная инициализация нулём: самая первая ошибка (0 -> 1) срабатывает только для нужного канала
+  - interval: 1m
+    input_series:
+      - series: 'notification_deliveries_failed_total{channel="email", reason="auth_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="tls_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="permanent_smtp_error"}'
+        values: "0 1 1 1 1"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="invalid_recipient"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="config_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="invalid_input"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="permanent_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="email", reason="max_attempts_exhausted"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="auth_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="tls_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="permanent_smtp_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="invalid_recipient"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="config_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="invalid_input"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="permanent_error"}'
+        values: "0 0 0 0 0"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="max_attempts_exhausted"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              channel: email
+            exp_annotations:
+              summary: "Окончательно неотправленные уведомления (email)"
+              description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу email (1). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."
+
+  # Несколько причин по одному каналу суммируются
+  - interval: 1m
+    input_series:
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="invalid_recipient"}'
+        values: "0 1 1 1 1"
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="max_attempts_exhausted"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              channel: sms
+            exp_annotations:
+              summary: "Окончательно неотправленные уведомления (sms)"
+              description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу sms (2). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."
+
+  # Регрессионный контраст: без начального 0 серия, появившаяся сразу со значением 1, пропускается increase()
+  - interval: 1m
+    input_series:
+      - series: 'notification_deliveries_failed_total{channel="sms", reason="auth_error"}'
+        values: "_ 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NotificationDeliveryPermanentFailure
+        exp_alerts: []

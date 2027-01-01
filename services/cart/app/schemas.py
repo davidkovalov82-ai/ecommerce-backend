@@ -82,4 +82,5 @@ class ProductInternalDetails(BaseModel):
     currency: str
     stock: int
     active: bool
+    is_archived: bool = False
     seller_active: bool = True

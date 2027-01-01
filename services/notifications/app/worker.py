@@ -13,6 +13,8 @@ from app.config import settings
 from app.email_sender import EmailSender, EmailSenderProtocol
 from app.logging_config import request_id_context
 from app.metrics import (
+    NOTIFICATION_EXHAUSTED_REASON,
+    NOTIFICATION_NON_RETRYABLE_REASONS,
     record_delivery_permanent_failure,
     record_provider_auth_error,
     record_worker_cycle,
@@ -28,17 +30,7 @@ from app.sms_sender import (
 
 logger = logging.getLogger(__name__)
 
-_ALLOWED_FAILURE_REASONS = frozenset(
-    {
-        "auth_error",
-        "tls_error",
-        "permanent_smtp_error",
-        "invalid_recipient",
-        "config_error",
-        "invalid_input",
-        "permanent_error",
-    }
-)
+_ALLOWED_FAILURE_REASONS = frozenset(NOTIFICATION_NON_RETRYABLE_REASONS)
 
 _EMAIL_PATTERN = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 _PHONE_PATTERN = re.compile(r"\+?\d[\d\s\-()]{5,}\d")
@@ -216,7 +208,7 @@ class DeliveryWorker:
             for expired_channel, expired_count in expired_by_channel.items():
                 for _ in range(expired_count):
                     record_delivery_permanent_failure(
-                        expired_channel, "max_attempts_exhausted"
+                        expired_channel, NOTIFICATION_EXHAUSTED_REASON
                     )
 
             if not claimed_batch:
@@ -309,7 +301,7 @@ class DeliveryWorker:
                         else "permanent_error"
                     )
                 else:
-                    reason = "max_attempts_exhausted"
+                    reason = NOTIFICATION_EXHAUSTED_REASON
                 record_delivery_permanent_failure(task.channel, reason)
                 return "failed"
             return "stale"

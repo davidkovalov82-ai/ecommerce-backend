@@ -32,6 +32,26 @@ WORKER_LAST_SUCCESS_TIMESTAMP_SECONDS = Gauge(
     "Unix timestamp of last successful worker cycle",
     ["service", "worker"],
 )
+NOTIFICATION_CHANNELS: tuple[str, ...] = ("email", "sms")
+NOTIFICATION_NON_RETRYABLE_REASONS: tuple[str, ...] = (
+    "auth_error",
+    "tls_error",
+    "permanent_smtp_error",
+    "invalid_recipient",
+    "config_error",
+    "invalid_input",
+    "permanent_error",
+)
+NOTIFICATION_EXHAUSTED_REASON = "max_attempts_exhausted"
+NOTIFICATION_FAILURE_REASONS: tuple[str, ...] = (
+    *NOTIFICATION_NON_RETRYABLE_REASONS,
+    NOTIFICATION_EXHAUSTED_REASON,
+)
+NOTIFICATION_AUTH_PROVIDERS: tuple[tuple[str, str], ...] = (
+    ("email", "smtp"),
+    ("sms", "twilio"),
+)
+
 NOTIFICATION_DELIVERIES_FAILED_TOTAL = Counter(
     "notification_deliveries_failed_total",
     "Total permanently failed notification deliveries",
@@ -113,6 +133,28 @@ def stop_worker_metrics_server(server: ThreadingHTTPServer | None) -> None:
         logger.debug("Failed to stop worker metrics server cleanly: %s", exc)
 
 
+def init_delivery_failure_metrics() -> None:
+    """Инициализира нулём все комбинации label счётчиков ошибок доставки и авторизации.
+
+    Это необходимо, чтобы increase(...[15m]) фиксировал самую первую ошибку (переход 0 -> 1),
+    а не пропускал её из-за отсутствия серии до первого инкремента.
+    """
+    try:
+        for channel in NOTIFICATION_CHANNELS:
+            for reason in NOTIFICATION_FAILURE_REASONS:
+                NOTIFICATION_DELIVERIES_FAILED_TOTAL.labels(
+                    channel=channel,
+                    reason=reason,
+                )
+        for channel, provider in NOTIFICATION_AUTH_PROVIDERS:
+            NOTIFICATION_PROVIDER_AUTH_ERRORS_TOTAL.labels(
+                channel=channel,
+                provider=provider,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to initialize delivery failure metrics: %s", exc)
+
+
 def init_worker_metrics(service: str, worker: str) -> None:
     """Инициализирует стартовые метрики воркера, чтобы WorkerStuck видел зависание до первого цикла."""
     try:
@@ -124,6 +166,8 @@ def init_worker_metrics(service: str, worker: str) -> None:
         ).set(0.0)
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="success")
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="error")
+        if worker == "delivery-worker":
+            init_delivery_failure_metrics()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to initialize worker metrics: %s", exc)
 

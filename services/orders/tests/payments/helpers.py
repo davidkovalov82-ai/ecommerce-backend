@@ -4,9 +4,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.modules.accounts.tokens import create_access_token
 from app.modules.orders.models import Order, OrderItem
 from app.modules.orders.payment_contracts import ValidatedPaymentEvent
+from tests.auth_helpers import create_test_access_token
 from tests.mock_models import Product, User
 
 
@@ -24,7 +24,7 @@ def _create_user_and_token(
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)
-    token = create_access_token(user_id=user.id)
+    token = create_test_access_token(user_id=user.id)
     return user, token
 
 

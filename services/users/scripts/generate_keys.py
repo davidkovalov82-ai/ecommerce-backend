@@ -1,5 +1,6 @@
 """Генерира RSA 2048 двойка ключове (PEM формат) за асиметричен подпис на JWT токени."""
 
+import os
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -31,8 +32,17 @@ def generate_rsa_key_pair(
         .decode("utf-8")
     )
 
-    private_key_path.write_text(private_pem, encoding="utf-8")
+    fd = os.open(
+        private_key_path,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(private_pem)
+    os.chmod(private_key_path, 0o600)
+
     public_key_path.write_text(public_pem, encoding="utf-8")
+    os.chmod(public_key_path, 0o644)
 
     return private_pem, public_pem
 

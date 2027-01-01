@@ -77,6 +77,7 @@ class Product(MockBase):
     currency: str = "EUR"
     stock: int = 0
     active: bool = True
+    is_archived: bool = False
     seller_active: bool = True
 
     def __init__(
@@ -89,6 +90,7 @@ class Product(MockBase):
         currency: str = "EUR",
         stock: int = 0,
         active: bool = True,
+        is_archived: bool = False,
         seller_active: bool = True,
         **kwargs: Any,
     ) -> None:
@@ -100,6 +102,7 @@ class Product(MockBase):
         self.currency = currency
         self.stock = stock
         self.active = active
+        self.is_archived = is_archived
         self.seller_active = seller_active
         super().__init__(**kwargs)
 
