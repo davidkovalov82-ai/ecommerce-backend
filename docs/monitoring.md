@@ -192,6 +192,14 @@ Prometheus обнаруживает обе реплики автоматичес
   4. Учесть, что `charge.refunded` используется только как сигнал для запроса актуального состояния возврата из Stripe, а не как прямое подтверждение.
   5. При необходимости после устранения причины запустить безопасную сверку/повтор: `docker compose exec payments python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"`.
 
+### `PaymentRefundUnresolvedFailed`
+- **Условие:** `max by (service) (payment_refunds_unresolved_failed) > 0` в течение `1m` (`severity: critical`).
+- **Смысл:** число возвратов со статусом `failed` либо с расхождением `refund_failed_after_succeeded` без последующего успешного возврата (`completed_at > discrepancy.created_at`). В отличие от `PaymentRefundFailure` (окно `15m`), алерт **остаётся активным**, пока случай не будет явно разрешён.
+- **Что проверить:**
+  1. Выполнить `docker compose exec payments python scripts/refund_admin.py` для просмотра всех неразрешённых случаев и `superseded_stripe_refund_ids` в аудит-логе `payment_refund_audit_logs`.
+  2. После сверки в Stripe запустить `docker compose exec payments python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"`.
+  3. Убедиться, что после успешного завершения нового возврата метрика `payment_refunds_unresolved_failed` опустилась до `0` и алерт погас.
+
 ## Проверки
 
 Проверка конфигурации Prometheus, правил алертов, unit-тестов правил (`promtool test rules`) и Alertmanager:

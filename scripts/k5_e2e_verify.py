@@ -1997,6 +1997,57 @@ def verify_delivery_and_refunds(seller_token: str) -> None:
     )
     assert len(get_mailpit_messages(email3, subject_contains="Възстановена")) == 1
 
+    # Gauge payment_refunds_unresolved_failed >= 1 до разрешения, затем 0 после ручного повтора
+    def _unresolved_failed_gauge() -> float | None:
+        m_proc = compose_cmd(
+            "exec",
+            "-T",
+            "payments-outbox",
+            "python",
+            "-c",
+            (
+                "import urllib.request; "
+                "print(urllib.request.urlopen('http://127.0.0.1:9103/metrics', timeout=5).read().decode())"
+            ),
+            capture_output=True,
+        )
+        for line in m_proc.stdout.splitlines():
+            if line.startswith('payment_refunds_unresolved_failed{service="payments"}'):
+                return float(line.split()[-1])
+        return None
+
+    wait_until(
+        "Unresolved failed refund gauge >= 1.0 after refund.failed on succeeded",
+        lambda: (
+            True if (v := _unresolved_failed_gauge()) is not None and v >= 1.0 else None
+        ),
+    )
+    retry_proc = compose_cmd(
+        "exec",
+        "-T",
+        "payments",
+        "python",
+        "scripts/refund_admin.py",
+        "--retry",
+        "--order-id",
+        str(oid3),
+        "--actor",
+        "e2e-admin",
+        "--reason",
+        "resolve failed refund",
+        "--json",
+        capture_output=True,
+    )
+    retry_data = json.loads(retry_proc.stdout)
+    assert retry_data["created_new_refund"] is True
+    assert retry_data["status"] == "succeeded"
+    assert retry_data["stripe_refund_id"] != late_evt["data"]["object"]["id"]
+    wait_until(
+        "Unresolved failed refund gauge drops back to 0.0 after manual retry succeeds",
+        lambda: True if _unresolved_failed_gauge() == 0.0 else None,
+    )
+    assert len(get_mailpit_messages(email3, subject_contains="Възстановена")) == 1
+
     # 3c) charge.refunded при pending refund НЕ закрывает заказ до фактического succeeded в Stripe
     email3c = f"k5_chg_{uuid.uuid4().hex[:8]}@example.com"
     _, buyer3c = register_and_login(email3c)

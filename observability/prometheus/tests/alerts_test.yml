@@ -460,3 +460,36 @@ tests:
       - eval_time: 4m
         alertname: PaymentRefundStuck
         exp_alerts: []
+
+  # PaymentRefundUnresolvedFailed: горит дольше 15m, пока случай не решён, и гаснет после решения
+  - interval: 1m
+    input_series:
+      - series: 'payment_refunds_unresolved_failed{job="payments", service="payments"}'
+        values: "0+0x35"
+      - series: 'payment_refunds_unresolved_failed{job="payments-outbox", service="payments"}'
+        values: "0 1+0x29 0+0x5"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "Есть неразрешённые неудачные возвраты (payments)"
+              description: "В сервисе payments остаётся 1 неразрешённых неудачных возвратов (failed или refund_failed_after_succeeded без последующего успеха). Алерт активен до разрешения случая. Инструкция: docs/monitoring.md#paymentrefundunresolvedfailed."
+      - eval_time: 25m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "Есть неразрешённые неудачные возвраты (payments)"
+              description: "В сервисе payments остаётся 1 неразрешённых неудачных возвратов (failed или refund_failed_after_succeeded без последующего успеха). Алерт активен до разрешения случая. Инструкция: docs/monitoring.md#paymentrefundunresolvedfailed."
+      - eval_time: 32m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts: []
