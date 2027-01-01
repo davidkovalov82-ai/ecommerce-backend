@@ -358,3 +358,52 @@ tests:
       - eval_time: 3m
         alertname: NotificationDeliveryPermanentFailure
         exp_alerts: []
+
+  # PaymentRefundFailure: первая ошибка (0 -> 1) срабатывает с severity=critical
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{service="payments", reason="timeout"}'
+        values: "0 1 1 1 1"
+      - series: 'payment_refund_failures_total{service="payments", reason="stripe_permanent_error"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PaymentRefundFailure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: timeout
+            exp_annotations:
+              summary: "Ошибка возврата платежа (timeout)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине timeout (1). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+  # PaymentRefundFailure: отсутствие ошибок не вызывает алерт
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{service="payments", reason="stripe_refund_failed"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts: []
+
+  # PaymentRefundFailure: агрегирование ошибок из API (webhook) и outbox-воркера
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{job="payments", reason="stripe_refund_failed"}'
+        values: "0 1 1 1 1"
+      - series: 'payment_refund_failures_total{job="payments-outbox", reason="stripe_refund_failed"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: stripe_refund_failed
+            exp_annotations:
+              summary: "Ошибка возврата платежа (stripe_refund_failed)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине stripe_refund_failed (2). Инструкция: docs/monitoring.md#paymentrefundfailure."

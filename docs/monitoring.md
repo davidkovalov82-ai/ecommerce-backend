@@ -166,6 +166,17 @@ Prometheus обнаруживает обе реплики автоматичес
   4. При `invalid_recipient` / `permanent_smtp_error` убедиться, что адрес/номер клиента валиден, и не повторять отправку вслепую.
   5. При `max_attempts_exhausted` проверить доступность SMTP/Twilio и логи предыдущих попыток.
 
+### `PaymentRefundFailure`
+- **Условие:** `sum by (reason) (increase(payment_refund_failures_total[15m])) > 0` в течение `1m` (`severity: critical`).
+- **Причины (`reason`):** `timeout`, `stripe_transient_error`, `stripe_permanent_error`, `stripe_refund_failed`, `config_error`, `max_retries_exhausted`.
+- **Что проверить:**
+  1. Проверить записи в таблице `payment_refunds` БД `payments` (`status`, `retry_count`, `last_error`, `idempotency_key`, `stripe_refund_id`, `stripe_payment_intent_id`).
+  2. Проверить `payment_discrepancies` (`source = 'refund'`) в БД `payments` и `order_payment_discrepancies` (`reason IN ('refund_failed', 'unexpected_refund_on_order')`) в БД `orders`.
+  3. Проверить логи `payments` и `payments-outbox` (`{service="payments"} |= "refund"`) и состояние Stripe (по `stripe_refund_id` или `idempotency_key` `refund_order_<order_id>_attempt_<attempt_id>`). **Не запускайте повторный возврат с новым `idempotency_key`!**
+  4. При `timeout` / `stripe_transient_error`: воркер `payments-outbox` и скрипт `scripts/reconcile_payments.py` автоматически повторяют запрос со **старым** `idempotency_key` до подтверждения результата.
+  5. При `config_error` проверить `STRIPE_SECRET_KEY` / `STRIPE_MODE` в окружении `payments` и `payments-outbox`.
+  6. При `stripe_permanent_error` / `stripe_refund_failed` / `max_retries_exhausted`: заказ остаётся в `refund_pending` (остатки и статус не меняются до подтверждения возврата Stripe). После разбора в Stripe дождитесь webhook `refund.updated` (`succeeded`) либо выполните ручной возврат в Stripe Dashboard с последующей проверкой.
+
 ## Проверки
 
 Проверка конфигурации Prometheus, правил алертов, unit-тестов правил (`promtool test rules`) и Alertmanager:

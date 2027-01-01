@@ -86,3 +86,12 @@ groups:
         annotations:
           summary: "Окончательно неотправленные уведомления ({{ $labels.channel }})"
           description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу {{ $labels.channel }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."
+
+      - alert: PaymentRefundFailure
+        expr: sum by (reason) (increase(payment_refund_failures_total[15m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ошибка возврата платежа ({{ $labels.reason }})"
+          description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине {{ $labels.reason }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#paymentrefundfailure."
