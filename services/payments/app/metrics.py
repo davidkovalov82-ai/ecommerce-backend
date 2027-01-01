@@ -128,11 +128,128 @@ class PrometheusMetricsMiddleware:
 
 def register_metrics(app: FastAPI, service_name: str) -> None:
     """Подключает middleware сбора HTTP-метрик и внутренний эндпоинт /metrics."""
+    init_refund_metrics()
     app.add_middleware(PrometheusMetricsMiddleware, service_name=service_name)
 
     @app.get("/metrics", include_in_schema=False)
     def metrics_endpoint() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+PAYMENT_REFUND_FAILURE_REASONS: tuple[str, ...] = (
+    "stripe_transient_error",
+    "stripe_permanent_error",
+    "timeout",
+    "stripe_refund_failed",
+    "config_error",
+    "amount_mismatch",
+    "refund_failed_after_succeeded",
+)
+PAYMENT_REFUND_OUTCOMES: tuple[str, ...] = ("succeeded", "failed")
+
+PAYMENT_REFUND_FAILURES_TOTAL = Counter(
+    "payment_refund_failures_total",
+    "Total payment refund failures in Payments service",
+    ["reason"],
+)
+PAYMENT_REFUNDS_TOTAL = Counter(
+    "payment_refunds_total",
+    "Total finalized payment refunds",
+    ["status"],
+)
+PAYMENT_REFUNDS_INCOMPLETE = Gauge(
+    "payment_refunds_incomplete",
+    "Number of incomplete payment refunds",
+    ["service"],
+)
+PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS = Gauge(
+    "payment_refund_oldest_incomplete_age_seconds",
+    "Age in seconds of the oldest incomplete payment refund",
+    ["service"],
+)
+PAYMENT_REFUNDS_UNRESOLVED_FAILED = Gauge(
+    "payment_refunds_unresolved_failed",
+    "Number of unresolved failed payment refunds (failed or refund_failed_after_succeeded without subsequent success)",
+    ["service"],
+)
+
+
+def init_refund_metrics() -> None:
+    """Инициализирует нулём все комбинации label метрик возвратов, чтобы алерт видел первую ошибку."""
+    try:
+        for reason in PAYMENT_REFUND_FAILURE_REASONS:
+            PAYMENT_REFUND_FAILURES_TOTAL.labels(reason=reason)
+        for status in PAYMENT_REFUND_OUTCOMES:
+            PAYMENT_REFUNDS_TOTAL.labels(status=status)
+        PAYMENT_REFUNDS_INCOMPLETE.labels(service="payments").set(0.0)
+        PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS.labels(service="payments").set(0.0)
+        PAYMENT_REFUNDS_UNRESOLVED_FAILED.labels(service="payments").set(0.0)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to initialize refund metrics: %s", exc)
+
+
+def set_refund_backlog_metrics(
+    service: str,
+    incomplete_count: int,
+    oldest_age_seconds: float,
+    unresolved_failed_count: int = 0,
+) -> None:
+    """Обновляет gauges незавершённых и неразрешённых неудачных возвратов."""
+    try:
+        PAYMENT_REFUNDS_INCOMPLETE.labels(service=service).set(max(0, incomplete_count))
+        PAYMENT_REFUND_OLDEST_INCOMPLETE_AGE_SECONDS.labels(service=service).set(
+            max(0.0, oldest_age_seconds)
+        )
+        PAYMENT_REFUNDS_UNRESOLVED_FAILED.labels(service=service).set(
+            max(0, unresolved_failed_count)
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to set refund backlog metrics: %s", exc)
+
+
+def refresh_refund_backlog_metrics(
+    session_factory: Callable[[], Session],
+    service: str,
+    stats_query: Callable[[Session], tuple[int, float, int]],
+) -> None:
+    """Читает состояние возвратов из БД и обновляет gauges."""
+    try:
+        with session_factory() as session:
+            incomplete_count, oldest_age_seconds, unresolved_failed_count = stats_query(
+                session
+            )
+        set_refund_backlog_metrics(
+            service,
+            incomplete_count,
+            oldest_age_seconds,
+            unresolved_failed_count,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to refresh refund backlog metrics for %s: %s", service, exc
+        )
+
+
+def record_refund_failure(reason: str) -> None:
+    """Фиксирует ошибку или сбой при выполнении возврата Stripe."""
+    try:
+        normalized = (
+            reason
+            if reason in PAYMENT_REFUND_FAILURE_REASONS
+            else "stripe_transient_error"
+        )
+        PAYMENT_REFUND_FAILURES_TOTAL.labels(reason=normalized).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record refund failure metric: %s", exc)
+
+
+def record_refund_outcome(status: str) -> None:
+    """Фиксирует терминальный результат возврата (succeeded или failed)."""
+    try:
+        normalized = status if status in PAYMENT_REFUND_OUTCOMES else "failed"
+        PAYMENT_REFUNDS_TOTAL.labels(status=normalized).inc()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Failed to record refund outcome metric: %s", exc)
 
 
 WORKER_CYCLES_TOTAL = Counter(
@@ -247,6 +364,7 @@ def init_worker_metrics(service: str, worker: str) -> None:
         ).set(0.0)
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="success")
         WORKER_CYCLES_TOTAL.labels(service=service, worker=worker, status="error")
+        init_refund_metrics()
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to initialize worker metrics: %s", exc)
 

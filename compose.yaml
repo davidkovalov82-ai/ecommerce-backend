@@ -315,6 +315,8 @@ services:
       CART_INTERNAL_AUTH_TOKEN: ${CART_INTERNAL_AUTH_TOKEN:?Set CART_INTERNAL_AUTH_TOKEN in .env}
       CATALOG_BASE_URL: ${CATALOG_BASE_URL:-http://catalog:8003}
       CATALOG_INTERNAL_AUTH_TOKEN: ${CATALOG_INTERNAL_AUTH_TOKEN:?Set CATALOG_INTERNAL_AUTH_TOKEN in .env}
+      PAYMENTS_BASE_URL: ${PAYMENTS_BASE_URL:-http://payments:8001}
+      PAYMENTS_INTERNAL_AUTH_TOKEN: ${PAYMENTS_INTERNAL_AUTH_TOKEN:?Set PAYMENTS_INTERNAL_AUTH_TOKEN in .env}
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 1.0"
     healthcheck: *worker-healthcheck
 
@@ -377,6 +379,14 @@ services:
     environment:
       <<: [*payments-db-env, *rabbitmq-env]
       METRICS_PORT: "9103"
+      STRIPE_MODE: ${STRIPE_MODE:-test}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_API_BASE: ${STRIPE_API_BASE:-}
+      STRIPE_TIMEOUT_SECONDS: ${STRIPE_TIMEOUT_SECONDS:-10.0}
+      STRIPE_IDEMPOTENCY_WINDOW_SECONDS: ${STRIPE_IDEMPOTENCY_WINDOW_SECONDS:-82800}
+      REFUND_RETRY_DELAY_SECONDS: ${REFUND_RETRY_DELAY_SECONDS:-5.0}
+      REFUND_RETRY_MAX_DELAY_SECONDS: ${REFUND_RETRY_MAX_DELAY_SECONDS:-3600.0}
+      REFUND_RETRY_WINDOW_SECONDS: ${REFUND_RETRY_WINDOW_SECONDS:-259200}
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 1.0"
     healthcheck: *worker-healthcheck
 

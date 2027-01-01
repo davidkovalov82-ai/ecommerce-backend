@@ -358,3 +358,138 @@ tests:
       - eval_time: 3m
         alertname: NotificationDeliveryPermanentFailure
         exp_alerts: []
+
+  # PaymentRefundFailure: первая ошибка (0 -> 1) срабатывает с severity=critical
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{service="payments", reason="timeout"}'
+        values: "0 1 1 1 1"
+      - series: 'payment_refund_failures_total{service="payments", reason="stripe_permanent_error"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PaymentRefundFailure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: timeout
+            exp_annotations:
+              summary: "Ошибка возврата платежа (timeout)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине timeout (1). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+  # PaymentRefundFailure: отсутствие ошибок не вызывает алерт
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{service="payments", reason="stripe_refund_failed"}'
+        values: "0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts: []
+
+  # PaymentRefundFailure: агрегирование ошибок из API (webhook) и outbox-воркера
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{job="payments", reason="stripe_refund_failed"}'
+        values: "0 1 1 1 1"
+      - series: 'payment_refund_failures_total{job="payments-outbox", reason="stripe_refund_failed"}'
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: stripe_refund_failed
+            exp_annotations:
+              summary: "Ошибка возврата платежа (stripe_refund_failed)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине stripe_refund_failed (2). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+  # PaymentRefundFailure: refund_failed_after_succeeded и amount_mismatch (0 -> 1)
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_failures_total{service="payments", reason="refund_failed_after_succeeded"}'
+        values: "0 1 1 1 1"
+      - series: 'payment_refund_failures_total{service="payments", reason="amount_mismatch"}'
+        values: "0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentRefundFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: refund_failed_after_succeeded
+            exp_annotations:
+              summary: "Ошибка возврата платежа (refund_failed_after_succeeded)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине refund_failed_after_succeeded (1). Инструкция: docs/monitoring.md#paymentrefundfailure."
+          - exp_labels:
+              severity: critical
+              reason: amount_mismatch
+            exp_annotations:
+              summary: "Ошибка возврата платежа (amount_mismatch)"
+              description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине amount_mismatch (1). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+  # PaymentRefundStuck: срабатывает при возрасте незавершённого возврата > 3600s
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_oldest_incomplete_age_seconds{service="payments"}'
+        values: "1800 4200 4200 4200 4200"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PaymentRefundStuck
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: PaymentRefundStuck
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "Возврат платежа не завершён более 1 часа"
+              description: "Самый старый незавершённый возврат в сервисе payments ожидает 1h 10m 0s (порог 1 час). Инструкция: docs/monitoring.md#paymentrefundstuck."
+
+  # PaymentRefundStuck: не срабатывает при возрасте <= 3600s
+  - interval: 1m
+    input_series:
+      - series: 'payment_refund_oldest_incomplete_age_seconds{service="payments"}'
+        values: "0 1200 1800 3600 3600"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PaymentRefundStuck
+        exp_alerts: []
+
+  # PaymentRefundUnresolvedFailed: горит дольше 15m, пока случай не решён, и гаснет после решения
+  - interval: 1m
+    input_series:
+      - series: 'payment_refunds_unresolved_failed{job="payments", service="payments"}'
+        values: "0+0x35"
+      - series: 'payment_refunds_unresolved_failed{job="payments-outbox", service="payments"}'
+        values: "0 1+0x29 0+0x5"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "Есть неразрешённые неудачные возвраты (payments)"
+              description: "В сервисе payments остаётся 1 неразрешённых неудачных возвратов (failed или refund_failed_after_succeeded без последующего успеха). Алерт активен до разрешения случая. Инструкция: docs/monitoring.md#paymentrefundunresolvedfailed."
+      - eval_time: 25m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: payments
+            exp_annotations:
+              summary: "Есть неразрешённые неудачные возвраты (payments)"
+              description: "В сервисе payments остаётся 1 неразрешённых неудачных возвратов (failed или refund_failed_after_succeeded без последующего успеха). Алерт активен до разрешения случая. Инструкция: docs/monitoring.md#paymentrefundunresolvedfailed."
+      - eval_time: 32m
+        alertname: PaymentRefundUnresolvedFailed
+        exp_alerts: []

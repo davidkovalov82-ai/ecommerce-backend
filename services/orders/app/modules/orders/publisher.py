@@ -154,7 +154,14 @@ class RabbitMQEventPublisher:
                 "x-dead-letter-routing-key": self.dlq_routing_key,
             },
         )
-        for routing_key in ("order.paid", "shipment.shipped"):
+        for routing_key in (
+            "order.paid",
+            "shipment.shipped",
+            "order.created",
+            "order.cancelled",
+            "order.delivered",
+            "order.refunded",
+        ):
             channel.queue_bind(
                 queue=self.notifications_queue,
                 exchange=self.exchange,

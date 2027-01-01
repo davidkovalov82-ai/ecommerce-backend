@@ -112,6 +112,10 @@ class OutboxWorkerSettings(DatabaseSettings):
     catalog_internal_auth_token: str
     catalog_timeout_seconds: float = 5.0
 
+    payments_base_url: str = "http://localhost:8001"
+    payments_internal_auth_token: str | None = None
+    payments_timeout_seconds: float = 10.0
+
     @field_validator("rabbitmq_user", "rabbitmq_password")
     @classmethod
     def validate_rabbitmq_credentials(cls, v: str) -> str:

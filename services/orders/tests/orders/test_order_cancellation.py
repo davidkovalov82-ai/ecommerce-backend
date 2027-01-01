@@ -144,7 +144,7 @@ def test_cancel_order_restores_stock_for_deactivated_product(
 
 
 def test_cancel_paid_order_returns_409(db_session: Session) -> None:
-    """Критерий: Опит за отказ на платена поръчка връща 409 ORDER_ALREADY_PAID."""
+    """Оплаченный заказ без отправок -> refund_pending; после отправки -> 409 ORDER_ALREADY_SHIPPED."""
     user, token = _create_user_and_token(db_session)
     product = _create_product(db_session)
     order = _create_order(db_session, user.id, product, status="paid")
@@ -153,5 +153,5 @@ def test_cancel_paid_order_returns_409(db_session: Session) -> None:
         f"/orders/{order.id}/cancel",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "ORDER_ALREADY_PAID"
+    assert r.status_code == 200
+    assert r.json()["status"] == "refund_pending"

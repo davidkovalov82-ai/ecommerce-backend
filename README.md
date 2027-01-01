@@ -279,14 +279,21 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`GET /orders`** — список заказов текущего пользователя (`limit`, `offset`).
 - **`GET /orders/{order_id}`** — детали заказа (снимки товаров/цен/адреса, отправления и флаг `has_payment_discrepancy` / `payment_discrepancies`).
 - **`POST /orders/{order_id}/checkout-session`** — создание/возврат Stripe Checkout Session через `Payments`.
-- **`POST /orders/{order_id}/cancel`** — идемпотентная отмена заказа (запись отмены и отложенного освобождения резерва через outbox).
-- **`GET /seller/shipments`**, **`GET /seller/shipments/{shipment_id}`**, **`POST /seller/shipments/{shipment_id}/ship`** — работа продавца со своими отправлениями.
+- **`POST /orders/{order_id}/cancel`** — идемпотентная отмена заказа. Для неоплаченного `pending_payment` переводит заказ в `cancelled`, освобождает резерв и отправляет email `order.cancelled`. Для оплаченного `paid` заказа (если **ни одна** посылка не отправлена) переводит заказ в `refund_pending` и ставит `order.refund_requested` в outbox для полного возврата через Stripe; повторный вызов безопасен. Если хотя бы одна посылка уже отправлена → `409 ORDER_ALREADY_SHIPPED`.
+- **`POST /orders/{order_id}/shipments/{shipment_id}/deliver`** — подтверждение получения отправленной посылки покупателем или администратором (`200 OK`, повтор безопасен; неотправленная → `409 SHIPMENT_NOT_SHIPPED`, чужая → `404`). Когда доставлены все посылки, заказ переходит в `delivered` и отправляется email `order.delivered`.
+- **`GET /seller/shipments`**, **`GET /seller/shipments/{shipment_id}`**, **`POST /seller/shipments/{shipment_id}/ship`** — работа продавца со своими отправлениями (строгий порядок блокировки `Order → Shipment` исключает одновременную отмену и отправку).
 
 ### 5. Payments (`:8001`, публичный `POST /webhooks/stripe` доступен через Gateway)
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /webhooks/stripe`** — приём подписанных webhook-событий Stripe (`Stripe-Signature`).
-- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`).
+- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`**, **`POST /internal/payments/orders/{order_id}/refund`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`). Регистрируемый возврат выполняется асинхронно воркером `payments-outbox` с `idempotency_key` вне DB-транзакции:
+  - временные ошибки, таймауты и `config_error` повторяются с растущей паузой (до `1` часа) и случайным разбросом (`jitter`) минимум **3 суток**; счётчик попыток сам не переводит возврат в `failed`;
+  - перед поздним повтором (после окна `STRIPE_IDEMPOTENCY_WINDOW_SECONDS`, по умолчанию `23h`) проверяются уже существующие возвраты по `payment_intent`; ответ `charge_already_refunded` сверяется со Stripe без ошибки;
+  - статус `succeeded`/`refunded` ставится **только** если сумма успешных возвратов в Stripe равна полной сумме заказа и валюта совпадает (частичный ручной возврат фиксируется как расхождение);
+  - `charge.refunded` используется **только как сигнал** запросить актуальное состояние возврата из Stripe вне DB-транзакции;
+  - `refund.failed` после `succeeded` не игнорируется: записывает расхождение `refund_failed_after_succeeded`, поднимает критический алерт `PaymentRefundFailure` и показывается в `scripts/refund_admin.py` (товар повторно не списывается, повторное письмо не отправляется).
+- **`services/payments/scripts/refund_admin.py`** — команда администратора (по умолчанию только просмотр; `--retry --order-id <ID>` сначала сверяет Stripe и не создаёт второй возврат; каждое действие пишется в `payment_refund_audit_logs`).
 
 ---
 
@@ -331,8 +338,34 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 | `payment_processing` | `processing` | Webhook `checkout.session.async_payment_failed` (после срока) | **`expired`** | **`failed`** | **Восстанавливается** |
 | `pending_payment` | `open` | Webhook `checkout.session.expired` (после срока) | **`expired`** | **`expired`** | **Восстанавливается** |
 | `pending_payment` | `open` | `POST /orders/{id}/cancel` | **`cancelled`** | **`expired`** | **Восстанавливается** |
+| `paid` (`unshipped`) | `completed` | `POST /orders/{id}/cancel` | **`refund_pending`** | `completed` (`refund`: `pending` → `submitting`) | Резерв сохранён |
+| `refund_pending` | `completed` | Webhook `refund.updated` (`succeeded` на полную сумму и ту же валюту) / `payments-outbox` | **`refunded`** | `completed` (`refund`: **`succeeded`**) | **Восстанавливается (1 раз)** |
+| `refund_pending` | `completed` | Ошибка Stripe / `refund.failed` / частичный возврат / `charge.refunded` при pending | `refund_pending` | `completed` (алерт `PaymentRefundFailure` / `PaymentRefundStuck` >1ч) | Резерв сохранён |
+| `paid` (`shipped` / `partially_shipped`) | `completed` | `POST /orders/{id}/cancel` | `paid` | `completed` | Резерв сохранён (**`409 ORDER_ALREADY_SHIPPED`**) |
+| `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (часть посылок) | `paid` (`partially_delivered`) | `completed` | Резерв сохранён |
+| `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (все посылки) | **`delivered`** (`delivered`) | `completed` | Резерв сохранён |
 | `payment_processing` | `processing` | `POST /orders/{id}/cancel` | `payment_processing` | `processing` | Резерв сохранён (**`409 ORDER_STATUS_CONFLICT`**) |
 | `cancelled` / `expired` | `open` / `processing` | Запоздалый платёж (`paid`) | `cancelled` / `expired` | `completed` | Не меняется (**записывается расхождение**) |
+
+#### Схема статусов
+
+- **`orders.status`**: `pending_payment` → `payment_processing` → `paid` → `delivered`; отмена до оплаты → `cancelled` (или `expired` по таймауту); отмена оплаченного без отправок → `refund_pending` → `refunded` (только после подтверждения Stripe).
+- **`orders.fulfillment_status`**: `unshipped` → `partially_shipped` → `shipped` → `partially_delivered` → `delivered`.
+- **`shipments.status`**: `unshipped` → `shipped` → `delivered`.
+- **`payment_refunds.status`**: `pending` → `submitting` → `pending_confirmation` → `succeeded` / `failed`.
+
+#### Уведомления (события жизненного цикла)
+
+| Событие | Каналы | Когда отправляется |
+|---|---|---|
+| `order.created` | **Email** (без SMS) | При создании заказа |
+| `order.paid` | **Email + SMS** | После подтверждения оплаты |
+| `shipment.shipped` | **Email + SMS** | При отправке посылки продавцом |
+| `order.delivered` | **Email** (без SMS) | Когда доставлены все посылки заказа |
+| `order.cancelled` | **Email** (без SMS) | При отмене неоплаченного заказа |
+| `order.refunded` | **Email** (без SMS) | После подтверждения полного возврата Stripe |
+
+> **Порядок выкатки:** сначала обновляйте `notifications` (чтобы консьюмер понимал новые события и не отправлял их в DLQ), затем `payments`, затем `orders`.
 
 ### Поток оплаты и уведомления
 
@@ -350,17 +383,25 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 5. **`orders-outbox` → RabbitMQ → Notifications**: доставляет `order.paid` в `notifications.events`
 6. **Notifications**: отправляет **Email** (Mailpit) и **SMS** (адаптер)
 
-### Stripe CLI и периодическая сверка
+### Обязательные события Stripe Webhook, CLI и сверка
+
+В настройках Webhook Endpoint в Stripe Dashboard (и в `stripe listen`) **необходимо включить все 8 событий**:
+- **Checkout:** `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`
+- **Refunds:** `refund.created`, `refund.updated`, `refund.failed`, `charge.refunded`
 
 ```bash
 # Пересылка webhook-событий через Gateway (или напрямую в 8001 при compose.debug.yaml)
 stripe listen \
-  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired \
+  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,refund.created,refund.updated,refund.failed,charge.refunded \
   --forward-to http://localhost:8000/webhooks/stripe
 
 # Ручной запуск сверки просроченных резервов и потерянных вебхуков
 cd services/orders && uv run python scripts/reconcile_orders.py
 cd services/payments && uv run python scripts/reconcile_payments.py
+
+# Административная проверка и безопасный повтор возвратов (по умолчанию только просмотр)
+cd services/payments && uv run python scripts/refund_admin.py
+cd services/payments && uv run python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"
 ```
 
 Тестовые карты Stripe Sandbox:

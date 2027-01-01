@@ -123,9 +123,37 @@ def test_parse_rejects_pg_int_overflow_bool_version_and_unsupported_types() -> N
     with pytest.raises(InvalidPaymentContract):
         parse_and_validate_payment_event(json.dumps(env_bad_succ).encode("utf-8"))
 
+    # Новите събития за възстановяване се парсват коректно
+    for supported_refund_type in ("payment.refunded", "payment.refund_failed"):
+        env_refund = {
+            "event_id": str(uuid.uuid4()),
+            "event_type": supported_refund_type,
+            "event_version": 1,
+            "occurred_at": datetime.datetime.now(datetime.UTC).isoformat(),
+            "producer": "payments",
+            "data": {
+                "order_id": 1,
+                "payment_attempt_id": 101,
+                "attempt_key": "order_1_refund_1",
+                "stripe_refund_id": "re_test_123",
+                "amount_minor": 2500,
+                "currency": "EUR",
+                "mode": "test",
+                **(
+                    {"failure_reason": "stripe_permanent_error"}
+                    if supported_refund_type == "payment.refund_failed"
+                    else {}
+                ),
+            },
+        }
+        parsed_refund = parse_and_validate_payment_event(
+            json.dumps(env_refund).encode("utf-8")
+        )
+        assert parsed_refund.event_type == supported_refund_type
+
     # Неподдържан тип
     env_bad_type = make_payment_event_envelope(
-        event_type="payment.refunded",
+        event_type="payment.unknown_event",
         order_id=1,
     )
     with pytest.raises(UnsupportedPaymentEventType):

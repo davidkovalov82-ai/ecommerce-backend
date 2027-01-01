@@ -213,15 +213,21 @@ def create_order_and_pay_via_stripe_webhook(
     return order_id, total_minor
 
 
-def get_mailpit_messages(recipient_email: str) -> list[dict[str, Any]]:
+def get_mailpit_messages(
+    recipient_email: str,
+    subject_contains: str | None = None,
+) -> list[dict[str, Any]]:
     resp = httpx.get(f"{MAILPIT_API_URL}/api/v1/messages", timeout=3.0)
     resp.raise_for_status()
     messages = resp.json().get("messages", [])
-    return [
+    matched = [
         m
         for m in messages
         if any(to.get("Address") == recipient_email for to in m.get("To", []))
     ]
+    if subject_contains is not None:
+        matched = [m for m in matched if subject_contains in m.get("Subject", "")]
+    return matched
 
 
 def get_mailpit_detail(msg_id: str) -> dict[str, Any]:
@@ -365,7 +371,7 @@ def verify_scenario_1(seller_token: str) -> None:
             and rows[0]
         ),
     )
-    assert len(get_mailpit_messages(email)) == 0
+    assert len(get_mailpit_messages(email, subject_contains="платена")) == 0
     assert len(get_sms_sent_for_phone(phone)) == 0
 
     # Пускаме Notifications без второ плащане или webhook
@@ -373,11 +379,23 @@ def verify_scenario_1(seller_token: str) -> None:
 
     msgs = wait_until(
         "Scenario 1 Mailpit email delivered",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     detail = get_mailpit_detail(msgs[0]["ID"])
     assert f"#{order_id}" in detail["Subject"]
     assert "35.00" in detail["Text"]
+    wait_until(
+        "Scenario 1 order.created email delivered",
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="създадена")) == 1
+            else None
+        ),
+    )
 
     sms_list = wait_until(
         "Scenario 1 SMS delivered",
@@ -426,7 +444,7 @@ def verify_scenario_2(seller_token: str) -> None:
         ),
     )
     stable_event_id = row_pending["event_id"]
-    assert len(get_mailpit_messages(email)) == 0
+    assert len(get_mailpit_messages(email, subject_contains="платена")) == 0
 
     # Възстановяваме RabbitMQ
     compose_cmd("start", "rabbitmq")
@@ -443,7 +461,11 @@ def verify_scenario_2(seller_token: str) -> None:
 
     wait_until(
         "Scenario 2 Mailpit email delivered after broker recovery",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Scenario 2 SMS delivered after broker recovery",
@@ -548,7 +570,11 @@ consumer.consume_available(max_messages=10, idle_timeout_seconds=1.0)
     # След рестарта notifications приема redelivery от RabbitMQ и доставя точно веднъж
     wait_until(
         "Scenario 3 Mailpit email delivered once",
-        lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(email, subject_contains="платена")) == 1
+            else None
+        ),
     )
     wait_until(
         "Scenario 3 SMS delivered once",
@@ -576,7 +602,7 @@ consumer.consume_available(max_messages=10, idle_timeout_seconds=1.0)
 
         deliveries = wait_until("Scenario 3 exactly 2 sent delivery rows", _both_sent)
         assert [d.channel for d in deliveries] == ["email", "sms"]
-        assert len(get_mailpit_messages(email)) == 1
+        assert len(get_mailpit_messages(email, subject_contains="платена")) == 1
         assert len(get_sms_sent_for_phone(phone)) == 1
     finally:
         engine.dispose()
@@ -665,7 +691,12 @@ def verify_scenario_4(seller_token: str) -> None:
         )
         wait_until(
             "Scenario 4 Mailpit received email",
-            lambda: m if len(m := get_mailpit_messages(email)) == 1 else None,
+            lambda: (
+                m
+                if len(m := get_mailpit_messages(email, subject_contains="платена"))
+                == 1
+                else None
+            ),
         )
         # Потвърждаваме, че SMS mock е получил точно 1 SMS за цялото време
         assert len(get_sms_sent_for_phone(phone)) == 1
@@ -698,7 +729,12 @@ def verify_scenario_5() -> None:
     # Изчакваме първото писмо (за плащането)
     wait_until(
         "Scenario 5 order.paid email delivered",
-        lambda: m if len(m := get_mailpit_messages(buyer_email)) == 1 else None,
+        lambda: (
+            m
+            if len(m := get_mailpit_messages(buyer_email, subject_contains="платена"))
+            == 1
+            else None
+        ),
     )
 
     # Намираме пратките на Анна и Борис през API
@@ -729,13 +765,17 @@ def verify_scenario_5() -> None:
     )
     assert ship2.status_code == 200
 
-    # Очакваме общо 3 имейла: 1 order.paid + 2 shipment.shipped
+    # Очакваме общо 4 имейла: 1 order.created + 1 order.paid + 2 shipment.shipped (и само 3 SMS)
     all_msgs = wait_until(
-        "Scenario 5 all 3 emails delivered (paid + 2 shipments)",
-        lambda: m if len(m := get_mailpit_messages(buyer_email)) == 3 else None,
+        "Scenario 5 all 4 emails delivered (created + paid + 2 shipments)",
+        lambda: m if len(m := get_mailpit_messages(buyer_email)) == 4 else None,
     )
 
     details = [get_mailpit_detail(m["ID"]) for m in all_msgs]
+    created_email = next(
+        d for d in details if f"#{order_id} е създадена" in d["Subject"]
+    )
+    assert "100.00 EUR" in created_email["Text"]
     paid_email = next(
         d for d in details if f"платена поръчка #{order_id}" in d["Subject"]
     )
@@ -1195,17 +1235,21 @@ def _wait_delivery_status(
     order_id: int,
     channel: str,
     expected_status: str,
+    event_type: str | None = None,
 ) -> NotificationDelivery:
     def _check() -> NotificationDelivery | None:
         with notif_sf() as s:
-            row = s.execute(
+            stmt = (
                 select(NotificationDelivery)
                 .join(InboxEvent, NotificationDelivery.event_id == InboxEvent.event_id)
                 .where(
                     InboxEvent.order_id == order_id,
                     NotificationDelivery.channel == channel,
                 )
-            ).scalar_one_or_none()
+            )
+            if event_type is not None:
+                stmt = stmt.where(InboxEvent.event_type == event_type)
+            row = s.execute(stmt).scalar_one_or_none()
             if row is not None and row.status == expected_status:
                 return row
             return None
@@ -1557,7 +1601,11 @@ def verify_stage5_twilio_error_split_metrics_and_logs(seller_token: str) -> None
             assert row_400.attempt_count == 1
             assert "twilio_http_400" in (row_400.last_error or "")
             _wait_delivery_status(
-                notif_sf, order_id=order_400, channel="email", expected_status="sent"
+                notif_sf,
+                order_id=order_400,
+                channel="email",
+                expected_status="sent",
+                event_type="order.paid",
             )
 
             # 3) 401 auth error -> permanent failure on attempt 1, visible in metrics & ERROR logs
@@ -1577,7 +1625,11 @@ def verify_stage5_twilio_error_split_metrics_and_logs(seller_token: str) -> None
             assert row_401.attempt_count == 1
             assert "twilio_http_401" in (row_401.last_error or "")
             _wait_delivery_status(
-                notif_sf, order_id=order_401, channel="email", expected_status="sent"
+                notif_sf,
+                order_id=order_401,
+                channel="email",
+                expected_status="sent",
+                event_type="order.paid",
             )
         finally:
             httpx.post(

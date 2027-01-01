@@ -86,3 +86,30 @@ groups:
         annotations:
           summary: "Окончательно неотправленные уведомления ({{ $labels.channel }})"
           description: "За последние 15 минут зафиксированы окончательно неудачные доставки по каналу {{ $labels.channel }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#notificationdeliverypermanentfailure."
+
+      - alert: PaymentRefundFailure
+        expr: sum by (reason) (increase(payment_refund_failures_total[15m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Ошибка возврата платежа ({{ $labels.reason }})"
+          description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине {{ $labels.reason }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+      - alert: PaymentRefundStuck
+        expr: payment_refund_oldest_incomplete_age_seconds > 3600
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Возврат платежа не завершён более 1 часа"
+          description: "Самый старый незавершённый возврат в сервисе {{ $labels.service }} ожидает {{ $value | humanizeDuration }} (порог 1 час). Инструкция: docs/monitoring.md#paymentrefundstuck."
+
+      - alert: PaymentRefundUnresolvedFailed
+        expr: max by (service) (payment_refunds_unresolved_failed) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Есть неразрешённые неудачные возвраты ({{ $labels.service }})"
+          description: "В сервисе {{ $labels.service }} остаётся {{ $value }} неразрешённых неудачных возвратов (failed или refund_failed_after_succeeded без последующего успеха). Алерт активен до разрешения случая. Инструкция: docs/monitoring.md#paymentrefundunresolvedfailed."

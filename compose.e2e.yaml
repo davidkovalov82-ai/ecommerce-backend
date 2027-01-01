@@ -115,6 +115,7 @@ services:
     environment:
       STRIPE_API_BASE: http://stripe-mock:8081
       STRIPE_TIMEOUT_SECONDS: "2.0"
+      REFUND_RETRY_DELAY_SECONDS: "0.5"
     ports: !override
       - "127.0.0.1:58001:8001"
     healthcheck: *e2e-fast-api-hc
@@ -147,6 +148,12 @@ services:
     depends_on:
       payments:
         condition: service_healthy
+      stripe-mock:
+        condition: service_healthy
+    environment:
+      STRIPE_API_BASE: http://stripe-mock:8081
+      STRIPE_TIMEOUT_SECONDS: "2.0"
+      REFUND_RETRY_DELAY_SECONDS: "0.5"
     command: sh -c "python scripts/process_outbox.py --daemon --poll-interval 0.2"
     healthcheck: *e2e-fast-worker-hc
 

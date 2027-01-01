@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # По подразбиране Stripe съхранява idempotency ключовете 24 часа; пазим минимум 1 час запас.
 MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS = 23 * 3600
+DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS = 3600.0
+MIN_REFUND_RETRY_WINDOW_SECONDS = 3 * 86400
 
 
 class _BaseServiceSettings(BaseSettings):
@@ -62,7 +64,7 @@ class DatabaseSettings(_BaseServiceSettings):
 
 
 class WorkerSettings(DatabaseSettings):
-    """Настройки за payments-outbox worker (БД + RabbitMQ, без Stripe/API токен)."""
+    """Настройки за payments-outbox worker (БД + RabbitMQ + Stripe за обработка на refunds)."""
 
     rabbitmq_host: str = "localhost"
     rabbitmq_port: int = 5672
@@ -75,6 +77,44 @@ class WorkerSettings(DatabaseSettings):
     rabbitmq_dlq_queue: str = "commerce.payment_events.dlq"
     rabbitmq_dlq_routing_key: str = "commerce.payment_events.dead"
     rabbitmq_socket_timeout_seconds: float = 5.0
+
+    stripe_mode: Literal["test", "live"] = "test"
+    stripe_secret_key: str | None = None
+    stripe_api_base: str | None = None
+    stripe_timeout_seconds: float = 10.0
+    stripe_idempotency_window_seconds: int = MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
+    refund_retry_delay_seconds: float = 5.0
+    refund_retry_max_delay_seconds: float = DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS
+    refund_retry_window_seconds: int = MIN_REFUND_RETRY_WINDOW_SECONDS
+
+    @model_validator(mode="after")
+    def validate_worker_refund_policy(self) -> "WorkerSettings":
+        if self.stripe_timeout_seconds <= 0:
+            raise ValueError("STRIPE_TIMEOUT_SECONDS must be positive")
+        if self.stripe_idempotency_window_seconds <= 0:
+            raise ValueError("STRIPE_IDEMPOTENCY_WINDOW_SECONDS must be positive")
+        if (
+            self.stripe_idempotency_window_seconds
+            > MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
+        ):
+            raise ValueError(
+                f"STRIPE_IDEMPOTENCY_WINDOW_SECONDS must not exceed {MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS}s"
+            )
+        if self.refund_retry_delay_seconds <= 0:
+            raise ValueError("REFUND_RETRY_DELAY_SECONDS must be positive")
+        if (
+            self.refund_retry_max_delay_seconds < self.refund_retry_delay_seconds
+            or self.refund_retry_max_delay_seconds
+            > DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS
+        ):
+            raise ValueError(
+                "REFUND_RETRY_MAX_DELAY_SECONDS must be between REFUND_RETRY_DELAY_SECONDS and 3600s"
+            )
+        if self.refund_retry_window_seconds < MIN_REFUND_RETRY_WINDOW_SECONDS:
+            raise ValueError(
+                f"REFUND_RETRY_WINDOW_SECONDS must be at least {MIN_REFUND_RETRY_WINDOW_SECONDS}s (3 days)"
+            )
+        return self
 
     @field_validator("rabbitmq_user", "rabbitmq_password")
     @classmethod
@@ -105,6 +145,9 @@ class ApiSettings(DatabaseSettings):
     stripe_cancel_url: str = "http://localhost:8000/orders/{order_id}?payment=cancelled"
     stripe_timeout_seconds: float = 10.0
     stripe_idempotency_window_seconds: int = MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
+    refund_retry_delay_seconds: float = 5.0
+    refund_retry_max_delay_seconds: float = DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS
+    refund_retry_window_seconds: int = MIN_REFUND_RETRY_WINDOW_SECONDS
 
     @field_validator("internal_auth_token")
     @classmethod
@@ -126,6 +169,20 @@ class ApiSettings(DatabaseSettings):
         ):
             raise ValueError(
                 f"STRIPE_IDEMPOTENCY_WINDOW_SECONDS must not exceed {MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS}s (safety margin below Stripe 24h retention)"
+            )
+        if self.refund_retry_delay_seconds <= 0:
+            raise ValueError("REFUND_RETRY_DELAY_SECONDS must be positive")
+        if (
+            self.refund_retry_max_delay_seconds < self.refund_retry_delay_seconds
+            or self.refund_retry_max_delay_seconds
+            > DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS
+        ):
+            raise ValueError(
+                "REFUND_RETRY_MAX_DELAY_SECONDS must be between REFUND_RETRY_DELAY_SECONDS and 3600s"
+            )
+        if self.refund_retry_window_seconds < MIN_REFUND_RETRY_WINDOW_SECONDS:
+            raise ValueError(
+                f"REFUND_RETRY_WINDOW_SECONDS must be at least {MIN_REFUND_RETRY_WINDOW_SECONDS}s (3 days)"
             )
 
         if self.stripe_mode == "live":

@@ -21,6 +21,32 @@ SUPPORTED_EVENT_VERSION = 1
 PG_INT_MAX = 2**31 - 1
 PG_BIGINT_MAX = 2**63 - 1
 
+EMAIL_ONLY_EVENT_TYPES = frozenset(
+    {
+        "order.created",
+        "order.cancelled",
+        "order.delivered",
+        "order.refunded",
+    }
+)
+SUPPORTED_EVENT_TYPES = (
+    "order.paid",
+    "shipment.shipped",
+    "order.created",
+    "order.cancelled",
+    "order.delivered",
+    "order.refunded",
+)
+
+NotificationEventType = Literal[
+    "order.paid",
+    "shipment.shipped",
+    "order.created",
+    "order.cancelled",
+    "order.delivered",
+    "order.refunded",
+]
+
 
 class EventContractError(Exception):
     """Базова грешка при невалидно или неподдържано събитие (подлежи на DLQ).
@@ -83,6 +109,64 @@ class OrderPaidData(BaseModel):
         return _normalize_optional_contact(v)
 
 
+class OrderCreatedData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: Annotated[int, StrictInt()] = Field(gt=0, le=PG_BIGINT_MAX)
+    customer_email: EmailStr | None = None
+    total_minor: Annotated[int, StrictInt()] = Field(ge=0, le=PG_BIGINT_MAX)
+    currency: StrictStr = Field(min_length=3, max_length=3)
+    created_at: str | None = None
+
+    @field_validator("customer_email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, v: Any) -> Any:
+        return _normalize_optional_contact(v)
+
+
+class OrderCancelledData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: Annotated[int, StrictInt()] = Field(gt=0, le=PG_BIGINT_MAX)
+    customer_email: EmailStr | None = None
+    total_minor: Annotated[int, StrictInt()] = Field(ge=0, le=PG_BIGINT_MAX)
+    currency: StrictStr = Field(min_length=3, max_length=3)
+    reason: StrictStr | None = None
+
+    @field_validator("customer_email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, v: Any) -> Any:
+        return _normalize_optional_contact(v)
+
+
+class OrderDeliveredData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: Annotated[int, StrictInt()] = Field(gt=0, le=PG_BIGINT_MAX)
+    customer_email: EmailStr | None = None
+    delivered_at: str | None = None
+
+    @field_validator("customer_email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, v: Any) -> Any:
+        return _normalize_optional_contact(v)
+
+
+class OrderRefundedData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    order_id: Annotated[int, StrictInt()] = Field(gt=0, le=PG_BIGINT_MAX)
+    customer_email: EmailStr | None = None
+    amount_minor: Annotated[int, StrictInt()] = Field(ge=0, le=PG_BIGINT_MAX)
+    currency: StrictStr = Field(min_length=3, max_length=3)
+    refund_id: StrictStr | None = None
+
+    @field_validator("customer_email", mode="before")
+    @classmethod
+    def _empty_email_to_none(cls, v: Any) -> Any:
+        return _normalize_optional_contact(v)
+
+
 class ShipmentItemData(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -136,7 +220,7 @@ class ValidatedEvent:
     """Валидирано домейново събитие, готово за запис в Notifications БД."""
 
     event_id: str
-    event_type: Literal["order.paid", "shipment.shipped"]
+    event_type: NotificationEventType
     event_version: int
     occurred_at: datetime.datetime
     order_id: int
@@ -164,7 +248,6 @@ def parse_and_validate_event(raw_body: bytes) -> ValidatedEvent:
             parse_constant=_reject_json_constant,
         )
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        # ValueError обхваща и json.JSONDecodeError, и лимита за брой цифри (sys.get_int_max_str_digits)
         raise InvalidEventContract("invalid_json") from exc
 
     if not isinstance(raw_obj, dict):
@@ -172,7 +255,6 @@ def parse_and_validate_event(raw_body: bytes) -> ValidatedEvent:
 
     raw_event_version = raw_obj.get("event_version")
 
-    # Проверка на версията преди останалата валидация на payload (без логване на сурови стойности)
     if isinstance(raw_event_version, bool) or not isinstance(raw_event_version, int):
         raise InvalidEventContract("invalid_event_version_type")
     if raw_event_version != SUPPORTED_EVENT_VERSION:
@@ -250,6 +332,120 @@ def parse_and_validate_event(raw_body: bytes) -> ValidatedEvent:
             payload=normalized_payload,
             customer_email=normalized_payload["customer_email"],
             customer_phone=shipped_data.customer_phone,
+        )
+
+    if envelope.event_type == "order.created":
+        try:
+            created_data = OrderCreatedData.model_validate(envelope.data)
+        except ValidationError as exc:
+            raise InvalidEventContract(
+                f"invalid_order_created_payload:{_safe_error_field(exc)}"
+            ) from exc
+
+        normalized_payload = {
+            "order_id": created_data.order_id,
+            "customer_email": str(created_data.customer_email)
+            if created_data.customer_email
+            else None,
+            "total_minor": created_data.total_minor,
+            "currency": created_data.currency.upper(),
+            "created_at": created_data.created_at,
+        }
+        return ValidatedEvent(
+            event_id=envelope.event_id,
+            event_type="order.created",
+            event_version=envelope.event_version,
+            occurred_at=envelope.occurred_at,
+            order_id=created_data.order_id,
+            shipment_id=None,
+            payload=normalized_payload,
+            customer_email=normalized_payload["customer_email"],
+            customer_phone=None,
+        )
+
+    if envelope.event_type == "order.cancelled":
+        try:
+            cancelled_data = OrderCancelledData.model_validate(envelope.data)
+        except ValidationError as exc:
+            raise InvalidEventContract(
+                f"invalid_order_cancelled_payload:{_safe_error_field(exc)}"
+            ) from exc
+
+        normalized_payload = {
+            "order_id": cancelled_data.order_id,
+            "customer_email": str(cancelled_data.customer_email)
+            if cancelled_data.customer_email
+            else None,
+            "total_minor": cancelled_data.total_minor,
+            "currency": cancelled_data.currency.upper(),
+            "reason": cancelled_data.reason,
+        }
+        return ValidatedEvent(
+            event_id=envelope.event_id,
+            event_type="order.cancelled",
+            event_version=envelope.event_version,
+            occurred_at=envelope.occurred_at,
+            order_id=cancelled_data.order_id,
+            shipment_id=None,
+            payload=normalized_payload,
+            customer_email=normalized_payload["customer_email"],
+            customer_phone=None,
+        )
+
+    if envelope.event_type == "order.delivered":
+        try:
+            delivered_data = OrderDeliveredData.model_validate(envelope.data)
+        except ValidationError as exc:
+            raise InvalidEventContract(
+                f"invalid_order_delivered_payload:{_safe_error_field(exc)}"
+            ) from exc
+
+        normalized_payload = {
+            "order_id": delivered_data.order_id,
+            "customer_email": str(delivered_data.customer_email)
+            if delivered_data.customer_email
+            else None,
+            "delivered_at": delivered_data.delivered_at,
+        }
+        return ValidatedEvent(
+            event_id=envelope.event_id,
+            event_type="order.delivered",
+            event_version=envelope.event_version,
+            occurred_at=envelope.occurred_at,
+            order_id=delivered_data.order_id,
+            shipment_id=None,
+            payload=normalized_payload,
+            customer_email=normalized_payload["customer_email"],
+            customer_phone=None,
+        )
+
+    if envelope.event_type == "order.refunded":
+        try:
+            refunded_data = OrderRefundedData.model_validate(envelope.data)
+        except ValidationError as exc:
+            raise InvalidEventContract(
+                f"invalid_order_refunded_payload:{_safe_error_field(exc)}"
+            ) from exc
+
+        normalized_payload = {
+            "order_id": refunded_data.order_id,
+            "customer_email": str(refunded_data.customer_email)
+            if refunded_data.customer_email
+            else None,
+            "amount_minor": refunded_data.amount_minor,
+            "currency": refunded_data.currency.upper(),
+            "refund_id": refunded_data.refund_id,
+        }
+        return ValidatedEvent(
+            event_id=envelope.event_id,
+            event_type="order.refunded",
+            event_version=envelope.event_version,
+            occurred_at=envelope.occurred_at,
+            order_id=refunded_data.order_id,
+            shipment_id=None,
+            payload=normalized_payload,
+            customer_email=normalized_payload["customer_email"],
+            customer_phone=None,
         )
 
     raise UnsupportedEventType("unsupported_event_type")

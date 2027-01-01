@@ -8,12 +8,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.config import get_outbox_settings
 from app.logging_config import request_id_context
 from app.metrics import record_worker_event
 from app.modules.cart.client import CartClient
 from app.modules.cart.dependencies import resolve_cart_client
 from app.modules.catalog.client import CatalogClient
 from app.modules.catalog.dependencies import resolve_catalog_client
+from app.modules.orders.payments_client import HttpPaymentsClient, PaymentsClient
 from app.modules.orders.publisher import EventPublisher, RabbitMQEventPublisher
 from app.modules.orders.repository import OrderRepository
 
@@ -46,11 +48,29 @@ class OutboxProcessor:
         publisher: EventPublisher | None = None,
         cart_client: CartClient | None = None,
         catalog_client: CatalogClient | None = None,
+        payments_client: PaymentsClient | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._publisher = publisher or RabbitMQEventPublisher()
         self._cart_client = cart_client or resolve_cart_client()
         self._catalog_client = catalog_client or resolve_catalog_client()
+        self._payments_client = payments_client
+
+    def _resolve_payments_client(self) -> PaymentsClient:
+        if self._payments_client is not None:
+            return self._payments_client
+        from app.main import app
+        from app.modules.orders.dependencies import get_payments_client
+
+        override = app.dependency_overrides.get(get_payments_client)
+        if override is not None:
+            return override()
+        cfg = get_outbox_settings()
+        return HttpPaymentsClient(
+            base_url=cfg.payments_base_url,
+            internal_token=cfg.payments_internal_auth_token or "",
+            timeout_seconds=cfg.payments_timeout_seconds,
+        )
 
     def close(self) -> None:
         """Затваря връзката на издателя при спиране на процеса."""
@@ -219,6 +239,49 @@ class OutboxProcessor:
                     session.commit()
             logger.info(
                 "Released stock for outbox event event_id=%s order_id=%s",
+                event_id,
+                order_id,
+            )
+            return True
+
+        if event_type == "order.refund_requested":
+            try:
+                payments_client = self._resolve_payments_client()
+                payments_client.request_refund(
+                    order_id=int(payload["order_id"]),
+                    amount_minor=int(payload["amount_minor"]),
+                    currency=str(payload["currency"]),
+                    idempotency_key=payload.get("idempotency_key"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                safe_error = _sanitize_error_message(exc, payload)
+                logger.warning(
+                    "Failed to request refund for outbox event event_id=%s order_id=%s error=%s",
+                    event_id,
+                    order_id,
+                    safe_error,
+                )
+                with self._session_factory() as session:
+                    repo = OrderRepository(session)
+                    event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                    if event and event.status == "pending":
+                        event.retry_count += 1
+                        event.last_error = safe_error
+                        session.commit()
+                return False
+
+            now = datetime.datetime.now(datetime.UTC)
+            with self._session_factory() as session:
+                repo = OrderRepository(session)
+                event = repo.get_outbox_event_by_id_for_update(outbox_id)
+                if event and event.status == "pending":
+                    event.status = "published"
+                    event.published_at = now
+                    event.processed_at = now
+                    event.last_error = None
+                    session.commit()
+            logger.info(
+                "Requested refund for outbox event event_id=%s order_id=%s",
                 event_id,
                 order_id,
             )

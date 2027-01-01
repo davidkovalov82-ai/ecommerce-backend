@@ -136,6 +136,8 @@ class RabbitMQPaymentEventConsumer:
             "payment.failed",
             "payment.expired",
             "payment.cancelled",
+            "payment.refunded",
+            "payment.refund_failed",
         ):
             channel.queue_bind(
                 queue=self.events_queue,

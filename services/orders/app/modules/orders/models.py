@@ -31,11 +31,11 @@ class Order(Base):
             name="uq_orders_user_id_idempotency_key",
         ),
         CheckConstraint(
-            "status IN ('pending_payment', 'payment_processing', 'paid', 'cancelled', 'expired')",
+            "status IN ('pending_payment', 'payment_processing', 'paid', 'refund_pending', 'refunded', 'delivered', 'cancelled', 'expired')",
             name="ck_orders_status_valid",
         ),
         CheckConstraint(
-            "fulfillment_status IN ('unshipped', 'partially_shipped', 'shipped')",
+            "fulfillment_status IN ('unshipped', 'partially_shipped', 'shipped', 'partially_delivered', 'delivered')",
             name="ck_orders_fulfillment_status_valid",
         ),
         CheckConstraint("currency = 'EUR'", name="ck_orders_currency_eur"),
@@ -249,7 +249,7 @@ class Shipment(Base):
             name="uq_shipments_order_id_seller_id",
         ),
         CheckConstraint(
-            "status IN ('unshipped', 'shipped')",
+            "status IN ('unshipped', 'shipped', 'delivered')",
             name="ck_shipments_status_valid",
         ),
         Index("ix_shipments_seller_id_created", "seller_id", "created_at"),
@@ -277,6 +277,10 @@ class Shipment(Base):
         server_default="unshipped",
     )
     shipped_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    delivered_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

@@ -10,7 +10,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.contracts import ValidatedEvent
+from app.contracts import EMAIL_ONLY_EVENT_TYPES, ValidatedEvent
 from app.logging_config import get_request_id
 from app.models import InboxEvent, NotificationDelivery
 
@@ -117,35 +117,38 @@ class NotificationRepository:
                 }
             )
 
-        if event.customer_phone:
-            rows_to_insert.append(
-                {
-                    "event_id": event.event_id,
-                    "channel": "sms",
-                    "status": "pending",
-                    "attempt_count": 0,
-                    "max_attempts": sms_max_attempts,
-                    "next_retry_at": current_time,
-                    "last_error": None,
-                    "created_at": current_time,
-                    "updated_at": current_time,
-                }
-            )
+        if event.event_type not in EMAIL_ONLY_EVENT_TYPES:
+            if event.customer_phone:
+                rows_to_insert.append(
+                    {
+                        "event_id": event.event_id,
+                        "channel": "sms",
+                        "status": "pending",
+                        "attempt_count": 0,
+                        "max_attempts": sms_max_attempts,
+                        "next_retry_at": current_time,
+                        "last_error": None,
+                        "created_at": current_time,
+                        "updated_at": current_time,
+                    }
+                )
+            else:
+                skipped_channels["sms"] = "missing_customer_phone"
+                rows_to_insert.append(
+                    {
+                        "event_id": event.event_id,
+                        "channel": "sms",
+                        "status": "skipped",
+                        "attempt_count": 0,
+                        "max_attempts": 1,
+                        "next_retry_at": current_time,
+                        "last_error": "missing_customer_phone",
+                        "created_at": current_time,
+                        "updated_at": current_time,
+                    }
+                )
         else:
-            skipped_channels["sms"] = "missing_customer_phone"
-            rows_to_insert.append(
-                {
-                    "event_id": event.event_id,
-                    "channel": "sms",
-                    "status": "skipped",
-                    "attempt_count": 0,
-                    "max_attempts": 1,
-                    "next_retry_at": current_time,
-                    "last_error": "missing_customer_phone",
-                    "created_at": current_time,
-                    "updated_at": current_time,
-                }
-            )
+            skipped_channels["sms"] = "channel_disabled_for_event_type"
 
         delivery_stmt = (
             pg_insert(NotificationDelivery)

@@ -422,6 +422,29 @@ class OrderRepository:
         )
         return self._session.scalars(stmt).all()
 
+    def list_shipments_by_order_id_for_update(
+        self, order_id: int
+    ) -> Sequence[Shipment]:
+        """Извлича и заключва всички пратки към поръчка, сортирани по ID възходящо."""
+        stmt = (
+            select(Shipment)
+            .where(Shipment.order_id == order_id)
+            .order_by(Shipment.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).all()
+
+    def get_shipment_order_id(self, shipment_id: int) -> tuple[int, int] | None:
+        """Връща (order_id, seller_id) без заключване, за да се заключи Order преди Shipment."""
+        stmt = select(Shipment.order_id, Shipment.seller_id).where(
+            Shipment.id == shipment_id
+        )
+        row = self._session.execute(stmt).first()
+        if row is None:
+            return None
+        return int(row[0]), int(row[1])
+
     def list_shipments_by_seller(
         self,
         seller_id: int,

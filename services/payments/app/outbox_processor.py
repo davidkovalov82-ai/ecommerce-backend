@@ -7,10 +7,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.config import get_worker_settings
 from app.logging_config import request_id_context
 from app.metrics import record_worker_event
 from app.publisher import EventPublisher, RabbitMQEventPublisher
 from app.repository import PaymentRepository
+from app.service import PaymentService
+from app.stripe_client import StripeClient
 
 logger = logging.getLogger(__name__)
 
@@ -22,14 +25,48 @@ class OutboxProcessor:
         self,
         session_factory: Callable[[], Session],
         publisher: EventPublisher | None = None,
+        stripe_client: StripeClient | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._publisher = publisher or RabbitMQEventPublisher()
+        self._stripe_client = stripe_client
+
+    def _resolve_stripe_client(self) -> StripeClient:
+        if self._stripe_client is not None:
+            return self._stripe_client
+        cfg = get_worker_settings()
+        return StripeClient(
+            api_key=cfg.stripe_secret_key,
+            api_base=cfg.stripe_api_base,
+            timeout_seconds=cfg.stripe_timeout_seconds,
+            mode=cfg.stripe_mode,
+        )
+
+    def _process_pending_refunds(self, limit: int = 50) -> None:
+        try:
+            with self._session_factory() as session:
+                cfg = get_worker_settings()
+                service = PaymentService(
+                    repository=PaymentRepository(session),
+                    session=session,
+                    stripe_client=self._resolve_stripe_client(),
+                    refund_retry_delay_seconds=cfg.refund_retry_delay_seconds,
+                    refund_retry_max_delay_seconds=cfg.refund_retry_max_delay_seconds,
+                    refund_retry_window_seconds=cfg.refund_retry_window_seconds,
+                    stripe_idempotency_window_seconds=cfg.stripe_idempotency_window_seconds,
+                )
+                service.process_pending_refunds(limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Pending refunds cycle failed error=%s",
+                f"{type(exc).__name__}: {exc}"[:300],
+            )
 
     def close(self) -> None:
         self._publisher.close()
 
     def process_pending_events(self, limit: int = 50) -> dict[str, int]:
+        self._process_pending_refunds(limit=limit)
         events_data: list[
             tuple[
                 int,

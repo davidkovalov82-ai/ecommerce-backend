@@ -20,6 +20,7 @@ class StripeClient:
         *,
         api_base: str | None = None,
         timeout_seconds: float | None = None,
+        mode: str | None = None,
     ) -> None:
         self.api_key = api_key if api_key is not None else settings.stripe_secret_key
         self.api_base = api_base if api_base is not None else settings.stripe_api_base
@@ -28,12 +29,13 @@ class StripeClient:
             if timeout_seconds is not None
             else settings.stripe_timeout_seconds
         )
+        self.mode = mode if mode is not None else settings.stripe_mode
 
     def _build_sdk_client(self) -> stripe.StripeClient:
         if not self.api_key:
             raise StripeNotConfigured("STRIPE_SECRET_KEY не е конфигуриран")
         base_addresses: dict[str, str] | None = None
-        if self.api_base and settings.stripe_mode == "test":
+        if self.api_base and self.mode == "test":
             base_addresses = {"api": self.api_base.rstrip("/")}
         http_client = stripe.RequestsClient(timeout=self.timeout_seconds)
         return stripe.StripeClient(
@@ -74,6 +76,47 @@ class StripeClient:
         """Прекратява активна Stripe Checkout сесия."""
         client = self._build_sdk_client()
         return client.v1.checkout.sessions.expire(session_id)
+
+    def create_refund(
+        self,
+        *,
+        payment_intent: str,
+        amount: int,
+        idempotency_key: str,
+        metadata: dict[str, str],
+    ) -> Any:
+        """Създава пълно възстановяване в Stripe с идемпотентен ключ."""
+        client = self._build_sdk_client()
+        return client.v1.refunds.create(
+            params={
+                "payment_intent": payment_intent,
+                "amount": amount,
+                "metadata": metadata,
+            },
+            options={"idempotency_key": idempotency_key},
+        )
+
+    def retrieve_refund(self, refund_id: str) -> Any:
+        """Извлича съществуващ Stripe refund по ID."""
+        client = self._build_sdk_client()
+        return client.v1.refunds.retrieve(refund_id)
+
+    def list_refunds(
+        self,
+        *,
+        payment_intent: str,
+        limit: int = 100,
+    ) -> list[Any]:
+        """Извлича всички refund обекти за даден Stripe payment_intent."""
+        client = self._build_sdk_client()
+        res = client.v1.refunds.list(
+            params={"payment_intent": payment_intent, "limit": limit}
+        )
+        if hasattr(res, "data"):
+            return list(res.data)
+        if isinstance(res, dict):
+            return list(res.get("data", []))
+        return list(res)
 
     def construct_webhook_event(
         self,

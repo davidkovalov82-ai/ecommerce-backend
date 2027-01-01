@@ -53,3 +53,25 @@ class InternalCancelPaymentResponse(BaseModel):
 
     status: Literal["can_cancel", "already_expired"]
     action: str
+
+
+class InternalRefundRequest(BaseModel):
+    """Заявка от Orders за пълно възстановяване на сума за платена поръчка."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    amount_minor: StrictInt = Field(ge=0)
+    currency: Literal["EUR"]
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class InternalRefundResponse(BaseModel):
+    """Отговор към Orders след регистриране/проверка на заявка за възстановяване."""
+
+    refund_id: int
+    order_id: int
+    payment_attempt_id: int
+    status: str
+    amount_minor: int
+    currency: str
+    stripe_refund_id: str | None = None

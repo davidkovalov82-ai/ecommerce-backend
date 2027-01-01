@@ -110,6 +110,7 @@ class OrderShipmentResponse(BaseModel):
     status: str
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
+    delivered_at: datetime.datetime | None = None
     items: list[OrderItemResponse] = []
 
 
@@ -197,6 +198,7 @@ class SellerShipmentSummaryResponse(BaseModel):
     status: str
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
+    delivered_at: datetime.datetime | None = None
     items_count: int
     items: list[SellerShipmentItemResponse]
 
@@ -212,6 +214,7 @@ class SellerShipmentDetailResponse(BaseModel):
     status: str
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
+    delivered_at: datetime.datetime | None = None
     shipping_address: ShippingAddressResponse | None = None
     items: list[SellerShipmentItemResponse]
 

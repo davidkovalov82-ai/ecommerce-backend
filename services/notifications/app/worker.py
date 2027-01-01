@@ -144,6 +144,40 @@ class DeliveryWorker:
             )
             return "smtp_accepted"
 
+        if claimed.event_type == "order.created":
+            self._email_sender.send_order_created_email(
+                to_email=to_email,
+                order_id=int(claimed.payload["order_id"]),
+                total_minor=int(claimed.payload["total_minor"]),
+                currency=str(claimed.payload["currency"]),
+            )
+            return "smtp_accepted"
+
+        if claimed.event_type == "order.cancelled":
+            self._email_sender.send_order_cancelled_email(
+                to_email=to_email,
+                order_id=int(claimed.payload["order_id"]),
+                total_minor=int(claimed.payload["total_minor"]),
+                currency=str(claimed.payload["currency"]),
+            )
+            return "smtp_accepted"
+
+        if claimed.event_type == "order.delivered":
+            self._email_sender.send_order_delivered_email(
+                to_email=to_email,
+                order_id=int(claimed.payload["order_id"]),
+            )
+            return "smtp_accepted"
+
+        if claimed.event_type == "order.refunded":
+            self._email_sender.send_order_refunded_email(
+                to_email=to_email,
+                order_id=int(claimed.payload["order_id"]),
+                amount_minor=int(claimed.payload["amount_minor"]),
+                currency=str(claimed.payload["currency"]),
+            )
+            return "smtp_accepted"
+
         raise ValueError(f"unsupported_event_type:{claimed.event_type}")
 
     def _deliver_sms(self, claimed: ClaimedDelivery) -> str | None:
