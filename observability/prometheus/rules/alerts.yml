@@ -95,3 +95,12 @@ groups:
         annotations:
           summary: "Ошибка возврата платежа ({{ $labels.reason }})"
           description: "За последние 15 минут зафиксированы ошибки возврата Stripe по причине {{ $labels.reason }} ({{ $value | humanize }}). Инструкция: docs/monitoring.md#paymentrefundfailure."
+
+      - alert: PaymentRefundStuck
+        expr: payment_refund_oldest_incomplete_age_seconds > 3600
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Возврат платежа не завершён более 1 часа"
+          description: "Самый старый незавершённый возврат в сервисе {{ $labels.service }} ожидает {{ $value | humanizeDuration }} (порог 1 час). Инструкция: docs/monitoring.md#paymentrefundstuck."

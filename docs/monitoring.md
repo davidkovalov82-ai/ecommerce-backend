@@ -168,14 +168,29 @@ Prometheus обнаруживает обе реплики автоматичес
 
 ### `PaymentRefundFailure`
 - **Условие:** `sum by (reason) (increase(payment_refund_failures_total[15m])) > 0` в течение `1m` (`severity: critical`).
-- **Причины (`reason`):** `timeout`, `stripe_transient_error`, `stripe_permanent_error`, `stripe_refund_failed`, `config_error`, `max_retries_exhausted`.
+- **Причины (`reason`):** `timeout`, `stripe_transient_error`, `stripe_permanent_error`, `stripe_refund_failed`, `config_error`, `amount_mismatch`, `refund_failed_after_succeeded`.
 - **Что проверить:**
-  1. Проверить записи в таблице `payment_refunds` БД `payments` (`status`, `retry_count`, `last_error`, `idempotency_key`, `stripe_refund_id`, `stripe_payment_intent_id`).
-  2. Проверить `payment_discrepancies` (`source = 'refund'`) в БД `payments` и `order_payment_discrepancies` (`reason IN ('refund_failed', 'unexpected_refund_on_order')`) в БД `orders`.
-  3. Проверить логи `payments` и `payments-outbox` (`{service="payments"} |= "refund"`) и состояние Stripe (по `stripe_refund_id` или `idempotency_key` `refund_order_<order_id>_attempt_<attempt_id>`). **Не запускайте повторный возврат с новым `idempotency_key`!**
-  4. При `timeout` / `stripe_transient_error`: воркер `payments-outbox` и скрипт `scripts/reconcile_payments.py` автоматически повторяют запрос со **старым** `idempotency_key` до подтверждения результата.
-  5. При `config_error` проверить `STRIPE_SECRET_KEY` / `STRIPE_MODE` в окружении `payments` и `payments-outbox`.
-  6. При `stripe_permanent_error` / `stripe_refund_failed` / `max_retries_exhausted`: заказ остаётся в `refund_pending` (остатки и статус не меняются до подтверждения возврата Stripe). После разбора в Stripe дождитесь webhook `refund.updated` (`succeeded`) либо выполните ручной возврат в Stripe Dashboard с последующей проверкой.
+  1. Запустить команду администратора в режиме просмотра (ничего не меняет в Stripe, пишет запись `inspect` в `payment_refund_audit_logs`):
+     `docker compose exec payments python scripts/refund_admin.py` (или `--order-id <ORDER_ID> --json`).
+  2. Проверить записи в таблице `payment_refunds` БД `payments` (`status`, `retry_count`, `last_error`, `idempotency_key`, `stripe_refund_id`, `stripe_payment_intent_id`).
+  3. Проверить `payment_discrepancies` (`source = 'refund'`) в БД `payments` и `order_payment_discrepancies` (`reason IN ('refund_failed', 'refund_amount_mismatch', 'unexpected_refund_on_order')`) в БД `orders`.
+  4. Проверить логи `payments` и `payments-outbox` (`{service="payments"} |= "refund"`) и состояние Stripe (по `stripe_refund_id` или `idempotency_key`). **Не запускайте повторный возврат с новым `idempotency_key` вручную!**
+  5. При `timeout` / `stripe_transient_error` / `config_error`: воркер `payments-outbox` автоматически повторяет запрос с экспоненциальной задержкой до 1 часа и случайным разбросом (`jitter`) минимум **3 суток**; счётчик попыток сам никогда не переводит возврат в `failed`. После истечения окна хранения idempotency key в Stripe (`23h`) перед повтором автоматически вызывается `list_refunds` по `payment_intent`.
+  6. При `config_error` проверить `STRIPE_SECRET_KEY` / `STRIPE_MODE` в окружении `payments` и `payments-outbox`; после исправления ключа возврат продолжится автоматически.
+  7. При `amount_mismatch` (частичный ручной возврат или несовпадение валюты): заказ **не** переводится в `refunded`, пока сумма успешных возвратов в Stripe не совпадёт с полной суммой заказа и валютой.
+  8. При `refund_failed_after_succeeded`: товар повторно **не** списывается, повторное письмо об успехе **не** отправляется. Случай виден в `scripts/refund_admin.py` — требуется разбор в Stripe Dashboard.
+  9. При необходимости безопасного ручного повтора после сверки со Stripe:
+     `docker compose exec payments python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"`. Команда сначала сверяет возвраты в Stripe и **не создаёт** второй возврат при наличии успешного или ожидающего; каждое действие журналируется в `payment_refund_audit_logs`.
+
+### `PaymentRefundStuck`
+- **Условие:** `payment_refund_oldest_incomplete_age_seconds > 3600` в течение `1m` (`severity: critical`).
+- **Что проверить:**
+  1. Выполнить `docker compose exec payments python scripts/refund_admin.py` и определить `order_id`, `status`, `retry_count`, `age_seconds`, `last_error` и наличие расхождений.
+  2. Проверить состояние `payments-outbox` (`docker compose ps payments-outbox`, логи), доступность Stripe API и корректность `STRIPE_SECRET_KEY`.
+  3. Убедиться, что в Stripe Webhook Endpoint включены все обязательные события:
+     `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `refund.created`, `refund.updated`, `refund.failed`, `charge.refunded`.
+  4. Учесть, что `charge.refunded` используется только как сигнал для запроса актуального состояния возврата из Stripe, а не как прямое подтверждение.
+  5. При необходимости после устранения причины запустить безопасную сверку/повтор: `docker compose exec payments python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"`.
 
 ## Проверки
 
