@@ -287,7 +287,13 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /webhooks/stripe`** — приём подписанных webhook-событий Stripe (`Stripe-Signature`).
-- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`**, **`POST /internal/payments/orders/{order_id}/refund`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`). Регистрируемый возврат выполняется асинхронно воркером `payments-outbox` с `idempotency_key` вне DB-транзакции; обрабатываются `refund.created`, `refund.updated`, `refund.failed` и `charge.refunded`.
+- **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`**, **`POST /internal/payments/orders/{order_id}/refund`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`). Регистрируемый возврат выполняется асинхронно воркером `payments-outbox` с `idempotency_key` вне DB-транзакции:
+  - временные ошибки, таймауты и `config_error` повторяются с растущей паузой (до `1` часа) и случайным разбросом (`jitter`) минимум **3 суток**; счётчик попыток сам не переводит возврат в `failed`;
+  - перед поздним повтором (после окна `STRIPE_IDEMPOTENCY_WINDOW_SECONDS`, по умолчанию `23h`) проверяются уже существующие возвраты по `payment_intent`; ответ `charge_already_refunded` сверяется со Stripe без ошибки;
+  - статус `succeeded`/`refunded` ставится **только** если сумма успешных возвратов в Stripe равна полной сумме заказа и валюта совпадает (частичный ручной возврат фиксируется как расхождение);
+  - `charge.refunded` используется **только как сигнал** запросить актуальное состояние возврата из Stripe вне DB-транзакции;
+  - `refund.failed` после `succeeded` не игнорируется: записывает расхождение `refund_failed_after_succeeded`, поднимает критический алерт `PaymentRefundFailure` и показывается в `scripts/refund_admin.py` (товар повторно не списывается, повторное письмо не отправляется).
+- **`services/payments/scripts/refund_admin.py`** — команда администратора (по умолчанию только просмотр; `--retry --order-id <ID>` сначала сверяет Stripe и не создаёт второй возврат; каждое действие пишется в `payment_refund_audit_logs`).
 
 ---
 
@@ -333,8 +339,8 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 | `pending_payment` | `open` | Webhook `checkout.session.expired` (после срока) | **`expired`** | **`expired`** | **Восстанавливается** |
 | `pending_payment` | `open` | `POST /orders/{id}/cancel` | **`cancelled`** | **`expired`** | **Восстанавливается** |
 | `paid` (`unshipped`) | `completed` | `POST /orders/{id}/cancel` | **`refund_pending`** | `completed` (`refund`: `pending` → `submitting`) | Резерв сохранён |
-| `refund_pending` | `completed` | Webhook `refund.updated` (`succeeded`) / `charge.refunded` / `payments-outbox` | **`refunded`** | `completed` (`refund`: **`succeeded`**) | **Восстанавливается (1 раз)** |
-| `refund_pending` | `completed` | Ошибка Stripe / `refund.failed` | `refund_pending` | `completed` (`refund`: `failed`, алерт `PaymentRefundFailure`) | Резерв сохранён (запись `refund_failed`) |
+| `refund_pending` | `completed` | Webhook `refund.updated` (`succeeded` на полную сумму и ту же валюту) / `payments-outbox` | **`refunded`** | `completed` (`refund`: **`succeeded`**) | **Восстанавливается (1 раз)** |
+| `refund_pending` | `completed` | Ошибка Stripe / `refund.failed` / частичный возврат / `charge.refunded` при pending | `refund_pending` | `completed` (алерт `PaymentRefundFailure` / `PaymentRefundStuck` >1ч) | Резерв сохранён |
 | `paid` (`shipped` / `partially_shipped`) | `completed` | `POST /orders/{id}/cancel` | `paid` | `completed` | Резерв сохранён (**`409 ORDER_ALREADY_SHIPPED`**) |
 | `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (часть посылок) | `paid` (`partially_delivered`) | `completed` | Резерв сохранён |
 | `paid` | `completed` | `POST /orders/{id}/shipments/{sh_id}/deliver` (все посылки) | **`delivered`** (`delivered`) | `completed` | Резерв сохранён |
@@ -377,17 +383,25 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 5. **`orders-outbox` → RabbitMQ → Notifications**: доставляет `order.paid` в `notifications.events`
 6. **Notifications**: отправляет **Email** (Mailpit) и **SMS** (адаптер)
 
-### Stripe CLI и периодическая сверка
+### Обязательные события Stripe Webhook, CLI и сверка
+
+В настройках Webhook Endpoint в Stripe Dashboard (и в `stripe listen`) **необходимо включить все 8 событий**:
+- **Checkout:** `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`
+- **Refunds:** `refund.created`, `refund.updated`, `refund.failed`, `charge.refunded`
 
 ```bash
 # Пересылка webhook-событий через Gateway (или напрямую в 8001 при compose.debug.yaml)
 stripe listen \
-  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired \
+  --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired,refund.created,refund.updated,refund.failed,charge.refunded \
   --forward-to http://localhost:8000/webhooks/stripe
 
 # Ручной запуск сверки просроченных резервов и потерянных вебхуков
 cd services/orders && uv run python scripts/reconcile_orders.py
 cd services/payments && uv run python scripts/reconcile_payments.py
+
+# Административная проверка и безопасный повтор возвратов (по умолчанию только просмотр)
+cd services/payments && uv run python scripts/refund_admin.py
+cd services/payments && uv run python scripts/refund_admin.py --retry --order-id <ORDER_ID> --actor <NAME> --reason "<PRICHINA>"
 ```
 
 Тестовые карты Stripe Sandbox:
