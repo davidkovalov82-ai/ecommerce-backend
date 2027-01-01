@@ -172,7 +172,7 @@ services:
       - ./observability/rabbitmq/20-prometheus.conf:/etc/rabbitmq/conf.d/20-prometheus.conf:ro
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.35.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:1025:1025"
@@ -407,6 +407,7 @@ services:
   users:
     <<: *service-common
     build: ./services/users
+    user: "${USERS_CONTAINER_UID:-10001}:${USERS_CONTAINER_GID:-10001}"
     labels:
       com.ecommerce.service: users
       com.ecommerce.component: api

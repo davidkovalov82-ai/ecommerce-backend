@@ -41,6 +41,17 @@ bash "${ROOT_DIR}/scripts/prepare_e2e_keys.sh" "${KEYS_DIR}"
 export USERS_E2E_JWT_PRIVATE_KEY_PATH="${KEYS_DIR}/jwt_private.pem"
 export USERS_E2E_JWT_PUBLIC_KEY_PATH="${KEYS_DIR}/jwt_public.pem"
 
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+if [ "${HOST_UID}" -eq 0 ]; then
+  export USERS_CONTAINER_UID=10001
+  export USERS_CONTAINER_GID=10001
+  chown 10001:10001 "${USERS_E2E_JWT_PRIVATE_KEY_PATH}"
+else
+  export USERS_CONTAINER_UID="${HOST_UID}"
+  export USERS_CONTAINER_GID="${HOST_GID}"
+fi
+
 case "${SUITE}" in
   shop)
     LOG_SERVICES=(gateway orders orders-payment-consumer orders-outbox cart catalog payments notifications)
