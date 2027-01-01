@@ -15,11 +15,24 @@ from app.repository import (
     ReservationRepository,
     SellerStatusRepository,
 )
-from app.schemas import ProductInternalDetails, StockReserveItem
+from app.schemas import (
+    ArchivedFilter,
+    ProductInternalDetails,
+    ProductSort,
+    StockReserveItem,
+)
 
 
 class ProductNotFound(Exception):
     """Сигнализира, че продуктът не съществува или не е активен."""
+
+
+class ProductArchived(Exception):
+    """Сигнализира, че архивиран продукт не може да бъде променян."""
+
+
+class InvalidPriceRange(Exception):
+    """Сигнализира, че price_min е по-голяма от price_max."""
 
 
 class CategoryNotFound(Exception):
@@ -180,6 +193,7 @@ class CatalogService:
         stock: int,
         active: bool = True,
         category_id: int | None = None,
+        description: str | None = None,
     ) -> Product:
         """Създаване на продукт от автентикиран потребител."""
         if category_id is not None:
@@ -191,6 +205,7 @@ class CatalogService:
             seller_id=seller_id,
             category_id=category_id,
             title=title,
+            description=description,
             price_minor=price_minor,
             currency=currency,
             stock=stock,
@@ -214,6 +229,8 @@ class CatalogService:
         product = self._product_repository.get_by_id(product_id)
         if product is None or product.seller_id != seller_id:
             raise ProductNotFound(f"Product with id {product_id} not found")
+        if product.archived_at is not None:
+            raise ProductArchived(f"Product with id {product_id} is archived")
 
         if "category_id" in update_data:
             target_category_id = update_data["category_id"]
@@ -226,11 +243,26 @@ class CatalogService:
 
         try:
             for field, value in update_data.items():
-                if field == "seller_id":
+                if field in ("seller_id", "archived_at", "created_at"):
                     continue
                 setattr(product, field, value)
             self._session.commit()
             return product
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def archive_product(self, product_id: int, seller_id: int) -> None:
+        """Идемпотентно архивира собствен продукт (soft-delete)."""
+        product = self._product_repository.get_by_id(product_id)
+        if product is None or product.seller_id != seller_id:
+            raise ProductNotFound(f"Product with id {product_id} not found")
+        if product.archived_at is not None:
+            return
+        try:
+            product.archived_at = datetime.datetime.now(datetime.UTC)
+            product.active = False
+            self._session.commit()
         except Exception:
             self._session.rollback()
             raise
@@ -243,19 +275,41 @@ class CatalogService:
         return product
 
     def list_active_products(
-        self, limit: int, offset: int, category_id: int | None = None
+        self,
+        limit: int,
+        offset: int,
+        category_id: int | None = None,
+        q: str | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort: ProductSort | None = None,
     ) -> Sequence[Product]:
         """Публичен списък с активни продукти."""
+        if price_min is not None and price_max is not None and price_min > price_max:
+            raise InvalidPriceRange("price_min cannot be greater than price_max")
         return self._product_repository.list_active(
-            limit=limit, offset=offset, category_id=category_id
+            limit=limit,
+            offset=offset,
+            category_id=category_id,
+            q=q,
+            price_min=price_min,
+            price_max=price_max,
+            sort=sort,
         )
 
     def list_products_by_seller(
-        self, seller_id: int, limit: int, offset: int
+        self,
+        seller_id: int,
+        limit: int,
+        offset: int,
+        archived: ArchivedFilter = "false",
     ) -> Sequence[Product]:
         """Списък с продукти на конкретен продавач."""
         return self._product_repository.list_by_seller(
-            seller_id=seller_id, limit=limit, offset=offset
+            seller_id=seller_id,
+            limit=limit,
+            offset=offset,
+            archived=archived,
         )
 
     # --- Вътрешен междусервизен договор за Cart и Orders ---
@@ -285,6 +339,7 @@ class CatalogService:
                     currency=p.currency,
                     stock=p.stock,
                     active=p.active,
+                    is_archived=p.is_archived,
                     seller_active=is_seller_active,
                 )
             )
@@ -306,6 +361,7 @@ class CatalogService:
             currency=product.currency,
             stock=product.stock,
             active=product.active,
+            is_archived=product.is_archived,
             seller_active=is_seller_active,
         )
 
@@ -368,7 +424,7 @@ class CatalogService:
             # Проверка на наличност и статус
             for item in items:
                 prod = products_by_id.get(item.product_id)
-                if prod is None or not prod.active:
+                if prod is None or not prod.active or prod.archived_at is not None:
                     raise ProductUnavailable(item.product_id)
 
                 status = seller_statuses.get(prod.seller_id, "active")

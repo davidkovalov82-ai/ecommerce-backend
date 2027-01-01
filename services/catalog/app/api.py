@@ -1,6 +1,7 @@
 """HTTP обработчици за Catalog (публични и вътрешни)."""
 
 import contextlib
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
@@ -14,6 +15,7 @@ from app.dependencies import (
     verify_internal_auth,
 )
 from app.schemas import (
+    ArchivedFilter,
     CategoryCreateRequest,
     CategoryResponse,
     CategoryUpdateRequest,
@@ -22,6 +24,7 @@ from app.schemas import (
     ProductInternalDetails,
     ProductListResponse,
     ProductResponse,
+    ProductSort,
     ProductUpdateRequest,
     StockReleaseRequest,
     StockReleaseResponse,
@@ -34,7 +37,9 @@ from app.service import (
     CategoryNotFound,
     InsufficientStock,
     InvalidCategoryId,
+    InvalidPriceRange,
     InvalidReservationItems,
+    ProductArchived,
     ProductNotFound,
     ProductUnavailable,
     ReservationConflict,
@@ -184,6 +189,7 @@ def create_product(
         product = catalog_service.create_product(
             seller_id=current_user.user_id,
             title=data.title,
+            description=data.description,
             price_minor=data.price_minor,
             currency=data.currency,
             stock=data.stock,
@@ -219,10 +225,37 @@ def update_product(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
         )
+    except ProductArchived:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "PRODUCT_ARCHIVED",
+                "message": "Archived product cannot be modified",
+            },
+        )
     except InvalidCategoryId:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"code": "INVALID_CATEGORY", "message": "Category not found"},
+        )
+
+
+@products_router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+def archive_product(
+    product_id: int,
+    catalog_service: CatalogServiceDep,
+    current_user: CurrentUserDep,
+) -> None:
+    """Идемпотентно архивира собствен продукт (soft-delete)."""
+    try:
+        catalog_service.archive_product(
+            product_id=product_id,
+            seller_id=current_user.user_id,
+        )
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
         )
 
 
@@ -232,11 +265,30 @@ def list_products(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     category_id: int | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
+    price_min: int | None = Query(default=None, ge=0, le=2_147_483_647),
+    price_max: int | None = Query(default=None, ge=0, le=2_147_483_647),
+    sort: Annotated[ProductSort | None, Query()] = None,
 ) -> ProductListResponse:
-    """Публичен списък с активни продукти."""
-    products = catalog_service.list_active_products(
-        limit=limit, offset=offset, category_id=category_id
-    )
+    """Публичен списък с активни продукти с търсене, филтри и стабилна сортировка."""
+    try:
+        products = catalog_service.list_active_products(
+            limit=limit,
+            offset=offset,
+            category_id=category_id,
+            q=q,
+            price_min=price_min,
+            price_max=price_max,
+            sort=sort,
+        )
+    except InvalidPriceRange:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "INVALID_PRICE_RANGE",
+                "message": "price_min cannot be greater than price_max",
+            },
+        )
     return ProductListResponse(
         items=[ProductResponse.model_validate(p) for p in products],
         limit=limit,
@@ -269,12 +321,14 @@ def get_my_products(
     catalog_service: CatalogServiceDep,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    archived: Annotated[ArchivedFilter, Query()] = "false",
 ) -> ProductListResponse:
     """Извличане на продукти на текущия продавач."""
     products = catalog_service.list_products_by_seller(
         seller_id=current_user.user_id,
         limit=limit,
         offset=offset,
+        archived=archived,
     )
     return ProductListResponse(
         items=[ProductResponse.model_validate(p) for p in products],

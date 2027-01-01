@@ -15,6 +15,12 @@ from app.models import (
     SellerStatus,
     StockReservation,
 )
+from app.schemas import ArchivedFilter, ProductSort
+
+
+def escape_like_pattern(value: str) -> str:
+    """Екранира специалните символи за LIKE/ILIKE (\\, %, _)."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class CategoryRepository:
@@ -62,13 +68,14 @@ class ProductRepository:
         return self._session.get(Product, product_id)
 
     def get_active_by_id(self, product_id: int) -> Product | None:
-        """Извлича активен продукт по ID, отчитайки статуса на продавача."""
+        """Извлича активен и неархивиран продукт по ID, отчитайки статуса на продавача."""
         stmt = (
             select(Product)
             .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
             .where(
                 Product.id == product_id,
                 Product.active.is_(True),
+                Product.archived_at.is_(None),
                 or_(
                     SellerStatus.seller_id.is_(None),
                     SellerStatus.status == "active",
@@ -99,14 +106,22 @@ class ProductRepository:
         return self._session.scalars(stmt).all()
 
     def list_active(
-        self, limit: int, offset: int, category_id: int | None = None
+        self,
+        limit: int,
+        offset: int,
+        category_id: int | None = None,
+        q: str | None = None,
+        price_min: int | None = None,
+        price_max: int | None = None,
+        sort: ProductSort | None = None,
     ) -> Sequence[Product]:
-        """Извлича списък с активни продукти, подредени по ID възходящо с пагинация."""
+        """Извлича списък с активни и неархивирани продукти с търсене, филтри и стабилна сортировка."""
         stmt = (
             select(Product)
             .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
             .where(
                 Product.active.is_(True),
+                Product.archived_at.is_(None),
                 or_(
                     SellerStatus.seller_id.is_(None),
                     SellerStatus.status == "active",
@@ -115,7 +130,31 @@ class ProductRepository:
         )
         if category_id is not None:
             stmt = stmt.where(Product.category_id == category_id)
-        stmt = stmt.order_by(Product.id.asc()).limit(limit).offset(offset)
+        if q is not None:
+            query_text = q.strip()
+            if query_text:
+                pattern = f"%{escape_like_pattern(query_text)}%"
+                stmt = stmt.where(
+                    or_(
+                        Product.title.ilike(pattern, escape="\\"),
+                        Product.description.ilike(pattern, escape="\\"),
+                    )
+                )
+        if price_min is not None:
+            stmt = stmt.where(Product.price_minor >= price_min)
+        if price_max is not None:
+            stmt = stmt.where(Product.price_minor <= price_max)
+
+        if sort == "newest":
+            stmt = stmt.order_by(Product.created_at.desc(), Product.id.desc())
+        elif sort == "price_asc":
+            stmt = stmt.order_by(Product.price_minor.asc(), Product.id.asc())
+        elif sort == "price_desc":
+            stmt = stmt.order_by(Product.price_minor.desc(), Product.id.asc())
+        else:
+            stmt = stmt.order_by(Product.id.asc())
+
+        stmt = stmt.limit(limit).offset(offset)
         return self._session.scalars(stmt).all()
 
     def has_products_in_category(self, category_id: int) -> bool:
@@ -124,16 +163,19 @@ class ProductRepository:
         return self._session.scalars(stmt).first() is not None
 
     def list_by_seller(
-        self, seller_id: int, limit: int, offset: int
+        self,
+        seller_id: int,
+        limit: int,
+        offset: int,
+        archived: ArchivedFilter = "false",
     ) -> Sequence[Product]:
-        """Извлича продукти на конкретен продавач (вкл. неактивни)."""
-        stmt = (
-            select(Product)
-            .where(Product.seller_id == seller_id)
-            .order_by(Product.id.asc())
-            .limit(limit)
-            .offset(offset)
-        )
+        """Извлича продукти на конкретен продавач (с филтър за архивирани)."""
+        stmt = select(Product).where(Product.seller_id == seller_id)
+        if archived == "false":
+            stmt = stmt.where(Product.archived_at.is_(None))
+        elif archived == "true":
+            stmt = stmt.where(Product.archived_at.is_not(None))
+        stmt = stmt.order_by(Product.id.asc()).limit(limit).offset(offset)
         return self._session.scalars(stmt).all()
 
     def create(self, product: Product) -> Product:

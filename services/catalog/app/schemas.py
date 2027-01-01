@@ -1,5 +1,6 @@
 """Pydantic схеми за заявки и отговори в Catalog."""
 
+import datetime
 from typing import Any, Literal, Self
 
 from pydantic import (
@@ -11,6 +12,21 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+ProductSort = Literal["newest", "price_asc", "price_desc"]
+ArchivedFilter = Literal["false", "true", "all"]
+
+
+def _normalize_description(v: object) -> object:
+    """Нормализира описанието на продукта: отхвърля null байтове, trim и празен низ -> None."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        if "\x00" in v:
+            raise ValueError("Null bytes are not allowed")
+        trimmed = v.strip()
+        return trimmed or None
+    return v
 
 
 class CategoryCreateRequest(BaseModel):
@@ -66,6 +82,7 @@ class ProductCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
     price_minor: StrictInt = Field(ge=0, le=2_147_483_647)
     currency: Literal["EUR"]
     stock: StrictInt = Field(ge=0, le=2_147_483_647)
@@ -80,6 +97,12 @@ class ProductCreateRequest(BaseModel):
             return v.strip()
         return v
 
+    @field_validator("description", mode="before")
+    @classmethod
+    def normalize_description(cls, v: object) -> object:
+        """Нормализира незадължителното описание."""
+        return _normalize_description(v)
+
 
 class ProductUpdateRequest(BaseModel):
     """Схема за частично обновяване на продукт от собственика му (PATCH)."""
@@ -87,6 +110,7 @@ class ProductUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
     price_minor: StrictInt | None = Field(default=None, ge=0, le=2_147_483_647)
     currency: Literal["EUR"] | None = None
     stock: StrictInt | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -102,7 +126,7 @@ class ProductUpdateRequest(BaseModel):
         if not data:
             raise ValueError("Payload must contain at least one field to update")
         for key, value in data.items():
-            if key != "category_id" and value is None:
+            if key not in ("category_id", "description") and value is None:
                 raise ValueError(f"Field '{key}' cannot be null")
         return data
 
@@ -114,6 +138,12 @@ class ProductUpdateRequest(BaseModel):
             return v.strip()
         return v
 
+    @field_validator("description", mode="before")
+    @classmethod
+    def normalize_description(cls, v: object) -> object:
+        """Нормализира незадължителното описание."""
+        return _normalize_description(v)
+
 
 class ProductResponse(BaseModel):
     """Схема за публичен отговор с данни за продукт."""
@@ -124,10 +154,14 @@ class ProductResponse(BaseModel):
     seller_id: int
     category_id: int | None = None
     title: str
+    description: str | None = None
     price_minor: int
     currency: str
     stock: int
     active: bool
+    created_at: datetime.datetime
+    is_archived: bool = False
+    archived_at: datetime.datetime | None = None
 
 
 class ProductListResponse(BaseModel):
@@ -158,6 +192,7 @@ class ProductInternalDetails(BaseModel):
     currency: str
     stock: int
     active: bool
+    is_archived: bool = False
     seller_active: bool
 
 
