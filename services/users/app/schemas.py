@@ -1,5 +1,6 @@
 """Pydantic схеми за API на Users."""
 
+import datetime
 from typing import Literal
 
 from pydantic import (
@@ -10,6 +11,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+AvatarPreset = Literal["plant", "camera", "mug", "headphones", "sneaker"]
 
 
 class UserRegisterRequest(BaseModel):
@@ -92,7 +95,7 @@ class LogoutRequest(BaseModel):
 
 
 class UserResponse(BaseModel):
-    """Публична схема за отговор с данни на потребител (без парола или хеш)."""
+    """Публична схема за отговор с данни на текущия потребител (без парола или хеш)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -100,14 +103,30 @@ class UserResponse(BaseModel):
     email: str
     role: str
     display_name: str | None = None
+    about: str | None = None
+    avatar: AvatarPreset | None = None
+    created_at: datetime.datetime | None = None
+
+
+class PublicUserProfileResponse(BaseModel):
+    """Публичен профил без имейл, роля, статус и точна дата на регистрация."""
+
+    id: int
+    display_name: str | None = None
+    about: str | None = None
+    avatar: AvatarPreset | None = None
+    registered_year: int | None = None
+    registered_month: int | None = None
 
 
 class UserUpdateRequest(BaseModel):
-    """Схема за редактиране на потребителски профил (display_name)."""
+    """Схема за частично редактиране на потребителски профил."""
 
     model_config = ConfigDict(extra="forbid")
 
-    display_name: str | None
+    display_name: str | None = None
+    about: str | None = None
+    avatar: AvatarPreset | None = None
 
     @field_validator("display_name")
     @classmethod
@@ -126,6 +145,21 @@ class UserUpdateRequest(BaseModel):
         if not (1 <= len(cleaned) <= 80):
             raise ValueError("display_name must be between 1 and 80 characters")
         return cleaned
+
+    @field_validator("about")
+    @classmethod
+    def validate_about(cls, v: str | None) -> str | None:
+        """Нормализира и валидира about (до 300 символа; празно/null изчиства)."""
+        if v is None:
+            return None
+        if "\0" in v or "\x00" in v:
+            raise ValueError("about cannot contain null characters")
+        normalized = v.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not normalized:
+            return None
+        if len(normalized) > 300:
+            raise ValueError("about must be at most 300 characters")
+        return normalized
 
 
 class ChangePasswordRequest(BaseModel):

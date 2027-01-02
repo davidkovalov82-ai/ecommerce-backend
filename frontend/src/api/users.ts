@@ -1,11 +1,30 @@
+import type { AvatarPreset } from '../config/avatars';
 import { apiFetch } from './client';
 
 export interface UserProfile {
   id: number;
   email: string;
   role: string;
-  status: string;
+  status?: string;
   display_name: string | null;
+  about: string | null;
+  avatar: AvatarPreset | null;
+  created_at: string | null;
+}
+
+export interface UserProfilePatch {
+  display_name?: string | null;
+  about?: string | null;
+  avatar?: AvatarPreset | null;
+}
+
+export interface PublicUserProfile {
+  id: number;
+  display_name: string | null;
+  about: string | null;
+  avatar: AvatarPreset | null;
+  registered_year: number | null;
+  registered_month: number | null;
 }
 
 export interface CookieTokenResponse {
@@ -52,12 +71,22 @@ export function fetchMe(): Promise<UserProfile> {
   return apiFetch<UserProfile>('/api/users/me', { auth: true });
 }
 
-export function updateProfileName(displayName: string | null): Promise<UserProfile> {
+export function updateProfile(patch: UserProfilePatch): Promise<UserProfile> {
   return apiFetch<UserProfile>('/api/users/me', {
     method: 'PATCH',
     auth: true,
-    body: JSON.stringify({ display_name: displayName }),
+    body: JSON.stringify(patch),
   });
+}
+
+export function fetchPublicProfile(userId: number): Promise<PublicUserProfile> {
+  return apiFetch<PublicUserProfile>(`/api/users/${userId}/profile`, {
+    auth: false,
+  });
+}
+
+export function updateProfileName(displayName: string | null): Promise<UserProfile> {
+  return updateProfile({ display_name: displayName });
 }
 
 export function changePassword(

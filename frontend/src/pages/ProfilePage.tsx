@@ -1,46 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { changePassword, updateProfileName } from '../api/users';
+import { changePassword, updateProfile, type UserProfile } from '../api/users';
 import { useAuth } from '../auth/AuthContext';
+import { AvatarCircle } from '../components/AvatarCircle';
 import { Button } from '../components/Button';
-import { Input, PasswordInput } from '../components/Input';
+import { PasswordInput } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import {
+  AVATAR_PRESETS,
+  DEFAULT_AVATAR,
+  getAvatarMeta,
+  type AvatarPreset,
+} from '../config/avatars';
 import { getErrorText } from '../utils/errors';
+import { formatMemberSinceFromIso } from '../utils/format';
+
+const ABOUT_MAX = 300;
+const NAME_MAX = 80;
 
 export function ProfilePage() {
-  const {
-    user,
-    isAuthenticated,
-    isInitializing,
-    authCheckError,
-    retryAuthCheck,
-    refreshUser,
-    logout,
-    logoutAll,
-    clearSession,
-  } = useAuth();
-  const { showToast } = useToast();
-  const navigate = useNavigate();
-
-  const [displayName, setDisplayName] = useState(user?.display_name ?? '');
-  const [nameSaving, setNameSaving] = useState(false);
-  const [nameError, setNameError] = useState('');
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [showPw, setShowPw] = useState(false);
-  const [pwSaving, setPwSaving] = useState(false);
-  const [pwError, setPwError] = useState('');
-
-  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
-  const [logoutBusy, setLogoutBusy] = useState(false);
-  const [logoutError, setLogoutError] = useState('');
-
-  useEffect(() => {
-    setDisplayName(user?.display_name ?? '');
-  }, [user?.display_name]);
+  const { user, isAuthenticated, isInitializing, authCheckError, retryAuthCheck } = useAuth();
 
   if (isInitializing) {
     return (
@@ -65,19 +46,81 @@ export function ProfilePage() {
     return <Navigate to="/login?returnTo=%2Fprofile" replace />;
   }
 
-  const handleSaveName = async (event: FormEvent<HTMLFormElement>) => {
+  return <ProfileContent key={user.id} user={user} />;
+}
+
+function ProfileContent({ user }: { user: UserProfile }) {
+  const {
+    applyUserUpdate,
+    setPreviewAvatar,
+    logout,
+    logoutAll,
+    clearSession,
+  } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [displayName, setDisplayName] = useState(user.display_name ?? '');
+  const [about, setAbout] = useState(user.about ?? '');
+  const [selectedAvatar, setSelectedAvatar] = useState<AvatarPreset>(
+    user.avatar ?? DEFAULT_AVATAR,
+  );
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState('');
+
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+
+  useEffect(() => {
+    setDisplayName(user.display_name ?? '');
+    setAbout(user.about ?? '');
+    setSelectedAvatar(user.avatar ?? DEFAULT_AVATAR);
+  }, [user.display_name, user.about, user.avatar]);
+
+  useEffect(() => () => setPreviewAvatar(null), [setPreviewAvatar]);
+
+  const activeAvatarMeta = getAvatarMeta(selectedAvatar);
+  const memberSince = formatMemberSinceFromIso(user.created_at);
+
+  const handleSelectAvatar = (preset: AvatarPreset) => {
+    setSelectedAvatar(preset);
+    setPreviewAvatar(preset);
+    setProfileError('');
+  };
+
+  const handleSaveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setNameError('');
-    setNameSaving(true);
+    setProfileError('');
+    const cleanedName = displayName.trim();
+    if (cleanedName.length > NAME_MAX) {
+      setProfileError(`Имя не должно быть длиннее ${NAME_MAX} символов.`);
+      return;
+    }
+    const normalizedAbout = about.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (normalizedAbout.length > ABOUT_MAX) {
+      setProfileError(`Рассказ о себе не должен быть длиннее ${ABOUT_MAX} символов.`);
+      return;
+    }
+    setProfileSaving(true);
     try {
-      const cleaned = displayName.trim();
-      await updateProfileName(cleaned || null);
-      await refreshUser();
-      showToast('Имя сохранено');
+      const updated = await updateProfile({
+        display_name: cleanedName || null,
+        about: normalizedAbout.trim() || null,
+        avatar: selectedAvatar,
+      });
+      applyUserUpdate(updated);
+      showToast('Профиль сохранён', undefined, { durationMs: 2400 });
     } catch (err) {
-      setNameError(getErrorText(err));
+      setProfileError(getErrorText(err));
     } finally {
-      setNameSaving(false);
+      setProfileSaving(false);
     }
   };
 
@@ -128,8 +171,108 @@ export function ProfilePage() {
 
   return (
     <>
-      <h1 className="polka-h1">Профиль</h1>
-      <section className="polka-section">
+      <section className={`polka-profile-card polka-tone-${activeAvatarMeta.tone}`}>
+        <AvatarCircle avatar={selectedAvatar} size="profile" />
+        <div className="polka-profile-card-copy">
+          <h1 className="polka-profile-card-name">
+            {user.display_name?.trim() || 'Без имени'}
+          </h1>
+          {memberSince ? (
+            <span className="polka-profile-since">{memberSince}</span>
+          ) : null}
+          {user.about ? <p className="polka-profile-about">{user.about}</p> : null}
+        </div>
+      </section>
+
+      <div className="polka-profile-two">
+        <form
+          className="polka-profile-form"
+          onSubmit={(e) => void handleSaveProfile(e)}
+        >
+          <h2 className="polka-profile-h2">О вас</h2>
+          <span id="profile-avatar-label" className="polka-profile-label">
+            Рисунок
+          </span>
+          <div
+            className="polka-avatar-picks"
+            role="group"
+            aria-labelledby="profile-avatar-label"
+          >
+            {AVATAR_PRESETS.map((preset) => {
+              const selected = selectedAvatar === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`polka-avatar-pick polka-tone-${preset.tone}`}
+                  aria-label={preset.label}
+                  aria-pressed={selected}
+                  onClick={() => handleSelectAvatar(preset.id)}
+                >
+                  <img src={preset.svg} alt="" className="polka-ava-img" />
+                </button>
+              );
+            })}
+          </div>
+          {profileError ? (
+            <div role="alert" className="polka-profile-error">
+              {profileError}
+            </div>
+          ) : null}
+          <label htmlFor="profile-name" className="polka-profile-label">
+            Имя
+          </label>
+          <input
+            id="profile-name"
+            type="text"
+            className="polka-profile-input"
+            maxLength={NAME_MAX}
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+          <label htmlFor="profile-about" className="polka-profile-label">
+            Про себя
+          </label>
+          <textarea
+            id="profile-about"
+            className="polka-profile-input polka-profile-textarea"
+            maxLength={ABOUT_MAX}
+            value={about}
+            onChange={(e) => setAbout(e.target.value)}
+          />
+          <div className="polka-profile-meta-row">
+            <p className="polka-profile-hint">Email никто, кроме вас, не видит</p>
+            <p className="polka-profile-hint" data-testid="about-counter">
+              {about.length} из {ABOUT_MAX}
+            </p>
+          </div>
+          <div>
+            <Button type="submit" size="md" disabled={profileSaving}>
+              {profileSaving ? 'Сохраняем…' : 'Сохранить'}
+            </Button>
+          </div>
+        </form>
+
+        <div>
+          <h2 className="polka-profile-h2">Так вас видят другие</h2>
+          <div className="polka-seller-box" data-testid="profile-preview">
+            <AvatarCircle avatar={selectedAvatar} size="seller" />
+            <div className="polka-seller-copy">
+              <b className="polka-seller-name">
+                {displayName.trim() || 'Продавец'}
+              </b>
+              <p className="polka-seller-about">
+                {about.trim() || 'Пока ничего не рассказал о себе'}
+              </p>
+            </div>
+          </div>
+          <p className="polka-profile-hint polka-mt-12">
+            Его видят на странице ваших товаров
+          </p>
+        </div>
+      </div>
+
+      <section className="polka-profile-links-section">
         <div className="polka-profile-tiles">
           <Link to="/orders" className="polka-tile polka-profile-tile polka-profile-tile-blue">
             <span className="polka-profile-tile-copy">
@@ -154,75 +297,45 @@ export function ProfilePage() {
           </Link>
         </div>
 
-        <div className="polka-two">
-          <form className="polka-profile-section" onSubmit={(e) => void handleSaveName(e)}>
-            <h2 className="polka-h2-sub">О вас</h2>
-            {nameError ? (
-              <div role="alert" className="polka-auth-error">
-                {nameError}
-              </div>
-            ) : null}
-            <Input
-              id="profile-name"
-              label="Имя на сайте"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
-            <Input
-              id="profile-email"
-              label="Email"
-              type="text"
-              value={user.email}
-              readOnly
-            />
-            <div>
-              <Button type="submit" size="lg" disabled={nameSaving}>
-                {nameSaving ? 'Сохраняем…' : 'Сохранить имя'}
-              </Button>
+        <form className="polka-profile-password-form" onSubmit={(e) => void handleChangePassword(e)}>
+          <h2 className="polka-h2-sub">Пароль</h2>
+          {pwError ? (
+            <div role="alert" className="polka-auth-error">
+              {pwError}
             </div>
-          </form>
-
-          <form className="polka-profile-section" onSubmit={(e) => void handleChangePassword(e)}>
-            <h2 className="polka-h2-sub">Пароль</h2>
-            {pwError ? (
-              <div role="alert" className="polka-auth-error">
-                {pwError}
-              </div>
-            ) : null}
-            <PasswordInput
-              id="profile-current-password"
-              label="Текущий пароль"
-              autoComplete="current-password"
-              value={currentPassword}
-              visible={showPw}
-              onToggleVisible={() => setShowPw((v) => !v)}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
-            <PasswordInput
-              id="profile-new-password"
-              label="Новый пароль"
-              autoComplete="new-password"
-              value={newPassword}
-              showStrength
-              showToggle={false}
-              visible={showPw}
-              onChange={(e) => setNewPassword(e.target.value)}
-            />
-            <div>
-              <Button
-                type="submit"
-                size="lg"
-                disabled={pwSaving || !currentPassword || newPassword.length < 15}
-              >
-                {pwSaving ? 'Меняем…' : 'Сменить пароль'}
-              </Button>
-            </div>
-            <p className="polka-auth-muted">
-              После смены пароля войдите заново на всех устройствах.
-            </p>
-          </form>
-        </div>
+          ) : null}
+          <PasswordInput
+            id="profile-current-password"
+            label="Текущий пароль"
+            autoComplete="current-password"
+            value={currentPassword}
+            visible={showPw}
+            onToggleVisible={() => setShowPw((v) => !v)}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+          />
+          <PasswordInput
+            id="profile-new-password"
+            label="Новый пароль"
+            autoComplete="new-password"
+            value={newPassword}
+            showStrength
+            showToggle={false}
+            visible={showPw}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <div>
+            <Button
+              type="submit"
+              size="lg"
+              disabled={pwSaving || !currentPassword || newPassword.length < 15}
+            >
+              {pwSaving ? 'Меняем…' : 'Сменить пароль'}
+            </Button>
+          </div>
+          <p className="polka-auth-muted">
+            После смены пароля войдите заново на всех устройствах.
+          </p>
+        </form>
 
         <section className="polka-profile-logout">
           <div>

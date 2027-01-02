@@ -10,6 +10,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
+from typing import Final
 
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
@@ -33,6 +34,13 @@ from app.tokens import generate_refresh_token, hash_refresh_token
 logger = logging.getLogger(__name__)
 
 _TECHNICAL_ACCOUNT_EMAIL = "legacy-catalog@internal.ecommerce.com"
+
+
+class _UnsetType:
+    """Сентинел за поле, което не е предадено при частично обновяване."""
+
+
+UNSET: Final = _UnsetType()
 
 
 class EmailAlreadyExists(Exception):
@@ -253,6 +261,7 @@ class UserService:
             password_hash=password_hash,
             role="customer",
             status="active",
+            created_at=datetime.datetime.now(datetime.UTC),
         )
 
         try:
@@ -578,13 +587,32 @@ class UserService:
                 break
         return total_deleted
 
-    def update_user_profile(self, user_id: int, display_name: str | None) -> User:
-        """Сценарий: обновяване на профила на потребителя (display_name)."""
+    def get_public_user_profile(self, user_id: int) -> User:
+        """Връща активен потребител за публичния профил; иначе UserNotFound."""
+        user = self._user_repository.get_by_id(user_id)
+        if user is None or user.status != "active":
+            raise UserNotFound("User not found")
+        return user
+
+    def update_user_profile(
+        self,
+        user_id: int,
+        *,
+        display_name: str | None | _UnsetType = UNSET,
+        about: str | None | _UnsetType = UNSET,
+        avatar: str | None | _UnsetType = UNSET,
+    ) -> User:
+        """Сценарий: частично обновяване на профила на потребителя."""
         user = self._user_repository.get_by_id(user_id)
         if user is None:
             raise UserNotFound(f"User with id {user_id} not found")
 
-        user.display_name = display_name
+        if not isinstance(display_name, _UnsetType):
+            user.display_name = display_name
+        if not isinstance(about, _UnsetType):
+            user.about = about
+        if not isinstance(avatar, _UnsetType):
+            user.avatar = avatar
         try:
             self._session.commit()
             self._session.refresh(user)

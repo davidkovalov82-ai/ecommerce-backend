@@ -1,6 +1,7 @@
 """HTTP обработчици (FastAPI Routers) за Users: регистрация, вход, профил, пароли и модерация."""
 
 import contextlib
+import datetime
 from typing import Annotated, Any
 
 from fastapi import (
@@ -43,6 +44,7 @@ from app.schemas import (
     PasswordResetConfirmRequest,
     PasswordResetRequest,
     PasswordResetRequestResponse,
+    PublicUserProfileResponse,
     RefreshTokenRequest,
     TokenResponse,
     UserLoginRequest,
@@ -51,6 +53,7 @@ from app.schemas import (
     UserUpdateRequest,
 )
 from app.service import (
+    UNSET,
     AccountBlocked,
     AccountClosed,
     EmailAlreadyExists,
@@ -152,11 +155,14 @@ def update_me(
     current_user: CurrentUserDep,
     user_service: UserServiceDep,
 ) -> UserResponse:
-    """HTTP обработчик за редактиране на профила (display_name) на текущия потребител."""
+    """HTTP обработчик за частично редактиране на профила на текущия потребител."""
+    fields = request.model_fields_set
     try:
         user = user_service.update_user_profile(
             user_id=current_user.id,
-            display_name=request.display_name,
+            display_name=request.display_name if "display_name" in fields else UNSET,
+            about=request.about if "about" in fields else UNSET,
+            avatar=request.avatar if "avatar" in fields else UNSET,
         )
         return UserResponse.model_validate(user)
     except UserNotFound:
@@ -167,6 +173,35 @@ def update_me(
                 "message": "User not found",
             },
         )
+
+
+@router.get("/users/{user_id}/profile", response_model=PublicUserProfileResponse)
+def get_public_profile(
+    user_id: int,
+    user_service: UserServiceDep,
+) -> PublicUserProfileResponse:
+    """Публичен профил без автентикация; блокиран, закрит и несъществуващ връщат еднакъв 404."""
+    try:
+        user = user_service.get_public_user_profile(user_id)
+    except UserNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "USER_NOT_FOUND",
+                "message": "User not found",
+            },
+        )
+    created_at = user.created_at
+    if created_at is not None and created_at.tzinfo is not None:
+        created_at = created_at.astimezone(datetime.UTC)
+    return PublicUserProfileResponse(
+        id=user.id,
+        display_name=user.display_name,
+        about=user.about,
+        avatar=user.avatar,
+        registered_year=created_at.year if created_at is not None else None,
+        registered_month=created_at.month if created_at is not None else None,
+    )
 
 
 @router.post(

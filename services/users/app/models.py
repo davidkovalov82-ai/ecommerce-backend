@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -23,7 +24,13 @@ class User(Base):
     """SQLAlchemy ORM модел за таблицата с потребители."""
 
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("email", name="uq_users_email"),)
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint(
+            "avatar IS NULL OR avatar IN ('plant', 'camera', 'mug', 'headphones', 'sneaker')",
+            name="ck_users_avatar",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -34,6 +41,13 @@ class User(Base):
     )
     display_name: Mapped[str | None] = mapped_column(
         String(80), nullable=True, default=None
+    )
+    about: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
+    avatar: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    created_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
     )
     token_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")

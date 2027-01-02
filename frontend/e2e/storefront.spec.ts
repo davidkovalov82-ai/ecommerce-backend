@@ -169,15 +169,106 @@ test('register, F5 session restore, profile update, logout, and login', async ({
   await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
 
   await page.getByRole('link', { name: 'Профиль' }).first().click();
-  await page.getByLabel('Имя на сайте').fill('Анна Тест');
-  await page.getByRole('button', { name: 'Сохранить имя' }).click();
-  await expect(page.getByText('Имя сохранено')).toBeVisible();
+  await page.getByRole('button', { name: 'Картинка: фотоаппарат' }).click();
+  await page.getByLabel('Имя').fill('Анна Тест');
+  await page.getByLabel('Про себя').fill('Люблю винил и старые лампы.');
+  await expect(page.getByTestId('about-counter')).toHaveText('27 из 300');
+  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(page.getByText('Профиль сохранён')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel('Имя')).toHaveValue('Анна Тест');
+  await expect(page.getByLabel('Про себя')).toHaveValue('Люблю винил и старые лампы.');
+  await expect(page.getByRole('button', { name: 'Картинка: фотоаппарат' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.locator('header .polka-ava-header img')).toHaveAttribute(
+    'src',
+    '/images/shelf/camera.svg',
+  );
 
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await expect(page).toHaveURL(/\/login/);
 
   await loginInBrowser(page, email, password);
   expect(errors).toEqual([]);
+});
+
+test('catalog menu opens, navigates to category, and closes cleanly with Escape', async ({
+  page,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  await page.goto('/');
+  const catalogBtn = page.locator('header .polka-catalog-btn');
+  await catalogBtn.click();
+  await expect(catalogBtn).toHaveAttribute('aria-expanded', 'true');
+  const menu = page.getByRole('region', { name: 'Меню каталога' });
+  await expect(menu).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(catalogBtn).toHaveAttribute('aria-expanded', 'false');
+  await expect(catalogBtn).toBeFocused();
+
+  await catalogBtn.click();
+  await menu.getByRole('link', { name: /Дом/ }).click();
+  await expect(page).toHaveURL(/\/category\/\d+/);
+  await expect(page.getByRole('heading', { name: 'Дом' })).toBeVisible();
+  await expect(catalogBtn).toHaveAttribute('aria-expanded', 'false');
+
+  expect(errors).toEqual([]);
+});
+
+test('product page shows seller block and still allows buying if profile fails', async ({
+  page,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  await page.goto('/collections/home');
+  await page.getByRole('link', { name: 'Стул с деревянными ножками' }).first().click();
+  const sellerBlock = page.getByRole('region', { name: 'Продавец' });
+  await expect(sellerBlock).toBeVisible();
+  await expect(sellerBlock).toContainText(/Мастерская света и дома|Вещи на каждый день/);
+
+  // Hide seller block on failure; buying must still work.
+  await page.route('**/api/users/*/profile', async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ detail: { code: 'SERVER_ERROR' } }),
+    });
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Стул с деревянными ножками' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Продавец' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'В корзину' })).toBeEnabled();
+
+  expect(errors.filter((e) => !e.includes('status of 500'))).toEqual([]);
+});
+
+test('prefers-reduced-motion disables animations and transitions', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    reducedMotion: 'reduce',
+  });
+  const page = await context.newPage();
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  await page.goto('/');
+  const catalogBtn = page.locator('header .polka-catalog-btn');
+  await catalogBtn.click();
+  await expect(catalogBtn).toHaveAttribute('aria-expanded', 'true');
+  const transitionDuration = await page
+    .locator('#polka-catalog-menu')
+    .evaluate((el) => getComputedStyle(el).transitionDuration);
+  expect(transitionDuration).toBe('0s');
+
+  expect(errors).toEqual([]);
+  await context.close();
 });
 
 test('catalog filters, sorting, search empty, pagination, collections, and cart undo', async ({
@@ -210,10 +301,15 @@ test('catalog filters, sorting, search empty, pagination, collections, and cart 
   await expect(page.locator('#catalog-sort')).toContainText('Сначала дешевле');
 
   await page.goto('/catalog');
+  await expect(page.locator('.polka-card')).toHaveCount(12);
   const loadMoreBtn = page.getByRole('button', { name: 'Показать ещё' });
   await expect(loadMoreBtn).toBeVisible();
   await loadMoreBtn.click();
-  await expect(loadMoreBtn).toBeHidden();
+  await expect(page.locator('.polka-card')).toHaveCount(24);
+  if (await loadMoreBtn.isVisible()) {
+    await loadMoreBtn.click();
+    await expect(loadMoreBtn).toBeHidden();
+  }
 
   await page.goto('/search?q=несуществующийтовар999');
   await expect(page.getByText('По запросу «несуществующийтовар999» ничего нет')).toBeVisible();
@@ -452,6 +548,17 @@ test('cancel paid order with refund flow and seller ship + buyer deliver flow', 
 
   await page.goto(`/orders/${shipOrderId}`);
   await expect(page.getByRole('button', { name: 'Получил' })).toBeVisible();
+
+  // Проверяем на мобильном 390px, что 3 шага заказа стоят в одну строку
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stepTops = await page
+    .locator('.polka-order-steps .polka-order-step')
+    .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(stepTops).toHaveLength(3);
+  expect(stepTops[0]).toBe(stepTops[1]);
+  expect(stepTops[1]).toBe(stepTops[2]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
   await page.getByRole('button', { name: 'Получил' }).click();
   await expect(page.locator('.polka-badge', { hasText: 'Доставлен' }).first()).toBeVisible();
 
@@ -469,7 +576,21 @@ test('mobile viewport 390 shows compact header and bottom navigation without con
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Разделы' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Быстрые категории' })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link', { name: 'Корзина' }).click();
+
+  // Пункт «Каталог» в нижнем меню открывает новое меню каталога
+  const bottomNav = page.getByRole('navigation', { name: 'Разделы' });
+  const mobCatalogBtn = bottomNav.getByRole('button', { name: 'Каталог' });
+  await mobCatalogBtn.click();
+  await expect(mobCatalogBtn).toHaveAttribute('aria-expanded', 'true');
+  const menu = page.getByRole('region', { name: 'Меню каталога' });
+  await expect(menu).toBeVisible();
+  const allProductsLink = menu.getByRole('link', { name: 'Все товары' });
+  await allProductsLink.scrollIntoViewIfNeeded();
+  await allProductsLink.click();
+  await expect(page).toHaveURL(/\/catalog/);
+  await expect(mobCatalogBtn).toHaveAttribute('aria-expanded', 'false');
+
+  await bottomNav.getByRole('link', { name: 'Корзина' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fcart/);
 
   expect(errors).toEqual([]);
@@ -548,6 +669,27 @@ test('gateway port 3000 blocks internal/metrics, enforces CSP, and shares auth r
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain('unsafe-inline');
   expect(csp).toContain("img-src 'self' https:");
+
+  // Публичный профиль работает без входа на портах 8000 (PROD_GW_80) и 3000 (PROD_GW_3000)
+  const prodsRes = await request.get(`${STOREFRONT_URL}/api/products?limit=1`);
+  expect(prodsRes.status()).toBe(200);
+  const firstProd = ((await prodsRes.json()) as { items: Array<{ seller_id: number }> }).items[0];
+  expect(firstProd).toBeTruthy();
+  for (const url of [
+    `${PROD_GW_80}/users/${firstProd!.seller_id}/profile`,
+    `${PROD_GW_80}/api/users/${firstProd!.seller_id}/profile`,
+    `${PROD_GW_3000}/api/users/${firstProd!.seller_id}/profile`,
+  ]) {
+    const profRes = await request.get(url);
+    expect(profRes.status(), `Expected 200 for ${url}`).toBe(200);
+    const prof = (await profRes.json()) as Record<string, unknown>;
+    expect(prof).toHaveProperty('id', firstProd!.seller_id);
+    expect(prof).not.toHaveProperty('email');
+    expect(prof).not.toHaveProperty('role');
+    expect(prof).not.toHaveProperty('status');
+  }
+  const missingProf = await request.get(`${PROD_GW_3000}/api/users/999999/profile`);
+  expect(missingProf.status()).toBe(404);
 
   for (const path of [
     '/internal',

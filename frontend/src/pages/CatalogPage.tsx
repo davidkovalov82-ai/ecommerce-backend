@@ -9,6 +9,7 @@ import { Button, ButtonLink } from '../components/Button';
 import { ProductCard } from '../components/ProductCard';
 import { Select, type SelectOption } from '../components/Select';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
+import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
 import { getErrorText } from '../utils/errors';
 
 const PAGE_SIZE = 12;
@@ -93,6 +94,16 @@ export function CatalogPage() {
   });
 
   const items = productsQuery.data?.pages.flatMap((p) => p.items) ?? [];
+  const fallbackItems = newestFallbackQuery.data?.items ?? [];
+  const catalogKey = JSON.stringify({ q, categoryId, priceMin, priceMax, sort });
+  const revealMap = useCardReveal(
+    catalogKey,
+    items.map((p) => p.id),
+  );
+  const fallbackRevealMap = useCardReveal(
+    `empty-fallback:${q}`,
+    fallbackItems.map((p) => p.id),
+  );
   const activeCategory = categoriesQuery.data?.find((c) => c.id === categoryId);
 
   const activePresetId =
@@ -143,12 +154,17 @@ export function CatalogPage() {
             В дорогу
           </ButtonLink>
         </div>
-        {newestFallbackQuery.data && newestFallbackQuery.data.items.length > 0 ? (
+        {fallbackItems.length > 0 ? (
           <section className="polka-section">
             <h2 className="polka-h2">Новинки</h2>
             <div className="polka-grid-5">
-              {newestFallbackQuery.data.items.map((product) => (
-                <ProductCard key={product.id} product={product} compact />
+              {fallbackItems.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  compact
+                  revealClass={getCardRevealClass(fallbackRevealMap.get(product.id))}
+                />
               ))}
             </div>
           </section>
@@ -170,6 +186,7 @@ export function CatalogPage() {
                   key={preset.id}
                   size="sm"
                   variant={selected ? 'dark' : 'soft'}
+                  className="polka-price-chip"
                   aria-pressed={selected}
                   onClick={() => applyPreset(preset)}
                 >
@@ -215,7 +232,11 @@ export function CatalogPage() {
           <>
             <div className="polka-grid-4">
               {items.map((product) => (
-                <ProductCard key={product.id} product={product} />
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  revealClass={getCardRevealClass(revealMap.get(product.id))}
+                />
               ))}
             </div>
             {productsQuery.hasNextPage ? (

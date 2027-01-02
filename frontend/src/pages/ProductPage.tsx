@@ -2,13 +2,16 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { fetchCategories, fetchProduct, fetchProducts } from '../api/catalog';
+import { fetchPublicProfile } from '../api/users';
+import { AvatarCircle } from '../components/AvatarCircle';
 import { Button } from '../components/Button';
 import { useCart } from '../components/CartContext';
 import { ProductCard } from '../components/ProductCard';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
+import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
 import { ApiError, getErrorText } from '../utils/errors';
-import { formatPrice, formatProductDetailStock } from '../utils/format';
+import { formatMemberSince, formatPrice, formatProductDetailStock } from '../utils/format';
 import { NotFoundPage } from './NotFoundPage';
 
 export function ProductPage() {
@@ -34,6 +37,15 @@ export function ProductPage() {
     staleTime: 60_000,
   });
 
+  const sellerId = productQuery.data?.seller_id;
+  const sellerQuery = useQuery({
+    queryKey: ['user-profile', sellerId],
+    queryFn: () => fetchPublicProfile(sellerId!),
+    enabled: Boolean(sellerId),
+    staleTime: 60_000,
+    retry: false,
+  });
+
   const relatedQuery = useQuery({
     queryKey: ['products', 'related', productQuery.data?.category_id],
     queryFn: () =>
@@ -45,6 +57,17 @@ export function ProductPage() {
       }),
     enabled: Boolean(productQuery.data),
   });
+
+  const product = productQuery.data;
+  const relatedItems = product
+    ? (relatedQuery.data?.items ?? [])
+        .filter((item) => item.id !== product.id)
+        .slice(0, 5)
+    : [];
+  const relatedRevealMap = useCardReveal(
+    `product-related:${validId ? productId : 'invalid'}`,
+    relatedItems.map((item) => item.id),
+  );
 
   if (!validId) {
     return <NotFoundPage />;
@@ -68,7 +91,6 @@ export function ProductPage() {
     );
   }
 
-  const product = productQuery.data;
   if (!product) {
     return <NotFoundPage />;
   }
@@ -79,9 +101,10 @@ export function ProductPage() {
   const clampedQty = Math.min(qty, maxQty);
   const inCart = quantities.has(product.id);
   const busy = isBusy(product.id);
-  const relatedItems = (relatedQuery.data?.items ?? [])
-    .filter((item) => item.id !== product.id)
-    .slice(0, 5);
+  const seller = sellerQuery.isSuccess ? sellerQuery.data : null;
+  const sellerSince = seller
+    ? formatMemberSince(seller.registered_year, seller.registered_month)
+    : null;
 
   return (
     <>
@@ -167,12 +190,40 @@ export function ProductPage() {
               <p className="polka-product-desc">{product.description}</p>
             </>
           ) : null}
+          {seller ? (
+            <section className="polka-product-seller" aria-label="Продавец">
+              <h2 className="polka-product-desc-heading">Продавец</h2>
+              <div className="polka-seller-box">
+                <AvatarCircle avatar={seller.avatar} size="seller" />
+                <div className="polka-seller-copy">
+                  <b className="polka-seller-name">
+                    {seller.display_name?.trim() || 'Продавец'}
+                  </b>
+                  {sellerSince ? (
+                    <span className="polka-seller-since">{sellerSince}</span>
+                  ) : null}
+                  {seller.about ? (
+                    <p className="polka-seller-about">{seller.about}</p>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          ) : null}
           <div className="polka-product-note">
             До отправки заказ можно отменить, и деньги вернутся на карту.
           </div>
         </div>
       </section>
-      {relatedItems.length > 0 ? (
+      {relatedQuery.isLoading ? (
+        <section className="polka-section">
+          <div className="polka-section-head">
+            <h2 className="polka-h2">
+              {category ? `Ещё из категории «${category.name}»` : 'Ещё товары'}
+            </h2>
+          </div>
+          <ProductGridSkeleton count={5} columns={5} />
+        </section>
+      ) : relatedItems.length > 0 ? (
         <section className="polka-section">
           <div className="polka-section-head">
             <h2 className="polka-h2">
@@ -181,7 +232,12 @@ export function ProductPage() {
           </div>
           <div className="polka-grid-5">
             {relatedItems.map((item) => (
-              <ProductCard key={item.id} product={item} compact />
+              <ProductCard
+                key={item.id}
+                product={item}
+                compact
+                revealClass={getCardRevealClass(relatedRevealMap.get(item.id))}
+              />
             ))}
           </div>
         </section>
