@@ -9,7 +9,8 @@ RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.27.5-alpine AS runtime
 
-COPY --chown=101:101 nginx.conf /etc/nginx/conf.d/default.conf
+ENV NGINX_ENTRYPOINT_QUIET_LOGS=1
+COPY --chown=101:101 nginx.conf /etc/nginx/nginx.conf
 COPY --from=builder --chown=101:101 /app/dist /usr/share/nginx/html
 
 USER 101

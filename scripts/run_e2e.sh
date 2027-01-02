@@ -237,14 +237,14 @@ if [ "${SUITE}" = "storefront" ]; then
   echo "==> [2/2] Running Playwright storefront E2E verification..."
   docker run --rm \
     --network "${PROJECT_NAME}_default" \
-    -v "${ROOT_DIR}/frontend:/work/frontend" \
+    -v "${ROOT_DIR}/frontend:/src/frontend:ro" \
     -w /work/frontend \
     -e "STOREFRONT_URL=http://gateway:3000" \
     -e "MAILPIT_URL=http://mailpit:8025" \
     -e "GATEWAY_PROD_URL=http://${PROD_RL_CONTAINER_NAME}:80" \
     -e "GATEWAY_PROD_STOREFRONT_URL=http://${PROD_RL_CONTAINER_NAME}:3000" \
     mcr.microsoft.com/playwright:v1.52.0-noble \
-    npx --no-install playwright test
+    sh -ec 'mkdir -p /work/frontend && cp /src/frontend/package.json /src/frontend/package-lock.json /src/frontend/playwright.config.ts /work/frontend/ && cp -R /src/frontend/e2e /work/frontend/e2e && npm ci --no-audit --no-fund && npx --no-install playwright test'
 
   echo "==> [DONE] storefront E2E suite completed successfully."
   exit 0

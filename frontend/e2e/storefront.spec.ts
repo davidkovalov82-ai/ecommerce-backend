@@ -70,7 +70,7 @@ test('catalog filters, sorting, search empty, pagination, collections, product a
 
   // Collections render real seeded shelf items.
   await page.goto('/collections/home');
-  await expect(page.getByRole('heading', { name: 'Для дома' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Для дома', exact: true })).toBeVisible();
   await expect(page.getByText('Настольная лампа с абажуром').first()).toBeVisible();
   await expect(page.getByText('Стул с деревянными ножками').first()).toBeVisible();
 
