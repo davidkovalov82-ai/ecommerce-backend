@@ -39,6 +39,28 @@ PROD_RL_PORT="58090"
 PROD_RL_STOREFRONT_PORT="58091"
 STOREFRONT_CREDS_FILE=""
 
+pick_free_port() {
+  local start_port="$1"
+  local end_port="$2"
+  python3 - "$start_port" "$end_port" <<'PY'
+import socket
+import sys
+
+start_port = int(sys.argv[1])
+end_port = int(sys.argv[2])
+for port in range(start_port, end_port + 1):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+        print(port)
+        sys.exit(0)
+sys.stderr.write(f"No free port found in range {start_port}..{end_port}\n")
+sys.exit(1)
+PY
+}
+
 bash "${ROOT_DIR}/scripts/prepare_e2e_keys.sh" "${KEYS_DIR}"
 export USERS_E2E_JWT_PRIVATE_KEY_PATH="${KEYS_DIR}/jwt_private.pem"
 export USERS_E2E_JWT_PUBLIC_KEY_PATH="${KEYS_DIR}/jwt_public.pem"
@@ -77,7 +99,7 @@ case "${SUITE}" in
     OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"
     COMPOSE_ARGS+=(-f "${OBS_COMPOSE}")
     export OBSERVABILITY_COMPOSE_PROJECT="${PROJECT_NAME}"
-    export GRAFANA_PORT="53000"
+    export GRAFANA_PORT="$(pick_free_port 23000 23999)"
     export GRAFANA_ADMIN_USER="admin"
     export GRAFANA_ADMIN_PASSWORD="e2e-grafana-secret-${RANDOM}-ok"
     LOG_SERVICES=(loki alloy grafana)
@@ -123,7 +145,7 @@ YAML
     export PROMETHEUS_RULES_DIR="${OBS_TMP_DIR}/rules"
     export ALERTMANAGER_CONFIG_FILE="${OBS_TMP_DIR}/alertmanager.yml"
     export OBSERVABILITY_COMPOSE_PROJECT="${PROJECT_NAME}"
-    export GRAFANA_PORT="53000"
+    export GRAFANA_PORT="$(pick_free_port 23000 23999)"
     export GRAFANA_ADMIN_USER="admin"
     export GRAFANA_ADMIN_PASSWORD="e2e-grafana-secret-${RANDOM}-ok"
     LOG_SERVICES=(prometheus alertmanager grafana postgres-exporter rabbitmq payments-outbox orders-outbox)
