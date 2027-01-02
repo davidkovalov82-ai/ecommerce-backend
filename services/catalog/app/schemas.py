@@ -2,6 +2,7 @@
 
 import datetime
 from typing import Any, Literal, Self
+from urllib.parse import unquote, urlsplit
 
 from pydantic import (
     BaseModel,
@@ -27,6 +28,64 @@ def _normalize_description(v: object) -> object:
         trimmed = v.strip()
         return trimmed or None
     return v
+
+
+def _validate_image_url(v: object) -> object:
+    """Валидира image_url: допуска само https:// или относителен път /images/..."""
+    if v is None:
+        return None
+    if not isinstance(v, str):
+        return v
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in v):
+        raise ValueError("image_url must not contain control characters")
+    trimmed = v.strip()
+    if not trimmed:
+        raise ValueError("image_url must not be empty")
+    if len(trimmed) > 2048:
+        raise ValueError("image_url must be at most 2048 characters")
+    if any(ch.isspace() for ch in trimmed):
+        raise ValueError("image_url must not contain whitespace")
+
+    decoded = unquote(trimmed)
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded):
+        raise ValueError("image_url must not contain control characters")
+    if "\\" in trimmed or "\\" in decoded:
+        raise ValueError("image_url must not contain backslashes")
+    if ".." in trimmed or ".." in decoded:
+        raise ValueError("image_url must not contain path traversal segments")
+
+    if trimmed.startswith("/images/"):
+        if len(trimmed) <= len("/images/"):
+            raise ValueError("Relative image_url must point to a file under /images/")
+        parsed = urlsplit(trimmed)
+        if (
+            parsed.scheme
+            or parsed.netloc
+            or not parsed.path.startswith("/images/")
+            or "//" in parsed.path
+        ):
+            raise ValueError("Invalid relative image_url path")
+        return trimmed
+
+    if trimmed.lower().startswith("https://"):
+        parsed = urlsplit(trimmed)
+        try:
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("Invalid port in image_url") from exc
+        if (
+            parsed.scheme.lower() != "https"
+            or parsed.username is not None
+            or parsed.password is not None
+            or "@" in parsed.netloc
+            or not parsed.hostname
+        ):
+            raise ValueError(
+                "https image_url must have a valid host and no embedded credentials"
+            )
+        return trimmed
+
+    raise ValueError("image_url must be an https:// URL or a relative /images/ path")
 
 
 class CategoryCreateRequest(BaseModel):
@@ -83,6 +142,7 @@ class ProductCreateRequest(BaseModel):
 
     title: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=2048)
     price_minor: StrictInt = Field(ge=0, le=2_147_483_647)
     currency: Literal["EUR"]
     stock: StrictInt = Field(ge=0, le=2_147_483_647)
@@ -103,6 +163,12 @@ class ProductCreateRequest(BaseModel):
         """Нормализира незадължителното описание."""
         return _normalize_description(v)
 
+    @field_validator("image_url", mode="before")
+    @classmethod
+    def validate_image_url(cls, v: object) -> object:
+        """Валидира незадължителния URL на картинката."""
+        return _validate_image_url(v)
+
 
 class ProductUpdateRequest(BaseModel):
     """Схема за частично обновяване на продукт от собственика му (PATCH)."""
@@ -111,6 +177,7 @@ class ProductUpdateRequest(BaseModel):
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=2000)
+    image_url: str | None = Field(default=None, max_length=2048)
     price_minor: StrictInt | None = Field(default=None, ge=0, le=2_147_483_647)
     currency: Literal["EUR"] | None = None
     stock: StrictInt | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -126,7 +193,7 @@ class ProductUpdateRequest(BaseModel):
         if not data:
             raise ValueError("Payload must contain at least one field to update")
         for key, value in data.items():
-            if key not in ("category_id", "description") and value is None:
+            if key not in ("category_id", "description", "image_url") and value is None:
                 raise ValueError(f"Field '{key}' cannot be null")
         return data
 
@@ -144,6 +211,12 @@ class ProductUpdateRequest(BaseModel):
         """Нормализира незадължителното описание."""
         return _normalize_description(v)
 
+    @field_validator("image_url", mode="before")
+    @classmethod
+    def validate_image_url(cls, v: object) -> object:
+        """Валидира незадължителния URL на картинката."""
+        return _validate_image_url(v)
+
 
 class ProductResponse(BaseModel):
     """Схема за публичен отговор с данни за продукт."""
@@ -155,6 +228,7 @@ class ProductResponse(BaseModel):
     category_id: int | None = None
     title: str
     description: str | None = None
+    image_url: str | None = None
     price_minor: int
     currency: str
     stock: int

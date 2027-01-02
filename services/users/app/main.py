@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.api import auth_router, internal_router, router
+from app.api import admin_router, auth_router, internal_router, router
 from app.config import get_api_settings
 from app.db import db
 from app.logging_config import (
@@ -61,4 +61,5 @@ register_metrics(app, "users")
 
 app.include_router(router)
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(internal_router)

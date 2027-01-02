@@ -12,6 +12,7 @@ os.environ.setdefault("DB_ADMIN_NAME", "commerce")
 os.environ.setdefault(
     "PAYMENTS_INTERNAL_AUTH_TOKEN", "test-internal-payments-token-32b!"
 )
+os.environ.setdefault("USERS_INTERNAL_AUTH_TOKEN", "test-users-internal-token-32b!")
 os.environ.setdefault("RABBITMQ_USER", "guest")
 os.environ.setdefault("RABBITMQ_PASSWORD", "guest")
 

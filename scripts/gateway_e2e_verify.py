@@ -183,8 +183,22 @@ def verify_internal_blocked() -> None:
     assert r_api.status_code == 200, f"/api/products failed: {r_api.status_code}"
     assert r_api.headers.get("X-Request-ID") == "req_api_prefix_check"
     assert_security_headers(r_api, "api-products")
+
+    # Admin routes are reachable through Gateway (and /api) and require auth (401, not 404)
+    for admin_path in (
+        "/admin/users",
+        "/api/admin/users",
+        "/admin/refunds",
+        "/api/admin/refunds",
+    ):
+        r_adm = httpx.get(f"{GATEWAY_URL}{admin_path}", timeout=5.0)
+        assert r_adm.status_code == 401, (
+            f"Expected 401 on {admin_path}, got {r_adm.status_code}: {r_adm.text}"
+        )
+        assert_security_headers(r_adm, f"admin-unauth-{admin_path}")
+
     print(
-        "   OK: /internal*, /metrics*, and /api/* variants blocked with 404 JSON; /api/products works."
+        "   OK: /internal*, /metrics*, and /api/* variants blocked with 404 JSON; /api/products and /admin/* routes work."
     )
 
 

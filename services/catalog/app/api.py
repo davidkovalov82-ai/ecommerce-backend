@@ -190,6 +190,7 @@ def create_product(
             seller_id=current_user.user_id,
             title=data.title,
             description=data.description,
+            image_url=data.image_url,
             price_minor=data.price_minor,
             currency=data.currency,
             stock=data.stock,

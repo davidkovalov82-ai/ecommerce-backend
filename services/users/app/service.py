@@ -8,7 +8,7 @@ import secrets
 import smtplib
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 
 from pwdlib import PasswordHash
@@ -222,6 +222,24 @@ class UserService:
     def get_user_by_id(self, user_id: int) -> User | None:
         """Връща потребител по ID или None ако не съществува."""
         return self._user_repository.get_by_id(user_id)
+
+    def list_users_admin(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        email: str | None = None,
+        role: str | None = None,
+        status: str | None = None,
+    ) -> tuple[Sequence[User], int]:
+        """Връща списък с потребители и общ брой за администраторска проверка."""
+        return self._user_repository.list_users_admin(
+            limit=limit,
+            offset=offset,
+            email=email,
+            role=role,
+            status=status,
+        )
 
     def register_user(self, email: str, password: str) -> User:
         """Сценарий: регистрация на нов потребител (винаги с роля 'customer' и статус 'active')."""

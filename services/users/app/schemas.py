@@ -1,5 +1,7 @@
 """Pydantic схеми за API на Users."""
 
+from typing import Literal
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -201,6 +203,31 @@ class InternalUserResponse(BaseModel):
     status: str
     token_version: int
     display_name: str | None = None
+
+
+class AdminUserItem(BaseModel):
+    """Публично за админа представяне на потребител (без парола, хеш и token_version)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    role: str
+    status: str
+    display_name: str | None = None
+
+
+class AdminUserListResponse(BaseModel):
+    """Странициран отговор за администраторския списък с потребители."""
+
+    items: list[AdminUserItem]
+    total: int
+    limit: int
+    offset: int
+
+
+AdminRoleFilter = Literal["customer", "admin"]
+AdminStatusFilter = Literal["active", "blocked", "closed"]
 
 
 class HealthResponse(BaseModel):

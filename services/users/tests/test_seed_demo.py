@@ -1,0 +1,260 @@
+"""Тестове за scripts/seed_demo.py (безопасност, Retry-After, права 0600, идемпотентност)."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import stat
+import sys
+import urllib.error
+from email.message import Message
+from pathlib import Path
+from typing import Any, Self
+
+import pytest
+
+_SEED_SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "seed_demo.py"
+_SPEC = importlib.util.spec_from_file_location("seed_demo_module", _SEED_SCRIPT_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+seed_demo = importlib.util.module_from_spec(_SPEC)
+sys.modules["seed_demo_module"] = seed_demo
+_SPEC.loader.exec_module(seed_demo)
+
+
+def test_seed_refuses_without_explicit_opt_in(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="ALLOW_DEMO_SEED=true"):
+        seed_demo.run_seed(
+            env={
+                "DEMO_BASE_URL": "http://localhost:8000",
+                "DEMO_CREDENTIALS_FILE": str(tmp_path / ".demo-credentials"),
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://shop.example.com",
+        "http://192.168.1.10:8000",
+        "http://user:pass@localhost:8000",
+        "ftp://localhost:8000",
+        "http://localhost.evil.com:8000",
+    ],
+)
+def test_seed_refuses_non_localhost_or_unsafe_url(tmp_path: Path, bad_url: str) -> None:
+    with pytest.raises(SystemExit):
+        seed_demo.run_seed(
+            env={
+                "ALLOW_DEMO_SEED": "true",
+                "DEMO_BASE_URL": bad_url,
+                "DEMO_CREDENTIALS_FILE": str(tmp_path / ".demo-credentials"),
+            }
+        )
+
+
+def test_credentials_file_mode_0600_and_never_logged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    creds_file = tmp_path / ".demo-credentials"
+    creds = seed_demo.load_or_create_credentials(creds_file)
+    mode = stat.S_IMODE(creds_file.stat().st_mode)
+    assert mode == 0o600
+    assert len(creds) == 5
+    for pw in creds.values():
+        assert 15 <= len(pw) <= 128
+
+    captured = capsys.readouterr()
+    for pw in creds.values():
+        assert pw not in captured.out
+        assert pw not in captured.err
+
+
+def test_request_json_retries_429_respecting_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    attempts = {"count": 0}
+
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+    def fake_urlopen(req: object, timeout: float = 15.0) -> _FakeResp:
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            headers = Message()
+            headers["Retry-After"] = "3"
+            raise urllib.error.HTTPError(
+                url="http://localhost:8000/api/categories",
+                code=429,
+                msg="Too Many Requests",
+                hdrs=headers,
+                fp=io.BytesIO(b'{"detail":"rate limited"}'),
+            )
+        return _FakeResp()
+
+    monkeypatch.setattr(seed_demo.urllib.request, "urlopen", fake_urlopen)
+    status, data = seed_demo.request_json(
+        "GET",
+        "http://localhost:8000/api/categories",
+        sleep_fn=sleeps.append,
+    )
+    assert status == 200
+    assert data == {"ok": True}
+    assert attempts["count"] == 2
+    assert sleeps == [3.25]
+
+
+def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
+    creds_file = tmp_path / ".demo-credentials"
+    users: dict[str, dict[str, Any]] = {}
+    categories: dict[int, dict[str, Any]] = {
+        99: {"id": 99, "name": "Foreign Category"},
+    }
+    products: list[dict[str, Any]] = [
+        {
+            "id": 500,
+            "seller_id": 777,
+            "title": "Foreign Product",
+            "category_id": 99,
+            "price_minor": 1234,
+            "stock": 5,
+        }
+    ]
+    next_user_id = 1
+    next_cat_id = 100
+    next_prod_id = 501
+    admin_calls: list[dict[str, Any]] = []
+
+    def fake_bootstrap(
+        *, email: str, password: str, display_name: str, env: Any
+    ) -> None:
+        nonlocal next_user_id
+        admin_calls.append({"email": email, "display_name": display_name})
+        if email not in users:
+            users[email] = {
+                "id": next_user_id,
+                "email": email,
+                "password": password,
+                "role": "admin",
+                "display_name": display_name,
+            }
+            next_user_id += 1
+
+    def fake_http(
+        method: str,
+        url: str,
+        *,
+        payload: dict[str, Any] | None = None,
+        token: str | None = None,
+    ) -> tuple[int, Any]:
+        nonlocal next_user_id, next_cat_id, next_prod_id
+        path = url.split("http://127.0.0.1:8000", 1)[1]
+
+        if method == "POST" and path == "/api/auth/login":
+            assert payload is not None
+            u = users.get(payload["email"])
+            if not u or u["password"] != payload["password"]:
+                return 401, {"code": "INVALID_CREDENTIALS"}
+            return 200, {"access_token": f"tok:{u['email']}"}
+
+        if method == "POST" and path == "/api/users":
+            assert payload is not None
+            if payload["email"] in users:
+                return 409, {"code": "EMAIL_ALREADY_EXISTS"}
+            users[payload["email"]] = {
+                "id": next_user_id,
+                "email": payload["email"],
+                "password": payload["password"],
+                "role": "customer",
+                "display_name": None,
+            }
+            next_user_id += 1
+            return 201, {"email": payload["email"]}
+
+        if method == "GET" and path == "/api/users/me":
+            assert token is not None
+            email = token.split("tok:", 1)[1]
+            u = users[email]
+            return 200, {
+                "id": u["id"],
+                "email": email,
+                "display_name": u["display_name"],
+            }
+
+        if method == "PATCH" and path == "/api/users/me":
+            assert token is not None and payload is not None
+            email = token.split("tok:", 1)[1]
+            users[email]["display_name"] = payload["display_name"]
+            return 200, {
+                "id": users[email]["id"],
+                "display_name": payload["display_name"],
+            }
+
+        if method == "GET" and path == "/api/categories":
+            return 200, list(categories.values())
+
+        if method == "POST" and path == "/api/categories":
+            assert payload is not None and token == "tok:admin@demo.example.com"
+            cat = {"id": next_cat_id, "name": payload["name"]}
+            categories[next_cat_id] = cat
+            next_cat_id += 1
+            return 201, cat
+
+        if method == "GET" and path.startswith("/api/users/me/products"):
+            assert token is not None
+            email = token.split("tok:", 1)[1]
+            seller_id = users[email]["id"]
+            own = [p for p in products if p["seller_id"] == seller_id]
+            return 200, {"items": own, "limit": 100, "offset": 0}
+
+        if method == "POST" and path == "/api/products":
+            assert token is not None and payload is not None
+            email = token.split("tok:", 1)[1]
+            prod = {
+                "id": next_prod_id,
+                "seller_id": users[email]["id"],
+                **payload,
+            }
+            products.append(prod)
+            next_prod_id += 1
+            return 201, prod
+
+        raise AssertionError(f"Unexpected call: {method} {path}")
+
+    env = {
+        "ALLOW_DEMO_SEED": "true",
+        "DEMO_BASE_URL": "http://127.0.0.1:8000",
+        "DEMO_CREDENTIALS_FILE": str(creds_file),
+    }
+
+    first = seed_demo.run_seed(
+        env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
+    )
+    assert first["users_created"] == 4
+    assert first["categories_created"] == 5
+    assert first["products_created"] == 24
+    assert sum(1 for p in products if p["stock"] == 0) == 1
+    assert categories[99]["name"] == "Foreign Category"
+    assert products[0]["title"] == "Foreign Product"
+    assert products[0]["seller_id"] == 777
+    assert stat.S_IMODE(creds_file.stat().st_mode) == 0o600
+
+    second = seed_demo.run_seed(
+        env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
+    )
+    assert second["users_created"] == 0
+    assert second["categories_created"] == 0
+    assert second["products_created"] == 0
+    assert len(categories) == 6  # 1 foreign + 5 demo
+    assert len(products) == 25  # 1 foreign + 24 demo
+    assert len(users) == 5
+    assert products[0]["price_minor"] == 1234

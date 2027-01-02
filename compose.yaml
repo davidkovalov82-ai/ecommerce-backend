@@ -350,14 +350,20 @@ services:
     depends_on:
       payments-migrate:
         condition: service_completed_successfully
+      users:
+        condition: service_healthy
     environment:
-      <<: *payments-db-env
+      <<: [*payments-db-env, *jwt-verify-env]
       PAYMENTS_INTERNAL_AUTH_TOKEN: ${PAYMENTS_INTERNAL_AUTH_TOKEN:?Set PAYMENTS_INTERNAL_AUTH_TOKEN in .env}
+      USERS_BASE_URL: ${USERS_BASE_URL:-http://users:8002}
+      USERS_INTERNAL_AUTH_TOKEN: ${USERS_INTERNAL_AUTH_TOKEN:?Set USERS_INTERNAL_AUTH_TOKEN in .env}
       STRIPE_MODE: ${STRIPE_MODE:-test}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
-      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-http://localhost:8000/orders/{order_id}?payment=success}
-      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-http://localhost:8000/orders/{order_id}?payment=cancelled}
+      STRIPE_SUCCESS_URL: ${STRIPE_SUCCESS_URL:-http://localhost:3000/checkout/success?order_id={order_id}}
+      STRIPE_CANCEL_URL: ${STRIPE_CANCEL_URL:-http://localhost:3000/checkout/cancel?order_id={order_id}}
+    volumes:
+      - ./services/users/jwt_public.pem:/app/jwt_public.pem:ro
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
     healthcheck:
       <<: *api-healthcheck-slow

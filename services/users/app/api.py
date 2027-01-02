@@ -9,6 +9,7 @@ from fastapi import (
     Depends,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -28,6 +29,10 @@ from app.dependencies import (
     require_internal_auth,
 )
 from app.schemas import (
+    AdminRoleFilter,
+    AdminStatusFilter,
+    AdminUserItem,
+    AdminUserListResponse,
     ChangePasswordRequest,
     CookieTokenResponse,
     HealthResponse,
@@ -64,6 +69,7 @@ from app.tokens import create_access_token
 
 router = APIRouter(tags=["users"])
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
+admin_router = APIRouter(prefix="/admin", tags=["admin-users"])
 internal_router = APIRouter(prefix="/internal/users", tags=["internal-users"])
 
 
@@ -673,6 +679,32 @@ def get_public_key() -> dict[str, str]:
         "issuer": settings.jwt_issuer,
         "audience": settings.jwt_audience,
     }
+
+
+@admin_router.get("/users", response_model=AdminUserListResponse)
+def list_admin_users(
+    _current_admin: AdminUserDep,
+    user_service: UserServiceDep,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    email: str | None = Query(default=None, max_length=255),
+    role: Annotated[AdminRoleFilter | None, Query()] = None,
+    user_status: Annotated[AdminStatusFilter | None, Query(alias="status")] = None,
+) -> AdminUserListResponse:
+    """Администраторски списък с потребители (пагинация, търсене по email, филтри)."""
+    items, total = user_service.list_users_admin(
+        limit=limit,
+        offset=offset,
+        email=email,
+        role=role,
+        status=user_status,
+    )
+    return AdminUserListResponse(
+        items=[AdminUserItem.model_validate(u) for u in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @internal_router.get(

@@ -31,6 +31,41 @@ class UserRepository:
         stmt = select(User).where(User.email == email)
         return self._session.scalar(stmt)
 
+    def list_users_admin(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        email: str | None = None,
+        role: str | None = None,
+        status: str | None = None,
+    ) -> tuple[Sequence[User], int]:
+        """Връща страница с потребители и общ брой за админ списъка с филтри."""
+        conditions = []
+        if email is not None and email.strip():
+            escaped = (
+                email.strip()
+                .lower()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            conditions.append(User.email.ilike(f"%{escaped}%", escape="\\"))
+        if role is not None:
+            conditions.append(User.role == role)
+        if status is not None:
+            conditions.append(User.status == status)
+
+        count_stmt = select(func.count(User.id))
+        items_stmt = select(User).order_by(User.id.asc()).limit(limit).offset(offset)
+        if conditions:
+            count_stmt = count_stmt.where(*conditions)
+            items_stmt = items_stmt.where(*conditions)
+
+        total = int(self._session.scalar(count_stmt) or 0)
+        items = self._session.scalars(items_stmt).all()
+        return items, total
+
     def create(self, user: User) -> User:
         """Добавя потребител в текущата сесия и прави flush."""
         self._session.add(user)
