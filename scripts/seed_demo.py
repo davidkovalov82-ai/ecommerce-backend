@@ -49,12 +49,14 @@ DEMO_USERS: tuple[dict[str, str], ...] = (
         "email": "buyer1@demo.example.com",
         "display_name": "Анна Покупатель",
         "role": "customer",
+        "avatar": "camera",
     },
     {
         "key": "buyer2",
         "email": "buyer2@demo.example.com",
         "display_name": "Борис Покупатель",
         "role": "customer",
+        "avatar": "mug",
     },
 )
 
@@ -580,6 +582,138 @@ def _list_seller_products(
     return products
 
 
+DEMO_FAVORITES: tuple[tuple[str, str], ...] = (
+    ("buyer1", "Беспроводные наушники"),
+    ("buyer1", "Проигрыватель пластинок"),
+    ("buyer1", "Настольная лампа с абажуром"),
+    ("buyer2", "Городской рюкзак, 22 литра"),
+    ("buyer2", "Чайник для плиты, 2 литра"),
+    ("buyer2", "Кроссовки для бега"),
+)
+
+DEMO_REVIEWS: tuple[tuple[str, str, int, str], ...] = (
+    (
+        "buyer1",
+        "Беспроводные наушники",
+        5,
+        "Звук чистый и ровный, удобно сидят весь день 👍",
+    ),
+    (
+        "buyer2",
+        "Беспроводные наушники",
+        4,
+        "Хорошая модель за свои деньги, в дороге спасает от шума.",
+    ),
+    (
+        "buyer1",
+        "Проигрыватель пластинок",
+        5,
+        "Очень тёплое звучание и аккуратный корпус, довольна покупкой ✨",
+    ),
+    (
+        "buyer2",
+        "Настольная лампа с абажуром",
+        5,
+        "Светит мягко и уютно, на рабочем столе смотрится отлично.",
+    ),
+    (
+        "buyer1",
+        "Настольная лампа с абажуром",
+        4,
+        "Пришла целая, собирается за пару минут.",
+    ),
+    (
+        "buyer2",
+        "Стул с деревянными ножками",
+        5,
+        "Устойчивый и удобный, хорошо вписался в комнату.",
+    ),
+    (
+        "buyer1",
+        "Чайник для плиты, 2 литра",
+        5,
+        "Закипает быстро, ручка не греется 😊",
+    ),
+    (
+        "buyer2",
+        "Городской рюкзак, 22 литра",
+        4,
+        "Вместительный и лёгкий, ношу каждый день.",
+    ),
+)
+
+
+def _seed_favorites_and_reviews(
+    base_url: str,
+    tokens: dict[str, str],
+    product_ids_by_title: dict[str, int],
+    http_fn: Callable[..., tuple[int, Any]],
+) -> tuple[int, int]:
+    favorites_created = 0
+    existing_fav_ids: dict[str, set[int]] = {}
+    for buyer_key in ("buyer1", "buyer2"):
+        status, body = http_fn(
+            "GET",
+            f"{base_url}/api/users/me/favorites/ids",
+            token=tokens[buyer_key],
+        )
+        if status == 200 and isinstance(body, dict) and isinstance(body.get("product_ids"), list):
+            existing_fav_ids[buyer_key] = {
+                pid for pid in body["product_ids"] if isinstance(pid, int)
+            }
+        else:
+            existing_fav_ids[buyer_key] = set()
+
+    for buyer_key, title in DEMO_FAVORITES:
+        product_id = product_ids_by_title.get(title.strip().casefold())
+        if product_id is None or product_id in existing_fav_ids[buyer_key]:
+            continue
+        status, _ = http_fn(
+            "PUT",
+            f"{base_url}/api/users/me/favorites/{product_id}",
+            token=tokens[buyer_key],
+        )
+        if status != 200:
+            raise SystemExit(
+                f"Failed to seed favorite '{title}' for {buyer_key}: HTTP {status}"
+            )
+        existing_fav_ids[buyer_key].add(product_id)
+        favorites_created += 1
+
+    reviews_created = 0
+    for buyer_key, title, rating, comment in DEMO_REVIEWS:
+        product_id = product_ids_by_title.get(title.strip().casefold())
+        if product_id is None:
+            continue
+        me_status, me_body = http_fn(
+            "GET",
+            f"{base_url}/api/products/{product_id}/reviews/me",
+            token=tokens[buyer_key],
+        )
+        if (
+            me_status == 200
+            and isinstance(me_body, dict)
+            and me_body.get("review") is not None
+        ):
+            # Отзыв уже есть — не дублируем и не затираем ручные правки.
+            continue
+        status, _ = http_fn(
+            "POST",
+            f"{base_url}/api/products/{product_id}/reviews",
+            token=tokens[buyer_key],
+            payload={"rating": rating, "comment": comment},
+        )
+        if status == 409:
+            continue
+        if status != 201:
+            raise SystemExit(
+                f"Failed to seed review for '{title}' by {buyer_key}: HTTP {status}"
+            )
+        reviews_created += 1
+
+    return favorites_created, reviews_created
+
+
 def run_seed(
     *,
     env: dict[str, str] | os._Environ[str] | None = None,
@@ -722,11 +856,26 @@ def run_seed(
         )
         products_created += 1
 
+    product_ids_by_title: dict[str, int] = {}
+    for seller_map in seller_existing.values():
+        for title_key, prod in seller_map.items():
+            if (
+                not prod.get("is_archived", False)
+                and isinstance(prod.get("id"), int)
+            ):
+                product_ids_by_title[title_key] = prod["id"]
+
+    favorites_created, reviews_created = _seed_favorites_and_reviews(
+        base_url, tokens, product_ids_by_title, http_fn
+    )
+
     return {
         "users_created": users_created,
         "categories_created": categories_created,
         "products_created": products_created,
         "products_updated": products_updated,
+        "favorites_created": favorites_created,
+        "reviews_created": reviews_created,
         "total_categories": len(DEMO_CATEGORIES),
         "total_products": len(DEMO_PRODUCTS),
     }
@@ -740,6 +889,8 @@ def main() -> None:
         f"categories_created={summary['categories_created']} "
         f"products_created={summary['products_created']} "
         f"products_updated={summary['products_updated']} "
+        f"favorites_created={summary['favorites_created']} "
+        f"reviews_created={summary['reviews_created']} "
         f"(demo_categories={summary['total_categories']}, demo_products={summary['total_products']})"
     )
 

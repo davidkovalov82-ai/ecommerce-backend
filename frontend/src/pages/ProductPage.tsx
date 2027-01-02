@@ -6,13 +6,22 @@ import { fetchPublicProfile } from '../api/users';
 import { AvatarCircle } from '../components/AvatarCircle';
 import { Button } from '../components/Button';
 import { useCart } from '../components/CartContext';
+import { HeartButton } from '../components/HeartButton';
 import { ProductCard } from '../components/ProductCard';
 import { ProductImage } from '../components/ProductImage';
+import { ProductReviews } from '../components/ProductReviews';
+import { StarIcon } from '../components/StarIcon';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
-import { formatMemberSince, formatPrice, formatProductDetailStock } from '../utils/format';
+import {
+  formatMemberSince,
+  formatPrice,
+  formatProductDetailStock,
+  formatRating,
+  formatReviewsCount,
+} from '../utils/format';
 import { NotFoundPage } from './NotFoundPage';
 
 export function ProductPage() {
@@ -108,6 +117,15 @@ export function ProductPage() {
     ? formatMemberSince(seller.registered_year, seller.registered_month)
     : null;
 
+  const reviewsCount = product.reviews_count ?? 0;
+  const ratingAverage = product.rating_average ?? null;
+  const scrollToReviews = () => {
+    const target = document.getElementById('reviews');
+    if (!target) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+  };
+
   return (
     <>
       <Link
@@ -125,6 +143,27 @@ export function ProductPage() {
           />
         </div>
         <div className="polka-product-info">
+          <div className="polka-product-rating-row">
+            {reviewsCount > 0 && ratingAverage !== null ? (
+              <>
+                <span className="polka-product-stars" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((k) => (
+                    <StarIcon key={k} filled={k <= Math.round(ratingAverage)} />
+                  ))}
+                </span>
+                <b className="polka-card-rating-val">{formatRating(ratingAverage)}</b>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="polka-reviews-jump-link"
+              onClick={scrollToReviews}
+            >
+              {reviewsCount > 0
+                ? formatReviewsCount(reviewsCount)
+                : 'Оставить первый отзыв'}
+            </button>
+          </div>
           <h1 className="polka-h1">{product.title}</h1>
           <div className="polka-product-price">
             {formatPrice(product.price_minor, product.currency)}
@@ -180,6 +219,12 @@ export function ProductPage() {
             >
               {stockInfo.disabled ? 'Закончился' : inCart ? 'Обновить в корзине' : 'В корзину'}
             </Button>
+            <HeartButton
+              productId={product.id}
+              productTitle={product.title}
+              serverCount={product.favorites_count ?? 0}
+              variant="detail"
+            />
           </div>
           {inCart ? (
             <Link to="/cart" className="polka-back-link">
@@ -220,6 +265,7 @@ export function ProductPage() {
           </div>
         </div>
       </section>
+      <ProductReviews product={product} />
       {relatedQuery.isLoading ? (
         <section className="polka-section">
           <div className="polka-section-head">

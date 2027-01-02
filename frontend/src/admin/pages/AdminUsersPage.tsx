@@ -432,13 +432,19 @@ export function AdminUsersPage() {
                   const badge = getStatusBadge(row.status);
                   return (
                     <tr key={row.id}>
-                      <th scope="row">{row.email}</th>
-                      <td>{row.display_name?.trim() || 'Без имени'}</td>
-                      <td>{getRoleLabel(row.role)}</td>
-                      <td>
+                      <th scope="row" className="polka-admin-user-email">
+                        {row.email}
+                      </th>
+                      <td className="polka-admin-user-name">
+                        {row.display_name?.trim() || 'Без имени'}
+                      </td>
+                      <td className="polka-admin-user-role">
+                        {getRoleLabel(row.role)}
+                      </td>
+                      <td className="polka-admin-user-status">
                         <span className={badge.className}>{badge.label}</span>
                       </td>
-                      <td>
+                      <td className="polka-admin-user-actions">
                         <div className="polka-admin-row-actions">
                           <Button
                             type="button"

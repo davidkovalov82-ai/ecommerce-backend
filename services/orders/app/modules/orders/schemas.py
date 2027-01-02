@@ -188,9 +188,7 @@ class SellerShipmentItemResponse(BaseModel):
     subtotal_minor: int
 
 
-SellerShipmentStatusFilter = Literal[
-    "unshipped", "shipped", "delivered", "cancelled"
-]
+SellerShipmentStatusFilter = Literal["unshipped", "shipped", "delivered", "cancelled"]
 
 
 class SellerShipmentSummaryResponse(BaseModel):

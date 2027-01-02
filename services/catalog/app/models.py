@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     UniqueConstraint,
     func,
@@ -46,6 +47,18 @@ class Product(Base):
         ),
         CheckConstraint("stock >= 0", name="ck_products_stock_non_negative"),
         CheckConstraint("currency = 'EUR'", name="ck_products_currency_eur"),
+        CheckConstraint(
+            "favorites_count >= 0",
+            name="ck_products_favorites_count_non_negative",
+        ),
+        CheckConstraint(
+            "reviews_count >= 0",
+            name="ck_products_reviews_count_non_negative",
+        ),
+        CheckConstraint(
+            "rating_sum >= 0",
+            name="ck_products_rating_sum_non_negative",
+        ),
         Index(
             "ix_products_title_trgm",
             "title",
@@ -98,11 +111,112 @@ class Product(Base):
         default=None,
         index=True,
     )
+    favorites_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    reviews_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    rating_sum: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
 
     @property
     def is_archived(self) -> bool:
         """Проверява дали продуктът е архивиран."""
         return self.archived_at is not None
+
+    @property
+    def rating_average(self) -> float | None:
+        """Връща средната оценка за продукта или None, ако няма отзиви."""
+        if self.reviews_count <= 0:
+            return None
+        return round(self.rating_sum / self.reviews_count, 2)
+
+
+class ProductFavorite(Base):
+    """SQLAlchemy ORM модел за таблицата с избранни продукти."""
+
+    __tablename__ = "product_favorites"
+    __table_args__ = (
+        Index(
+            "ix_product_favorites_user_created",
+            "user_id",
+            text("created_at DESC"),
+            text("product_id DESC"),
+        ),
+        Index("ix_product_favorites_product_id", "product_id"),
+    )
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("products.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=lambda: datetime.datetime.now(datetime.UTC),
+    )
+
+
+class ProductReview(Base):
+    """SQLAlchemy ORM модел за таблицата с отзиви за продукти."""
+
+    __tablename__ = "product_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "product_id",
+            "user_id",
+            name="uq_product_reviews_product_id_user_id",
+        ),
+        CheckConstraint(
+            "rating >= 1 AND rating <= 5",
+            name="ck_product_reviews_rating_range",
+        ),
+        Index(
+            "ix_product_reviews_product_created",
+            "product_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
+        Index("ix_product_reviews_user_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("products.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    comment: Mapped[str | None] = mapped_column(
+        String(1000), nullable=True, default=None
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=lambda: datetime.datetime.now(datetime.UTC),
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=lambda: datetime.datetime.now(datetime.UTC),
+    )
 
 
 class SellerStatus(Base):

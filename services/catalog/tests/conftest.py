@@ -149,6 +149,8 @@ def clean_tables() -> Generator[None]:
 
     def _clean() -> None:
         with TestingSessionLocal() as session:
+            session.execute(text("DELETE FROM product_reviews"))
+            session.execute(text("DELETE FROM product_favorites"))
             session.execute(text("DELETE FROM stock_reservations"))
             session.execute(text("DELETE FROM seller_inbox_events"))
             session.execute(text("DELETE FROM seller_statuses"))

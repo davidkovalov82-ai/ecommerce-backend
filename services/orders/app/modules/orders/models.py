@@ -327,9 +327,7 @@ class Shipment(Base):
     @property
     def order_cancelled(self) -> bool:
         """Връща True, ако платената поръчка е отменена или възстановена."""
-        return bool(
-            self.order and self.order.status in SELLER_CANCELLED_ORDER_STATUSES
-        )
+        return bool(self.order and self.order.status in SELLER_CANCELLED_ORDER_STATUSES)
 
     @property
     def shipping_address(self) -> dict[str, Any] | None:

@@ -14,24 +14,34 @@ from app.dependencies import (
     DbSession,
     verify_internal_auth,
 )
+from app.models import ProductReview
 from app.schemas import (
     ArchivedFilter,
     CategoryCreateRequest,
     CategoryResponse,
     CategoryUpdateRequest,
+    FavoriteIdsResponse,
+    FavoriteListResponse,
+    FavoriteToggleResponse,
+    MyReviewResponse,
     ProductBatchRequest,
     ProductCreateRequest,
     ProductInternalDetails,
     ProductListResponse,
     ProductResponse,
+    ProductReviewListResponse,
     ProductSort,
     ProductUpdateRequest,
+    ReviewCreateRequest,
+    ReviewResponse,
+    ReviewUpdateRequest,
     StockReleaseRequest,
     StockReleaseResponse,
     StockReserveRequest,
     StockReserveResponse,
 )
 from app.service import (
+    CannotReviewOwnProduct,
     CategoryInUse,
     CategoryNameAlreadyExists,
     CategoryNotFound,
@@ -43,11 +53,15 @@ from app.service import (
     ProductNotFound,
     ProductUnavailable,
     ReservationConflict,
+    ReviewAlreadyExists,
+    ReviewForbidden,
+    ReviewNotFound,
 )
 
 categories_router = APIRouter(prefix="/categories", tags=["categories"])
 products_router = APIRouter(prefix="/products", tags=["products"])
 seller_router = APIRouter(prefix="/users/me/products", tags=["seller-products"])
+favorites_router = APIRouter(prefix="/users/me/favorites", tags=["favorites"])
 internal_router = APIRouter(
     prefix="/internal",
     tags=["internal"],
@@ -311,6 +325,267 @@ def get_product(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
         )
+
+
+def _to_review_response(review: ProductReview) -> ReviewResponse:
+    return ReviewResponse(
+        id=review.id,
+        product_id=review.product_id,
+        author_id=review.user_id,
+        rating=review.rating,
+        comment=review.comment,
+        created_at=review.created_at,
+        updated_at=review.updated_at,
+    )
+
+
+@products_router.get("/{product_id}/reviews", response_model=ProductReviewListResponse)
+def list_product_reviews(
+    product_id: int,
+    catalog_service: CatalogServiceDep,
+    limit: int = Query(default=10, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> ProductReviewListResponse:
+    """Публичен списък с отзиви за активен продукт (най-новите първо)."""
+    try:
+        product, reviews, rating_counts = catalog_service.list_product_reviews(
+            product_id=product_id,
+            limit=limit,
+            offset=offset,
+        )
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+    return ProductReviewListResponse(
+        items=[_to_review_response(r) for r in reviews],
+        limit=limit,
+        offset=offset,
+        total=product.reviews_count,
+        rating_average=product.rating_average,
+        rating_counts=rating_counts,
+    )
+
+
+@products_router.get("/{product_id}/reviews/me", response_model=MyReviewResponse)
+def get_my_product_review(
+    product_id: int,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> MyReviewResponse:
+    """Връща собствения отзив на текущия потребител за продукт."""
+    try:
+        review = catalog_service.get_my_review(
+            product_id=product_id,
+            user_id=current_user.user_id,
+        )
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+    return MyReviewResponse(
+        review=_to_review_response(review) if review is not None else None
+    )
+
+
+@products_router.post(
+    "/{product_id}/reviews",
+    response_model=ReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_product_review(
+    product_id: int,
+    data: ReviewCreateRequest,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> ReviewResponse:
+    """Създаване на отзив за продукт (не за собствен товар)."""
+    try:
+        review = catalog_service.create_review(
+            product_id=product_id,
+            user_id=current_user.user_id,
+            rating=data.rating,
+            comment=data.comment,
+        )
+        return _to_review_response(review)
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+    except CannotReviewOwnProduct:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "CANNOT_REVIEW_OWN_PRODUCT",
+                "message": "Seller cannot review their own product",
+            },
+        )
+    except ReviewAlreadyExists:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "REVIEW_ALREADY_EXISTS",
+                "message": "You have already reviewed this product",
+            },
+        )
+
+
+@products_router.patch(
+    "/{product_id}/reviews/{review_id}",
+    response_model=ReviewResponse,
+)
+def update_product_review(
+    product_id: int,
+    review_id: int,
+    data: ReviewUpdateRequest,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> ReviewResponse:
+    """Редакция на собствен отзив."""
+    try:
+        review = catalog_service.update_review(
+            product_id=product_id,
+            review_id=review_id,
+            user_id=current_user.user_id,
+            rating=data.rating,
+            comment=data.comment,
+        )
+        return _to_review_response(review)
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+    except ReviewNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "REVIEW_NOT_FOUND", "message": "Review not found"},
+        )
+    except ReviewForbidden:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": "Only the author can edit this review",
+            },
+        )
+
+
+@products_router.delete(
+    "/{product_id}/reviews/{review_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_product_review(
+    product_id: int,
+    review_id: int,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> None:
+    """Изтриване на отзив (автор или администратор)."""
+    try:
+        catalog_service.delete_review(
+            product_id=product_id,
+            review_id=review_id,
+            actor_user_id=current_user.user_id,
+            actor_role=current_user.role,
+        )
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+    except ReviewNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "REVIEW_NOT_FOUND", "message": "Review not found"},
+        )
+    except ReviewForbidden:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": "Only the author or an admin can delete this review",
+            },
+        )
+
+
+# --- Избрани продукти на текущия потребител ---
+
+
+@favorites_router.get("", response_model=FavoriteListResponse)
+def list_my_favorites(
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+    limit: int = Query(default=12, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> FavoriteListResponse:
+    """Връща списък с активни любими продукти на текущия потребител."""
+    products, total = catalog_service.list_favorites(
+        user_id=current_user.user_id,
+        limit=limit,
+        offset=offset,
+    )
+    return FavoriteListResponse(
+        items=[ProductResponse.model_validate(p) for p in products],
+        limit=limit,
+        offset=offset,
+        total=total,
+    )
+
+
+@favorites_router.get("/ids", response_model=FavoriteIdsResponse)
+def list_my_favorite_ids(
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> FavoriteIdsResponse:
+    """Връща списък от ID на всички активни любими продукти на текущия потребител."""
+    product_ids = catalog_service.list_favorite_ids(user_id=current_user.user_id)
+    return FavoriteIdsResponse(product_ids=product_ids, total=len(product_ids))
+
+
+@favorites_router.put("/{product_id}", response_model=FavoriteToggleResponse)
+def add_my_favorite(
+    product_id: int,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> FavoriteToggleResponse:
+    """Идемпотентно добавяне на продукт в любими."""
+    try:
+        is_fav, count = catalog_service.add_favorite(
+            user_id=current_user.user_id,
+            product_id=product_id,
+        )
+        return FavoriteToggleResponse(
+            product_id=product_id,
+            is_favorite=is_fav,
+            favorites_count=count,
+        )
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+
+
+@favorites_router.delete("/{product_id}", response_model=FavoriteToggleResponse)
+def remove_my_favorite(
+    product_id: int,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> FavoriteToggleResponse:
+    """Идемпотентно премахване на продукт от любими."""
+    is_fav, count = catalog_service.remove_favorite(
+        user_id=current_user.user_id,
+        product_id=product_id,
+    )
+    return FavoriteToggleResponse(
+        product_id=product_id,
+        is_favorite=is_fav,
+        favorites_count=count,
+    )
 
 
 # --- Продукти на текущия продавач ---

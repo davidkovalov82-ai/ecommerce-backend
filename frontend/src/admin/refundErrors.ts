@@ -4,6 +4,7 @@ export type RefundCategory = 'failed' | 'stuck' | 'check' | 'done';
 
 const BLOCKING_DISCREPANCY_REASONS = new Set([
   'partial_succeeded',
+  'partial_refund_amount_mismatch',
   'over_refunded',
   'amount_mismatch',
   'currency_mismatch',
@@ -15,6 +16,7 @@ const BLOCKING_DISCREPANCY_REASONS = new Set([
 
 const DISCREPANCY_LABELS: Record<string, string> = {
   partial_succeeded: 'В Stripe прошла только часть возврата. Проверьте платёж вручную.',
+  partial_refund_amount_mismatch: 'В Stripe прошла только часть возврата. Проверьте платёж вручную.',
   over_refunded: 'В Stripe возвращено больше суммы заказа. Проверьте платёж вручную.',
   amount_mismatch: 'Сумма в Stripe не совпала с суммой заказа. Проверьте платёж вручную.',
   currency_mismatch: 'Валюта в Stripe не совпала с валютой заказа. Проверьте платёж вручную.',
@@ -135,10 +137,10 @@ export function getRefundBadge(item: AdminRefundItem): {
     };
   }
   if (item.status === 'succeeded') {
-    const hasFailedAfterSucceeded = item.discrepancies.some(
-      (d) => d.reason === 'refund_failed_after_succeeded',
-    );
-    if (hasFailedAfterSucceeded) {
+    const hasUnresolvedFailedAfterSucceeded =
+      Boolean(item.last_error?.toLowerCase().includes('refund_failed_after_succeeded')) &&
+      item.discrepancies.some((d) => d.reason === 'refund_failed_after_succeeded');
+    if (hasUnresolvedFailedAfterSucceeded) {
       return {
         label: 'Не прошёл',
         className: 'polka-badge polka-badge-danger',
@@ -172,10 +174,10 @@ export function getRefundRetryability(item: AdminRefundItem): {
     };
   }
 
-  const hasFailedAfterSucceeded = item.discrepancies.some(
-    (d) => d.reason === 'refund_failed_after_succeeded',
-  );
-  if (item.status === 'succeeded' && !hasFailedAfterSucceeded) {
+  const hasUnresolvedFailedAfterSucceeded =
+    Boolean(item.last_error?.toLowerCase().includes('refund_failed_after_succeeded')) &&
+    item.discrepancies.some((d) => d.reason === 'refund_failed_after_succeeded');
+  if (item.status === 'succeeded' && !hasUnresolvedFailedAfterSucceeded) {
     return {
       canRetry: false,
       blockedReason: 'Деньги уже возвращены — повтор не требуется.',

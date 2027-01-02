@@ -126,9 +126,9 @@ export function SellerProductFormPage() {
   if (isEdit && productQuery.data?.is_archived) {
     return (
       <section className="polka-state-box">
-        <h1 className="polka-h2-sub">Товар в архиве</h1>
+        <h1 className="polka-h2-sub">Товар удалён</h1>
         <p className="polka-auth-muted">
-          «{productQuery.data.title}» убран в архив, изменить его нельзя.
+          «{productQuery.data.title}» удалён, изменить его нельзя.
         </p>
         <ButtonLink to="/seller/products" variant="soft" size="md">
           Назад к товарам

@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../auth/AuthContext';
 import { resetAuthClientForTests } from '../api/client';
 import { CartProvider } from './CartContext';
+import { FavoritesProvider } from './FavoritesContext';
 import { Layout } from './Layout';
 import { ToastProvider } from './Toast';
 
@@ -32,21 +33,23 @@ function renderApp(initialPath = '/') {
       <MemoryRouter initialEntries={[initialPath]}>
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <Routes>
-                <Route
-                  path="*"
-                  element={
-                    <Layout>
-                      <div>
-                        <h1>Тест</h1>
-                        <button type="button">Кнопка на странице</button>
-                      </div>
-                    </Layout>
-                  }
-                />
-              </Routes>
-            </CartProvider>
+            <FavoritesProvider>
+              <CartProvider>
+                <Routes>
+                  <Route
+                    path="*"
+                    element={
+                      <Layout>
+                        <div>
+                          <h1>Тест</h1>
+                          <button type="button">Кнопка на странице</button>
+                        </div>
+                      </Layout>
+                    }
+                  />
+                </Routes>
+              </CartProvider>
+            </FavoritesProvider>
           </AuthProvider>
         </ToastProvider>
       </MemoryRouter>

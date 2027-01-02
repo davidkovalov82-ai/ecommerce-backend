@@ -8,6 +8,7 @@ import { resetAuthClientForTests } from '../api/client';
 import type { UserProfile } from '../api/users';
 import { AuthProvider } from '../auth/AuthContext';
 import { CartProvider } from '../components/CartContext';
+import { FavoritesProvider } from '../components/FavoritesContext';
 import { ToastProvider } from '../components/Toast';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -63,10 +64,12 @@ function renderApp(
       <MemoryRouter initialEntries={[initialPath]}>
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <App />
-              <LocationProbe />
-            </CartProvider>
+            <FavoritesProvider>
+              <CartProvider>
+                <App />
+                <LocationProbe />
+              </CartProvider>
+            </FavoritesProvider>
           </AuthProvider>
         </ToastProvider>
       </MemoryRouter>
@@ -425,8 +428,8 @@ describe('AdminRefundsPage', () => {
     expect(within(discCard).getByText(/Повтор недоступен/)).toBeInTheDocument();
     expect(within(discCard).getByText('amount_mismatch')).toBeInTheDocument();
 
-    // Toggle "Показать все" requests include_all=true
-    await user.click(screen.getByRole('button', { name: 'Показать все' }));
+    // Toggle "Все возвраты" requests include_all=true
+    await user.click(screen.getByRole('button', { name: 'Все возвраты' }));
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes('include_all=true'))).toBe(true);
     });

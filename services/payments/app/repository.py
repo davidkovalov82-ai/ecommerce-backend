@@ -4,7 +4,7 @@ import datetime
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import delete, exists, func, or_, select, text
+from sqlalchemy import and_, delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,24 @@ from app.models import (
     PaymentRefundAuditLog,
     StripeCheckoutSession,
     StripeProcessedEvent,
+)
+
+UNRESOLVED_BLOCKING_REFUND_DISCREPANCY_REASONS = (
+    "partial_succeeded",
+    "partial_refund_amount_mismatch",
+    "over_refunded",
+    "amount_mismatch",
+    "currency_mismatch",
+    "refund_amount_mismatch",
+    "refund_currency_mismatch",
+    "mode_mismatch",
+    "attempt_mode_mismatch",
+)
+
+HISTORICAL_NON_BLOCKING_REFUND_DISCREPANCY_REASONS = (
+    "stripe_refund_failed",
+    "late_refund_succeeded_after_failure",
+    "idempotency_window_expired",
 )
 
 
@@ -502,16 +520,30 @@ class PaymentRepository:
         if order_id is not None:
             stmt = stmt.where(PaymentRefund.order_id == order_id)
         elif not include_all:
-            has_disc = exists().where(
+            has_unresolved_disc = exists().where(
                 PaymentDiscrepancy.order_id == PaymentRefund.order_id,
                 PaymentDiscrepancy.source == "refund",
+                or_(
+                    PaymentDiscrepancy.reason.in_(
+                        UNRESOLVED_BLOCKING_REFUND_DISCREPANCY_REASONS
+                    ),
+                    and_(
+                        PaymentDiscrepancy.reason.not_in(
+                            HISTORICAL_NON_BLOCKING_REFUND_DISCREPANCY_REASONS
+                        ),
+                        or_(
+                            PaymentRefund.completed_at.is_(None),
+                            PaymentRefund.completed_at <= PaymentDiscrepancy.created_at,
+                        ),
+                    ),
+                ),
             )
             stmt = stmt.where(
                 or_(
                     PaymentRefund.status.in_(
                         ["pending", "submitting", "pending_confirmation", "failed"]
                     ),
-                    has_disc,
+                    has_unresolved_disc,
                 )
             )
         stmt = stmt.order_by(PaymentRefund.created_at.asc(), PaymentRefund.id.asc())

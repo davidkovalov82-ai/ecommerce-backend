@@ -1317,6 +1317,12 @@ test('admin manages users, categories, and failed refund retry on desktop and 39
   await maybeShot(page, 'admin-home-phone.png');
   await page.goto(`/admin/users?email=${encodeURIComponent(targetEmail)}`);
   await expect(page.getByRole('heading', { name: 'Пользователи' })).toBeVisible();
+  const mobileUserEmail = page.locator('.polka-admin-user-email', { hasText: targetEmail });
+  await expect(mobileUserEmail).toBeVisible();
+  const usersOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(usersOverflow).toBe(false);
   await maybeShot(page, 'admin-users-phone.png');
   await page.goto('/admin/categories');
   await expect(page.getByRole('heading', { name: 'Категории' })).toBeVisible();
@@ -1330,7 +1336,7 @@ test('admin manages users, categories, and failed refund retry on desktop and 39
   expect(overflow).toBe(false);
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // Retry failed refund -> succeeds via Stripe mock
+  // Retry failed refund -> succeeds via Stripe mock and leaves "Требуют внимания" empty
   const refundCard2 = page.locator('.polka-admin-refund-card', {
     hasText: `Заказ ${order.id}`,
   });
@@ -1343,6 +1349,13 @@ test('admin manages users, categories, and failed refund retry on desktop and 39
   await expect(
     page.getByText(new RegExp(`Возврат по заказу ${order.id}`)),
   ).toBeVisible();
+  await expect(page.getByText('Возвратов, требующих внимания, сейчас нет.')).toBeVisible();
+  await expect(
+    page.locator('.polka-admin-refund-card', { hasText: `Заказ ${order.id}` }),
+  ).toHaveCount(0);
+
+  // Switch to "Все возвраты" -> resolved refund stays with "Выполнен" badge and history
+  await page.getByRole('button', { name: 'Все возвраты' }).click();
   const resolvedCard = page.locator('.polka-admin-refund-card', {
     hasText: `Заказ ${order.id}`,
   });
@@ -1363,4 +1376,180 @@ test('admin manages users, categories, and failed refund retry on desktop and 39
     .toBe('refunded');
 
   expect(errors.filter((e) => !e.includes('status of 403'))).toEqual([]);
+});
+
+test('favorites, reviews with emoji & XSS safety, search history, seller delete, and photo upload', async ({
+  page,
+  request,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+  const password = 'PolkaReviewsPassword123!';
+  const sellerEmail = `rev-seller-${suffix}@example.com`;
+  const buyerEmail = `rev-buyer-${suffix}@example.com`;
+  await registerUserViaApi(request, sellerEmail, password);
+  await registerUserViaApi(request, buyerEmail, password);
+
+  const title = `Лампа отзывов ${suffix}`;
+  // 1) Seller uploads photo and creates product
+  await loginInBrowser(page, sellerEmail, password);
+  await page.goto('/seller/products/new');
+  await page.getByLabel('Название').fill(title);
+  await page.getByLabel('Цена, €').fill('49,00');
+  await page.getByLabel('Остаток, шт.').fill('5');
+  await page.getByTestId('product-image-file-input').setInputFiles({
+    name: 'lamp.png',
+    mimeType: 'image/png',
+    buffer: TINY_PNG,
+  });
+  await expect(page.getByLabel('Ссылка на картинку')).toHaveValue(
+    /^\/media\/[0-9a-f]{32}\.webp$/,
+  );
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await expect(page).toHaveURL(/\/seller\/products$/);
+  await expect(page.getByText(title)).toBeVisible();
+
+  // Logout seller and login buyer
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await loginInBrowser(page, buyerEmail, password);
+
+  // 2) Search history persists after F5, delete one item, clear
+  const searchInput = page.getByLabel('Поиск товаров');
+  await searchInput.fill('лампа');
+  await searchInput.press('Enter');
+  await expect(page).toHaveURL(/\/search\?q=/);
+  await page.reload();
+  await expect(
+    page.locator('header .polka-account-nav').getByRole('link', { name: 'Профиль' }),
+  ).toBeVisible();
+  const searchAfterReload = page.getByLabel('Поиск товаров');
+  await searchAfterReload.fill('');
+  await searchAfterReload.focus();
+  const histRegion = page.getByRole('region', { name: 'История поиска' });
+  await expect(histRegion).toBeVisible();
+  await expect(histRegion.getByRole('button', { name: 'лампа', exact: true })).toBeVisible();
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'search-history-1280.png');
+  await histRegion.getByRole('button', { name: 'Убрать из истории: лампа' }).click();
+  await expect(histRegion).not.toBeVisible();
+
+  // 3) Find created product, save via heart, verify badge & /favorites after F5
+  await searchAfterReload.fill(title);
+  await searchAfterReload.press('Enter');
+  const card = page.locator('.polka-card', { hasText: title });
+  await expect(card).toBeVisible();
+  await page.waitForTimeout(500);
+  await maybeShot(page, 'catalog-1280.png');
+  await card.locator('.polka-heart-btn').click();
+  await expect(card.locator('.polka-heart-btn')).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await page.locator('header .polka-account-nav').getByRole('link', { name: /Избранное/ }).click();
+  await expect(page).toHaveURL(/\/favorites$/);
+  await expect(page.locator('.polka-card', { hasText: title })).toBeVisible();
+  await page.waitForTimeout(500);
+  await maybeShot(page, 'favorites-1280.png');
+
+  // 4) Product page: leave review with emoji & HTML -> verify XSS blocked -> edit -> delete
+  await page.locator('.polka-card', { hasText: title }).locator('.polka-card-title').click();
+  await expect(page).toHaveURL(/\/products\/\d+/);
+  const reviewsSection = page.locator('#reviews');
+  await reviewsSection.getByRole('radio', { name: '4 из 5, хорошо' }).click();
+  const xssPayload = '<img src=x onerror="window.__polkaXss=1"><b>Отлично</b>';
+  await reviewsSection.getByLabel('Комментарий').fill(xssPayload);
+  await reviewsSection.getByRole('button', { name: 'Смайлики' }).click();
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'review-form-1280.png');
+  await page.getByRole('dialog', { name: 'Выбор смайлика' }).getByRole('button', { name: '🔥' }).click();
+  await reviewsSection.getByRole('button', { name: 'Отправить' }).click();
+  await expect(page.getByText('Спасибо за отзыв')).toBeVisible();
+  await expect(reviewsSection.locator('.polka-reviews-avg')).toHaveText('4,0');
+  await expect(reviewsSection.getByText(`${xssPayload}🔥`)).toBeVisible();
+  const xssRan = await page.evaluate(() => Boolean((window as { __polkaXss?: unknown }).__polkaXss));
+  expect(xssRan).toBe(false);
+
+  // Edit review: 4 -> 2 => average updates to 2,0
+  await reviewsSection.getByRole('button', { name: 'Изменить' }).click();
+  await reviewsSection.getByRole('radio', { name: '2 из 5, так себе' }).click();
+  await reviewsSection.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(reviewsSection.locator('.polka-reviews-avg')).toHaveText('2,0');
+
+  // Delete review -> average disappears
+  await reviewsSection.getByRole('button', { name: 'Удалить' }).click();
+  await page.getByRole('dialog', { name: 'Удалить отзыв?' }).getByRole('button', { name: 'Удалить' }).click();
+  await expect(page.getByText('Отзыв удалён')).toBeVisible();
+  await expect(reviewsSection.getByText('Отзывов пока нет. Будьте первым.')).toBeVisible();
+
+  // 5) Seller deletes product via "Удалить" modal -> appears under "Удалённые"
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await loginInBrowser(page, sellerEmail, password);
+  await page.goto('/seller/products');
+  const row = page.locator('tr', { hasText: title });
+  await row.getByRole('button', { name: 'Удалить' }).click();
+  const delModal = page.getByRole('dialog', { name: 'Удалить товар?' });
+  await expect(delModal).toBeVisible();
+  await maybeShot(page, 'seller-delete-1280.png');
+  await delModal.getByRole('button', { name: 'Удалить' }).click();
+  await expect(page.getByText('Товар удалён')).toBeVisible();
+  await page.getByRole('button', { name: 'Удалённые' }).click();
+  await expect(page.locator('tr', { hasText: title }).getByText('Удалён', { exact: true })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('mobile 390px favorites, search history, and review form without overflow or console errors', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+  const buyerEmail = `mob-fav-${suffix}@example.com`;
+  const password = 'PolkaMobilePassword123!';
+  await registerUserViaApi(request, buyerEmail, password);
+
+  await loginInBrowser(page, buyerEmail, password);
+  await page.goto('/catalog');
+  const firstCard = page.locator('.polka-card').first();
+  await expect(firstCard).toBeVisible();
+  await page.waitForTimeout(500);
+  await maybeShot(page, 'catalog-390.png');
+
+  await firstCard.locator('.polka-heart-btn').click();
+  await expect(page.locator('.polka-mobile-fav-link')).toBeVisible();
+  await page.locator('.polka-mobile-fav-link').click();
+  await expect(page).toHaveURL(/\/favorites$/);
+  await page.waitForTimeout(500);
+  await maybeShot(page, 'favorites-390.png');
+
+  const mobSearch = page.getByLabel('Поиск товаров');
+  await mobSearch.fill('лампа');
+  await mobSearch.press('Enter');
+  await expect(page).toHaveURL(/\/search\?q=/);
+  await page.getByLabel('Поиск товаров').fill('');
+  await page.getByLabel('Поиск товаров').focus();
+  await expect(page.getByRole('region', { name: 'История поиска' })).toBeVisible();
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'search-history-390.png');
+  await page.keyboard.press('Escape');
+
+  await page.goto('/favorites');
+  await expect(page.locator('.polka-card').first()).toBeVisible();
+  await page.locator('.polka-card').first().locator('.polka-card-title').click();
+  await expect(page.locator('#reviews')).toBeVisible();
+  await page.locator('#reviews').getByRole('button', { name: 'Смайлики' }).click();
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'review-form-390.png');
+  await page.keyboard.press('Escape');
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow).toBe(false);
+  expect(errors).toEqual([]);
 });

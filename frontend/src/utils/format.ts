@@ -169,3 +169,17 @@ export function formatCentsToInput(minor: number): string {
   const frac = String(safe % 100).padStart(2, '0');
   return `${whole},${frac}`;
 }
+
+export function formatRating(avg: number): string {
+  return avg.toFixed(1).replace('.', ',');
+}
+
+export function formatReviewsCount(count: number): string {
+  const safe = Math.max(0, Math.floor(count));
+  const mod100 = safe % 100;
+  const mod10 = safe % 10;
+  if (mod100 > 10 && mod100 < 15) return `${safe} отзывов`;
+  if (mod10 === 1) return `${safe} отзыв`;
+  if (mod10 >= 2 && mod10 <= 4) return `${safe} отзыва`;
+  return `${safe} отзывов`;
+}

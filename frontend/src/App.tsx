@@ -7,6 +7,7 @@ import { CatalogPage } from './pages/CatalogPage';
 import { CheckoutCancelPage } from './pages/CheckoutCancelPage';
 import { CheckoutSuccessPage } from './pages/CheckoutSuccessPage';
 import { CollectionPage } from './pages/CollectionPage';
+import { FavoritesPage } from './pages/FavoritesPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HelpPage } from './pages/HelpPage';
 import { HomePage } from './pages/HomePage';
@@ -63,6 +64,14 @@ export function App() {
         element={
           <Layout>
             <CatalogPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/favorites"
+        element={
+          <Layout>
+            <FavoritesPage />
           </Layout>
         }
       />

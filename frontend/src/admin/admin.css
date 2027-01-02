@@ -376,6 +376,12 @@
   gap: 12px;
 }
 
+.polka-admin-refunds-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 /* Users table */
 .polka-admin-table-wrap {
   margin-top: 24px;
@@ -689,6 +695,100 @@
   .polka-admin-drawer {
     width: 100%;
     padding: 24px 16px;
+  }
+}
+
+@media (max-width: 680px) {
+  .polka-admin-table-wrap {
+    overflow-x: visible;
+  }
+
+  .polka-admin-table,
+  .polka-admin-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .polka-admin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .polka-admin-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .polka-admin-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'email email'
+      'name status'
+      'role actions';
+    gap: 8px 12px;
+    align-items: center;
+    padding: 16px;
+    border: 1px solid #cdd8d2;
+    border-radius: 18px;
+    background: #ffffff;
+  }
+
+  .polka-admin-table tbody tr:hover {
+    background: #ffffff;
+  }
+
+  .polka-admin-table tbody th,
+  .polka-admin-table tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+
+  .polka-admin-table tbody th.polka-admin-user-email {
+    grid-area: email;
+    font-size: 16px;
+    font-weight: 700;
+    color: #10241a;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .polka-admin-table tbody td.polka-admin-user-name {
+    grid-area: name;
+    font-size: 15px;
+    color: #43544b;
+    overflow-wrap: break-word;
+  }
+
+  .polka-admin-table tbody td.polka-admin-user-role {
+    grid-area: role;
+    font-size: 14px;
+    color: #55655d;
+  }
+
+  .polka-admin-table tbody td.polka-admin-user-status {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .polka-admin-table tbody td.polka-admin-user-actions {
+    grid-area: actions;
+    justify-self: end;
+  }
+
+  .polka-admin-row-actions {
+    justify-content: flex-end;
   }
 }
 

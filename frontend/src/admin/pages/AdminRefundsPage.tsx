@@ -14,13 +14,18 @@ import {
   type RefundCategory,
 } from '../refundErrors';
 
-type RefundTab = 'all' | Exclude<RefundCategory, 'done'>;
+type RefundStatusFilter = 'any' | RefundCategory;
 
-const FILTER_CHIPS: ReadonlyArray<{ id: RefundTab; label: string }> = [
-  { id: 'all', label: 'Все' },
+const ATTENTION_STATUS_CHIPS: ReadonlyArray<{ id: RefundStatusFilter; label: string }> = [
+  { id: 'any', label: 'Любой статус' },
   { id: 'failed', label: 'Не прошли' },
   { id: 'stuck', label: 'Зависли' },
   { id: 'check', label: 'Нужна проверка' },
+];
+
+const ALL_STATUS_CHIPS: ReadonlyArray<{ id: RefundStatusFilter; label: string }> = [
+  ...ATTENTION_STATUS_CHIPS,
+  { id: 'done', label: 'Выполненные' },
 ];
 
 export function AdminRefundsPage() {
@@ -30,7 +35,7 @@ export function AdminRefundsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const includeAll = searchParams.get('all') === '1';
-  const [tab, setTab] = useState<RefundTab>('all');
+  const [statusFilter, setStatusFilter] = useState<RefundStatusFilter>('any');
   const [retryTarget, setRetryTarget] = useState<AdminRefundItem | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
   const [retryError, setRetryError] = useState('');
@@ -43,16 +48,20 @@ export function AdminRefundsPage() {
 
   const allItems = refundsQuery.data?.items ?? [];
   const filteredItems =
-    tab === 'all'
+    statusFilter === 'any'
       ? allItems
-      : allItems.filter((item) => getRefundBadge(item).category === tab);
+      : allItems.filter((item) => getRefundBadge(item).category === statusFilter);
 
-  const toggleIncludeAll = () => {
+  const statusChips = includeAll ? ALL_STATUS_CHIPS : ATTENTION_STATUS_CHIPS;
+
+  const setViewMode = (showAll: boolean) => {
     const next = new URLSearchParams(searchParams);
-    if (includeAll) next.delete('all');
-    else next.set('all', '1');
+    if (showAll) next.set('all', '1');
+    else next.delete('all');
     setSearchParams(next, { replace: true });
-    setTab('all');
+    if (!showAll && statusFilter === 'done') {
+      setStatusFilter('any');
+    }
   };
 
   const handleConfirmRetry = async (reason: string) => {
@@ -82,15 +91,38 @@ export function AdminRefundsPage() {
         <h1 className="polka-admin-title">Возвраты</h1>
         <p className="polka-admin-subtitle">
           {includeAll
-            ? 'Показаны все возвраты, включая завершённые.'
-            : 'Только те, что не завершились сами. Остальные проходят автоматически.'}
+            ? 'Показаны все возвраты, включая успешно завершённые и их историю.'
+            : 'Только возвраты, требующие решения. Завершённые переходят в «Все возвраты».'}
         </p>
       </div>
 
-      <div className="polka-admin-toggle-row">
-        <div className="polka-admin-chips" role="group" aria-label="Фильтр возвратов">
-          {FILTER_CHIPS.map((chip) => {
-            const active = chip.id === tab;
+      <div className="polka-admin-refunds-controls">
+        <div className="polka-admin-chips" role="group" aria-label="Режим показа">
+          <button
+            type="button"
+            aria-pressed={!includeAll}
+            className={['polka-admin-chip', !includeAll ? 'polka-admin-chip-active' : '']
+              .filter(Boolean)
+              .join(' ')}
+            onClick={() => setViewMode(false)}
+          >
+            Требуют внимания
+          </button>
+          <button
+            type="button"
+            aria-pressed={includeAll}
+            className={['polka-admin-chip', includeAll ? 'polka-admin-chip-active' : '']
+              .filter(Boolean)
+              .join(' ')}
+            onClick={() => setViewMode(true)}
+          >
+            Все возвраты
+          </button>
+        </div>
+
+        <div className="polka-admin-chips" role="group" aria-label="Фильтр по статусу">
+          {statusChips.map((chip) => {
+            const active = chip.id === statusFilter;
             return (
               <button
                 key={chip.id}
@@ -99,24 +131,13 @@ export function AdminRefundsPage() {
                 className={['polka-admin-chip', active ? 'polka-admin-chip-active' : '']
                   .filter(Boolean)
                   .join(' ')}
-                onClick={() => setTab(chip.id)}
+                onClick={() => setStatusFilter(chip.id)}
               >
                 {chip.label}
               </button>
             );
           })}
         </div>
-
-        <button
-          type="button"
-          aria-pressed={includeAll}
-          className={['polka-admin-chip', includeAll ? 'polka-admin-chip-active' : '']
-            .filter(Boolean)
-            .join(' ')}
-          onClick={toggleIncludeAll}
-        >
-          Показать все
-        </button>
       </div>
 
       {refundsQuery.isLoading ? (

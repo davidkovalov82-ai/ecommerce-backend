@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.api import (
     categories_router,
+    favorites_router,
     health_router,
     internal_router,
     products_router,
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(categories_router)
     app.include_router(products_router)
+    app.include_router(favorites_router)
     app.include_router(seller_router)
     app.include_router(internal_router)
     return app

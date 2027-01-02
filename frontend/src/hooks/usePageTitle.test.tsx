@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { resetAuthClientForTests } from '../api/client';
 import { AuthProvider } from '../auth/AuthContext';
 import { CartProvider } from '../components/CartContext';
+import { FavoritesProvider } from '../components/FavoritesContext';
 import { ToastProvider } from '../components/Toast';
 import { CartPage } from '../pages/CartPage';
 import { HomePage } from '../pages/HomePage';
@@ -45,6 +46,22 @@ function renderWithRoute(path: string) {
       }
       if (url === '/api/categories') return jsonResponse([]);
       if (url === '/api/cart') return jsonResponse({ items: [], total_minor: 0, currency: 'EUR' });
+      if (url === '/api/users/me/favorites/ids') {
+        return jsonResponse({ product_ids: [], total: 0 });
+      }
+      if (url.startsWith('/api/products/42/reviews/me')) {
+        return jsonResponse({ review: null });
+      }
+      if (url.startsWith('/api/products/42/reviews')) {
+        return jsonResponse({
+          items: [],
+          limit: 10,
+          offset: 0,
+          total: 0,
+          rating_average: null,
+          rating_counts: { '5': 0, '4': 0, '3': 0, '2': 0, '1': 0 },
+        });
+      }
       if (url.startsWith('/api/products/42')) {
         return jsonResponse({
           id: 42,
@@ -73,14 +90,16 @@ function renderWithRoute(path: string) {
       <MemoryRouter initialEntries={[path]}>
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/cart" element={<CartPage />} />
-                <Route path="/products/:id" element={<ProductPage />} />
-                <Route path="*" element={<NotFoundPage />} />
-              </Routes>
-            </CartProvider>
+            <FavoritesProvider>
+              <CartProvider>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/cart" element={<CartPage />} />
+                  <Route path="/products/:id" element={<ProductPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Routes>
+              </CartProvider>
+            </FavoritesProvider>
           </AuthProvider>
         </ToastProvider>
       </MemoryRouter>

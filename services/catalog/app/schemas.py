@@ -243,6 +243,9 @@ class ProductResponse(BaseModel):
     created_at: datetime.datetime
     is_archived: bool = False
     archived_at: datetime.datetime | None = None
+    favorites_count: int = 0
+    reviews_count: int = 0
+    rating_average: float | None = None
 
 
 class ProductListResponse(BaseModel):
@@ -251,6 +254,106 @@ class ProductListResponse(BaseModel):
     items: list[ProductResponse]
     limit: int
     offset: int
+
+
+# --- Избрани продукти и отзиви ---
+
+
+class FavoriteToggleResponse(BaseModel):
+    """Отговор при добавяне или премахване на продукт от любими."""
+
+    product_id: int
+    is_favorite: bool
+    favorites_count: int
+
+
+class FavoriteIdsResponse(BaseModel):
+    """Отговор със списък от ID на любимите активни продукти на потребителя."""
+
+    product_ids: list[int]
+    total: int
+
+
+class FavoriteListResponse(BaseModel):
+    """Отговор със списък любими продукти с пагинация."""
+
+    items: list[ProductResponse]
+    limit: int
+    offset: int
+    total: int
+
+
+def _normalize_review_comment(v: object) -> object:
+    """Нормализира текста на отзив: отхвърля null байтове, trim, запазва емоджи и HTML като текст."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        if "\x00" in v:
+            raise ValueError("Null bytes are not allowed")
+        if len(v) > 1000:
+            raise ValueError("Comment must be at most 1000 characters")
+        trimmed = v.strip()
+        if len(trimmed) > 1000:
+            raise ValueError("Comment must be at most 1000 characters")
+        return trimmed or None
+    return v
+
+
+class ReviewCreateRequest(BaseModel):
+    """Схема за създаване на отзив за продукт."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: StrictInt = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def normalize_comment(cls, v: object) -> object:
+        return _normalize_review_comment(v)
+
+
+class ReviewUpdateRequest(BaseModel):
+    """Схема за редакция на собствен отзив."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: StrictInt = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def normalize_comment(cls, v: object) -> object:
+        return _normalize_review_comment(v)
+
+
+class ReviewResponse(BaseModel):
+    """Публична схема за отзив за продукт (без email)."""
+
+    id: int
+    product_id: int
+    author_id: int
+    rating: int
+    comment: str | None = None
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+class MyReviewResponse(BaseModel):
+    """Отговор с текущия отзив на потребителя за продукт."""
+
+    review: ReviewResponse | None = None
+
+
+class ProductReviewListResponse(BaseModel):
+    """Отговор със списък отзиви и обобщение по оценки за продукт."""
+
+    items: list[ReviewResponse]
+    limit: int
+    offset: int
+    total: int
+    rating_average: float | None = None
+    rating_counts: dict[str, int]
 
 
 # --- Вътрешни схеми за междусервизен договор (Cart, Orders) ---
