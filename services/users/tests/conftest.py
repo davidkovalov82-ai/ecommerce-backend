@@ -1,5 +1,6 @@
 """Общи pytest фикстури за изолираната тестова база users_test."""
 
+import datetime
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -166,6 +167,9 @@ def test_rsa_keys() -> tuple[str, str]:
     return _test_private_pem, _test_public_pem
 
 
+_DEFAULT_CREATED_AT = object()
+
+
 def create_user_and_token(
     db_session: Session,
     email: str = "user@example.com",
@@ -173,6 +177,9 @@ def create_user_and_token(
     role: str = "customer",
     status: str = "active",
     display_name: str | None = None,
+    about: str | None = None,
+    avatar: str | None = None,
+    created_at: datetime.datetime | None | object = _DEFAULT_CREATED_AT,
 ) -> tuple[User, str]:
     """Създава потребител в БД и издава валиден RS256 JWT токен за тестове."""
     from pwdlib import PasswordHash
@@ -180,14 +187,21 @@ def create_user_and_token(
     from app.tokens import create_access_token
 
     hasher = PasswordHash.recommended()
-    user = User(
-        email=email,
-        password_hash=hasher.hash(password),
-        role=role,
-        status=status,
-        display_name=display_name,
-        token_version=0,
-    )
+    user_kwargs: dict[str, object] = {
+        "email": email,
+        "password_hash": hasher.hash(password),
+        "role": role,
+        "status": status,
+        "display_name": display_name,
+        "about": about,
+        "avatar": avatar,
+        "token_version": 0,
+    }
+    if created_at is _DEFAULT_CREATED_AT:
+        user_kwargs["created_at"] = datetime.datetime.now(datetime.UTC)
+    else:
+        user_kwargs["created_at"] = created_at
+    user = User(**user_kwargs)
     db_session.add(user)
     db_session.commit()
     db_session.refresh(user)

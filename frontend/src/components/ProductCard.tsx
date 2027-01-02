@@ -8,16 +8,17 @@ import { ProductImage } from './ProductImage';
 export interface ProductCardProps {
   product: Product;
   compact?: boolean;
+  revealClass?: string;
 }
 
-export function ProductCard({ product, compact = false }: ProductCardProps) {
+export function ProductCard({ product, compact = false, revealClass }: ProductCardProps) {
   const { quantities, isBusy, toggleInCart } = useCart();
   const stock = formatStock(product.stock);
   const inCart = quantities.has(product.id);
   const busy = isBusy(product.id);
 
   return (
-    <article className="polka-card">
+    <article className={['polka-card', revealClass ?? ''].filter(Boolean).join(' ')}>
       <Link to={`/products/${product.id}`} className="polka-card-media">
         <ProductImage
           src={product.image_url}

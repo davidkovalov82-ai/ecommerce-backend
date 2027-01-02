@@ -133,6 +133,7 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     next_cat_id = 100
     next_prod_id = 501
     admin_calls: list[dict[str, Any]] = []
+    profile_patch_calls: list[tuple[str, dict[str, Any]]] = []
 
     def fake_bootstrap(
         *, email: str, password: str, display_name: str, env: Any
@@ -178,6 +179,8 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
                 "password": payload["password"],
                 "role": "customer",
                 "display_name": None,
+                "about": None,
+                "avatar": None,
             }
             next_user_id += 1
             return 201, {"email": payload["email"]}
@@ -190,15 +193,22 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
                 "id": u["id"],
                 "email": email,
                 "display_name": u["display_name"],
+                "about": u.get("about"),
+                "avatar": u.get("avatar"),
             }
 
         if method == "PATCH" and path == "/api/users/me":
             assert token is not None and payload is not None
             email = token.split("tok:", 1)[1]
-            users[email]["display_name"] = payload["display_name"]
+            profile_patch_calls.append((email, dict(payload)))
+            for field in ("display_name", "about", "avatar"):
+                if field in payload:
+                    users[email][field] = payload[field]
             return 200, {
                 "id": users[email]["id"],
-                "display_name": payload["display_name"],
+                "display_name": users[email]["display_name"],
+                "about": users[email].get("about"),
+                "avatar": users[email].get("avatar"),
             }
 
         if method == "GET" and path == "/api/categories":
@@ -257,6 +267,10 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert first["users_created"] == 4
     assert first["categories_created"] == 6
     assert first["products_created"] == 24
+    assert users["seller1@demo.example.com"]["avatar"] == "plant"
+    assert users["seller1@demo.example.com"]["about"]
+    assert users["seller2@demo.example.com"]["avatar"] == "camera"
+    assert users["seller2@demo.example.com"]["about"]
     assert sum(1 for p in products if p["stock"] == 0) == 1
     assert categories[99]["name"] == "Foreign Category"
     assert products[0]["title"] == "Foreign Product"
@@ -294,6 +308,7 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     }
     assert shelf_titles.issubset(seeded_titles)
 
+    profile_patch_calls.clear()
     second = seed_demo.run_seed(
         env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
     )
@@ -302,10 +317,23 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert second["products_created"] == 0
     assert second["products_updated"] == 0
     assert patch_calls == []
+    assert profile_patch_calls == []
     assert len(categories) == 7  # 1 foreign + 6 demo
     assert len(products) == 25  # 1 foreign + 24 demo
     assert len(users) == 5
     assert products[0]["price_minor"] == 1234
+
+    # Пользовательские правки профиля продавца не затираются повторным seed-demo
+    users["seller1@demo.example.com"]["display_name"] = "Моё имя продавца"
+    users["seller1@demo.example.com"]["about"] = "Мой собственный текст о магазине"
+    users["seller1@demo.example.com"]["avatar"] = "mug"
+    seed_demo.run_seed(env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap)
+    assert users["seller1@demo.example.com"]["display_name"] == "Моё имя продавца"
+    assert (
+        users["seller1@demo.example.com"]["about"] == "Мой собственный текст о магазине"
+    )
+    assert users["seller1@demo.example.com"]["avatar"] == "mug"
+    assert profile_patch_calls == []
 
     # Имитируем устаревший image_url у одного существующего демо-товара
     target_prod = next(p for p in products if p["title"] == "Компактный аудиомикшер")

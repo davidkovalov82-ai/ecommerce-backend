@@ -102,7 +102,7 @@ export function OrdersPage() {
 
   return (
     <>
-      <h1 className="polka-h1">Мои заказы</h1>
+      <h1 className="polka-h1 polka-page-title">Мои заказы</h1>
 
       {ordersQuery.isLoading ? (
         <div className="polka-state-box" aria-busy="true">

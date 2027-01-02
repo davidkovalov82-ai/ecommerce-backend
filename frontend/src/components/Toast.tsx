@@ -19,6 +19,7 @@ export interface ToastAction {
 interface ToastState {
   message: string;
   action?: ToastAction;
+  open: boolean;
 }
 
 interface ToastContextValue {
@@ -34,15 +35,33 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
-  const timerRef = useRef<number | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+  const enterFrameRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+    if (enterFrameRef.current !== null) {
+      window.cancelAnimationFrame(enterFrameRef.current);
+      enterFrameRef.current = null;
+    }
+  }, []);
 
   const dismissToast = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setToast(null);
-  }, []);
+    clearTimers();
+    setToast((prev) => (prev ? { ...prev, open: false } : null));
+    unmountTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      unmountTimerRef.current = null;
+    }, 300);
+  }, [clearTimers]);
 
   const showToast = useCallback(
     (
@@ -50,27 +69,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       action?: ToastAction,
       options?: { durationMs?: number },
     ) => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-      setToast({ message, action });
-      const duration = options?.durationMs ?? 2600;
-      timerRef.current = window.setTimeout(() => {
-        setToast(null);
-        timerRef.current = null;
+      clearTimers();
+      setToast({ message, action, open: false });
+      enterFrameRef.current = window.requestAnimationFrame(() => {
+        setToast((prev) => (prev ? { ...prev, open: true } : null));
+        enterFrameRef.current = null;
+      });
+      const duration = options?.durationMs ?? 2400;
+      hideTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => (prev ? { ...prev, open: false } : null));
+        hideTimerRef.current = null;
+        unmountTimerRef.current = window.setTimeout(() => {
+          setToast(null);
+          unmountTimerRef.current = null;
+        }, 300);
       }, duration);
     },
-    [],
+    [clearTimers],
   );
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-    },
-    [],
-  );
+  useEffect(() => clearTimers, [clearTimers]);
 
   const value = useMemo<ToastContextValue>(
     () => ({ showToast, dismissToast }),
@@ -82,7 +100,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="polka-toast-wrap" aria-live="polite">
         {toast ? (
-          <div className="polka-toast" role="status">
+          <div
+            className={['polka-toast', toast.open ? 'polka-toast-on' : '']
+              .filter(Boolean)
+              .join(' ')}
+            role="status"
+          >
             <span>{toast.message}</span>
             {toast.action?.to ? (
               <Link

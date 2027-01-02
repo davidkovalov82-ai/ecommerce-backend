@@ -15,6 +15,7 @@ import {
   setAccessToken,
   subscribeAccessToken,
 } from '../api/client';
+import type { AvatarPreset } from '../config/avatars';
 import {
   fetchMe,
   loginUser,
@@ -36,6 +37,9 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  applyUserUpdate: (next: UserProfile) => void;
+  previewAvatar: AvatarPreset | null;
+  setPreviewAvatar: (avatar: AvatarPreset | null) => void;
   clearSession: () => void;
 }
 
@@ -46,6 +50,7 @@ const AUTH_CHECK_FAILED_MESSAGE = 'Не удалось проверить вхо
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [previewAvatar, setPreviewAvatar] = useState<AvatarPreset | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [authCheckError, setAuthCheckError] = useState<string | null>(null);
   const userIdRef = useRef<number | null>(null);
@@ -64,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null, true);
     userIdRef.current = null;
     setUser(null);
+    setPreviewAvatar(null);
     setAuthCheckError(null);
     clearUserScopedCache();
   }, [clearUserScopedCache]);
@@ -122,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       userIdRef.current = me.id;
       setUser(me);
+      setPreviewAvatar(null);
       setAuthCheckError(null);
       setIsInitializing(false);
       await queryClient.invalidateQueries({ queryKey: ['cart'] });
@@ -145,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!token) {
         userIdRef.current = null;
         setUser(null);
+        setPreviewAvatar(null);
         setAuthCheckError(null);
         clearUserScopedCache();
         return;
@@ -175,6 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       userIdRef.current = me.id;
       setUser(me);
+      setPreviewAvatar(null);
       setAuthCheckError(null);
       await queryClient.invalidateQueries({ queryKey: ['cart'] });
       await queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -221,6 +230,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await fetchMe();
     userIdRef.current = me.id;
     setUser(me);
+    setPreviewAvatar(null);
+  }, []);
+
+  const applyUserUpdate = useCallback((next: UserProfile) => {
+    userIdRef.current = next.id;
+    setUser(next);
+    setPreviewAvatar(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(
@@ -235,6 +251,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       logoutAll,
       refreshUser,
+      applyUserUpdate,
+      previewAvatar,
+      setPreviewAvatar,
       clearSession,
     }),
     [
@@ -247,6 +266,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       logoutAll,
       refreshUser,
+      applyUserUpdate,
+      previewAvatar,
       clearSession,
     ],
   );

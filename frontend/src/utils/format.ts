@@ -105,3 +105,44 @@ export function parsePositiveIntId(raw: string | null | undefined): number | nul
   if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
   return parsed;
 }
+
+const RU_MONTHS_GENITIVE = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+] as const;
+
+export function formatMemberSince(
+  year: number | null | undefined,
+  month: number | null | undefined,
+): string | null {
+  if (
+    typeof year !== 'number' ||
+    typeof month !== 'number' ||
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    month < 1 ||
+    month > 12
+  ) {
+    return null;
+  }
+  const monthName = RU_MONTHS_GENITIVE[month - 1];
+  if (!monthName) return null;
+  return `На Полке с ${monthName} ${year}`;
+}
+
+export function formatMemberSinceFromIso(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return formatMemberSince(date.getUTCFullYear(), date.getUTCMonth() + 1);
+}

@@ -33,12 +33,16 @@ DEMO_USERS: tuple[dict[str, str], ...] = (
         "email": "seller1@demo.example.com",
         "display_name": "Мастерская света и дома",
         "role": "customer",
+        "avatar": "plant",
+        "about": "Собираем тёплый свет, простую мебель и предметы для уютного дома. Отправляем в надёжной упаковке.",
     },
     {
         "key": "seller2",
         "email": "seller2@demo.example.com",
         "display_name": "Вещи на каждый день",
         "role": "customer",
+        "avatar": "camera",
+        "about": "Отбираем надёжную технику, посуду и вещи для прогулок и поездок. Всё проверено перед отправкой.",
     },
     {
         "key": "buyer1",
@@ -528,21 +532,23 @@ def _ensure_user_and_token(
         raise SystemExit(f"Failed to log in as {email}: HTTP {status}")
 
     me_status, me_data = http_fn("GET", f"{base_url}/api/users/me", token=token)
-    if (
-        me_status == 200
-        and isinstance(me_data, dict)
-        and not me_data.get("display_name")
-    ):
-        patch_status, _ = http_fn(
-            "PATCH",
-            f"{base_url}/api/users/me",
-            token=token,
-            payload={"display_name": user["display_name"]},
-        )
-        if patch_status != 200:
-            raise SystemExit(
-                f"Failed to set display_name for {email}: HTTP {patch_status}"
+    if me_status == 200 and isinstance(me_data, dict):
+        patch_payload: dict[str, Any] = {}
+        for field in ("display_name", "about", "avatar"):
+            default_value = user.get(field)
+            if default_value and not me_data.get(field):
+                patch_payload[field] = default_value
+        if patch_payload:
+            patch_status, _ = http_fn(
+                "PATCH",
+                f"{base_url}/api/users/me",
+                token=token,
+                payload=patch_payload,
             )
+            if patch_status != 200:
+                raise SystemExit(
+                    f"Failed to update profile for {email}: HTTP {patch_status}"
+                )
     return token, created
 
 

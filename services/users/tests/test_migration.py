@@ -70,7 +70,14 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "role" in columns
         assert "status" in columns
         assert "display_name" in columns
+        assert "about" in columns
+        assert "avatar" in columns
+        assert "created_at" in columns
+        assert columns["created_at"]["nullable"] is True
         assert "token_version" in columns
+
+        user_checks = {ck["name"] for ck in inspector.get_check_constraints("users")}
+        assert "ck_users_avatar" in user_checks
 
         session_cols = {c["name"]: c for c in inspector.get_columns("auth_sessions")}
         assert {
@@ -109,6 +116,34 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "ix_refresh_tokens_session_id" in rt_indexes
         assert "ix_refresh_tokens_user_id" in rt_indexes
         assert "ix_refresh_tokens_replaced_by_id" in rt_indexes
+
+        # Стъпково връщане към 0006 премахва само новите колони и запазва users
+        command.downgrade(alembic_cfg, "0006")
+        inspector_0006 = inspect(engine)
+        cols_0006 = {c["name"] for c in inspector_0006.get_columns("users")}
+        assert "about" not in cols_0006
+        assert "avatar" not in cols_0006
+        assert "created_at" not in cols_0006
+
+        # Старият потребител, създаден преди 0007, остава с NULL created_at/about/avatar
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (email, password_hash, role, status, token_version) "
+                    "VALUES ('legacy@example.com', 'hash', 'customer', 'active', 0)"
+                )
+            )
+
+        command.upgrade(alembic_cfg, "head")
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT about, avatar, created_at FROM users WHERE email = 'legacy@example.com'"
+                )
+            ).one()
+            assert row.about is None
+            assert row.avatar is None
+            assert row.created_at is None
 
         # Стъпково връщане към 0005 премахва само индекса на replaced_by_id
         command.downgrade(alembic_cfg, "0005")

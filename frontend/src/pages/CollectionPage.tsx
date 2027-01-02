@@ -6,6 +6,7 @@ import { useCart } from '../components/CartContext';
 import { ProductCard } from '../components/ProductCard';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCollectionBySlug, SHELF_COLLECTIONS } from '../config/shelves';
+import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
 import { getErrorText } from '../utils/errors';
 import { formatPrice, formatStock } from '../utils/format';
 import { NotFoundPage } from './NotFoundPage';
@@ -51,14 +52,10 @@ export function CollectionPage() {
     staleTime: 30_000,
   });
 
-  if (!config) {
-    return <NotFoundPage />;
-  }
-
   const isLoadingSlots = slotQueries.some((q) => q.isLoading);
   const firstSlotError = slotQueries.find((q) => q.isError)?.error;
 
-  const matchedSlots = config.slots
+  const matchedSlots = (config?.slots ?? [])
     .map((slot, idx) => {
       const items = slotQueries[idx]?.data?.items ?? [];
       const exact = items.find(
@@ -71,9 +68,19 @@ export function CollectionPage() {
     );
 
   const shelfIds = new Set(matchedSlots.map((entry) => entry.product.id));
-  const relatedItems = (relatedQuery.data?.items ?? [])
-    .filter((item) => !shelfIds.has(item.id))
-    .slice(0, 5);
+  const relatedItems = config
+    ? (relatedQuery.data?.items ?? [])
+        .filter((item) => !shelfIds.has(item.id))
+        .slice(0, 5)
+    : [];
+  const relatedRevealMap = useCardReveal(
+    `collection-related:${config?.slug ?? ''}:${relatedCategory?.id ?? ''}`,
+    relatedItems.map((p) => p.id),
+  );
+
+  if (!config) {
+    return <NotFoundPage />;
+  }
 
   return (
     <>
@@ -199,6 +206,13 @@ export function CollectionPage() {
             }}
           />
         </section>
+      ) : (categoriesQuery.isLoading || relatedQuery.isLoading) && !relatedQuery.data ? (
+        <section className="polka-section">
+          <div className="polka-section-head">
+            <h2 className="polka-h2">{config.relatedHeading}</h2>
+          </div>
+          <ProductGridSkeleton count={5} columns={5} />
+        </section>
       ) : relatedItems.length > 0 ? (
         <section className="polka-section">
           <div className="polka-section-head">
@@ -212,7 +226,11 @@ export function CollectionPage() {
           </div>
           <div className="polka-grid-5">
             {relatedItems.map((product) => (
-              <ProductCard key={product.id} product={product} />
+              <ProductCard
+                key={product.id}
+                product={product}
+                revealClass={getCardRevealClass(relatedRevealMap.get(product.id))}
+              />
             ))}
           </div>
         </section>

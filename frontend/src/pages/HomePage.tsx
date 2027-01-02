@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { fetchCategories, fetchProducts } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
+import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
 import { getErrorText } from '../utils/errors';
 
 const MOBILE_CAT_TILES = [
@@ -23,6 +24,12 @@ export function HomePage() {
     queryFn: fetchCategories,
     staleTime: 60_000,
   });
+
+  const newestItems = newestQuery.data?.items ?? [];
+  const revealMap = useCardReveal(
+    'home-newest',
+    newestItems.map((p) => p.id),
+  );
 
   const categoryIdByName = new Map<string, number>();
   for (const cat of categoriesQuery.data ?? []) {
@@ -128,10 +135,14 @@ export function HomePage() {
               void newestQuery.refetch();
             }}
           />
-        ) : newestQuery.data && newestQuery.data.items.length > 0 ? (
+        ) : newestItems.length > 0 ? (
           <div className="polka-grid-5">
-            {newestQuery.data.items.map((product) => (
-              <ProductCard key={product.id} product={product} />
+            {newestItems.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                revealClass={getCardRevealClass(revealMap.get(product.id))}
+              />
             ))}
           </div>
         ) : (

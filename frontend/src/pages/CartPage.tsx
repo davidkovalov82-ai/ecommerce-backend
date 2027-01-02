@@ -430,7 +430,7 @@ export function CartPage() {
   if (cartQuery.isLoading) {
     return (
       <>
-        <h1 className="polka-h1">Корзина</h1>
+        <h1 className="polka-h1 polka-page-title">Корзина</h1>
         <div className="polka-state-box" aria-busy="true">
           <p className="polka-auth-muted">Загружаем товары…</p>
         </div>
@@ -441,7 +441,7 @@ export function CartPage() {
   if (cartQuery.isError) {
     return (
       <>
-        <h1 className="polka-h1">Корзина</h1>
+        <h1 className="polka-h1 polka-page-title">Корзина</h1>
         <ErrorBlock
           message={getErrorText(cartQuery.error)}
           onRetry={() => {
@@ -458,7 +458,7 @@ export function CartPage() {
 
   return (
     <>
-      <h1 className="polka-h1">Корзина</h1>
+      <h1 className="polka-h1 polka-page-title">Корзина</h1>
 
       <div className="polka-cart-layout">
         <div className="polka-cart-main">

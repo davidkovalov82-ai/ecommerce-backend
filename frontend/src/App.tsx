@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { ScrollManager } from './components/ScrollManager';
 import { ComingSoonPage } from './pages/CartPlaceholderPage';
 import { CartPage } from './pages/CartPage';
 import { CatalogPage } from './pages/CatalogPage';
@@ -20,7 +21,9 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 
 export function App() {
   return (
-    <Routes>
+    <>
+      <ScrollManager />
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -153,6 +156,7 @@ export function App() {
           </Layout>
         }
       />
-    </Routes>
+      </Routes>
+    </>
   );
 }
