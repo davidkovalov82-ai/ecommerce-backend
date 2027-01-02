@@ -559,9 +559,6 @@ services:
   seaweedfs:
     <<: *service-common
     image: chrislusf/seaweedfs:3.85
-    labels:
-      com.ecommerce.service: seaweedfs
-      com.ecommerce.component: storage
     environment:
       MEDIA_S3_ACCESS_KEY: ${MEDIA_S3_ACCESS_KEY:?Set MEDIA_S3_ACCESS_KEY in .env}
       MEDIA_S3_SECRET_KEY: ${MEDIA_S3_SECRET_KEY:?Set MEDIA_S3_SECRET_KEY in .env}
