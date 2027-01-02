@@ -25,6 +25,9 @@ E2E_COMPOSE="${ROOT_DIR}/compose.e2e.yaml"
 E2E_ENV="${ROOT_DIR}/e2e.env"
 
 COMPOSE_ARGS=(-p "${PROJECT_NAME}" --env-file "${E2E_ENV}" -f "${BASE_COMPOSE}" -f "${E2E_COMPOSE}")
+if [ -n "${E2E_EXTRA_COMPOSE_FILE:-}" ]; then
+  COMPOSE_ARGS+=(-f "${E2E_EXTRA_COMPOSE_FILE}")
+fi
 UV_DIR="${ROOT_DIR}/services/orders"
 VERIFY_SCRIPT="${ROOT_DIR}/scripts/${SUITE}_e2e_verify.py"
 LOG_SERVICES=()
@@ -259,9 +262,13 @@ if [ "${SUITE}" = "storefront" ]; then
     make seed-demo
 
   echo "==> [2/2] Running Playwright storefront E2E verification..."
+  rm -rf "${ROOT_DIR}/frontend/test-results" "${ROOT_DIR}/frontend/playwright-report"
+  mkdir -p "${ROOT_DIR}/frontend/test-results" "${ROOT_DIR}/frontend/playwright-report"
   docker run --rm \
     --network "${PROJECT_NAME}_default" \
     -v "${ROOT_DIR}/frontend:/src/frontend:ro" \
+    -v "${ROOT_DIR}/frontend/test-results:/work/frontend/test-results" \
+    -v "${ROOT_DIR}/frontend/playwright-report:/work/frontend/playwright-report" \
     -w /work/frontend \
     -e "STOREFRONT_URL=http://gateway:3000" \
     -e "MAILPIT_URL=http://mailpit:8025" \

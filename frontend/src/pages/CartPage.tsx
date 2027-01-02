@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
@@ -30,6 +30,10 @@ import { formatPrice } from '../utils/format';
 import { COUNTRY_OPTIONS } from '../utils/orderStatus';
 
 type AddressFieldErrors = Partial<Record<keyof ShippingAddress, string>>;
+
+type CartMutationAction =
+  | { type: 'set'; quantity: number }
+  | { type: 'remove'; title: string; previousQty: number };
 
 const EMPTY_ADDRESS: ShippingAddress = {
   recipient_name: '',
@@ -96,13 +100,17 @@ export function CartPage() {
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Оптимистичное отображаемое количество для мгновенной реакции на быстрые клики +/-.
+  // Оптимистичное отображаемое состояние для мгновенной реакции на быстрые клики +/- и удаления.
   const [optimisticQty, setOptimisticQty] = useState<Record<number, number>>({});
+  const [optimisticRemoved, setOptimisticRemoved] = useState<Set<number>>(() => new Set());
   const [lineErrors, setLineErrors] = useState<Record<number, string>>({});
+  const [isQueueBusy, setIsQueueBusy] = useState(false);
 
-  // Очередь обновлений по каждому product_id — клики не теряются и не перезаписывают друг друга.
-  const desiredQtyRef = useRef<Map<number, number>>(new Map());
-  const inflightRef = useRef<Set<number>>(new Set());
+  // Единая последовательная очередь изменений: для одного товара и между разными товарами
+  // запросы идут строго по очереди, последнее действие побеждает, старые ответы не перезаписывают новое состояние.
+  const pendingActionsRef = useRef<Map<number, CartMutationAction>>(new Map());
+  const workerRunningRef = useRef(false);
+  const mutationVersionRef = useRef(0);
   const submitLockRef = useRef(false);
   const idempotencyRef = useRef(new CheckoutIdempotencyManager());
 
@@ -156,57 +164,54 @@ export function CartPage() {
     return map;
   }, [productQueries, uniqueProductIds]);
 
-  // Сбрасываем локальное оптимистичное количество только когда для товара нет очереди.
-  useEffect(() => {
-    setOptimisticQty((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const item of items) {
-        if (
-          !inflightRef.current.has(item.product_id) &&
-          next[item.product_id] !== undefined &&
-          next[item.product_id] === item.quantity
-        ) {
-          delete next[item.product_id];
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [items]);
+  const flushCartQueue = useCallback(async () => {
+    if (workerRunningRef.current) return;
+    workerRunningRef.current = true;
+    setIsQueueBusy(true);
+    try {
+      while (pendingActionsRef.current.size > 0) {
+        const nextEntry = pendingActionsRef.current.entries().next();
+        if (nextEntry.done) break;
+        const [productId, action] = nextEntry.value;
+        pendingActionsRef.current.delete(productId);
+        const actionVersion = mutationVersionRef.current;
 
-  const flushQuantityQueue = useCallback(
-    async (productId: number) => {
-      if (inflightRef.current.has(productId)) return;
-      inflightRef.current.add(productId);
-      try {
-        while (desiredQtyRef.current.has(productId)) {
-          const target = desiredQtyRef.current.get(productId)!;
-          desiredQtyRef.current.delete(productId);
+        if (action.type === 'set') {
           try {
-            const updated: CartResponse = await setCartItemQuantity(productId, target);
-            queryClient.setQueryData(['cart'], updated);
-            setLineErrors((prev) => {
-              if (!prev[productId]) return prev;
-              const next = { ...prev };
-              delete next[productId];
-              return next;
-            });
-            if (!desiredQtyRef.current.has(productId)) {
+            const updated: CartResponse = await setCartItemQuantity(productId, action.quantity);
+            if (mutationVersionRef.current === actionVersion) {
+              queryClient.setQueryData(['cart'], updated);
               setOptimisticQty((prev) => {
                 if (prev[productId] === undefined) return prev;
                 const next = { ...prev };
                 delete next[productId];
                 return next;
               });
+              setOptimisticRemoved((prev) => {
+                if (!prev.has(productId)) return prev;
+                const next = new Set(prev);
+                next.delete(productId);
+                return next;
+              });
             }
+            setLineErrors((prev) => {
+              if (!prev[productId]) return prev;
+              const next = { ...prev };
+              delete next[productId];
+              return next;
+            });
           } catch (err) {
-            // Если пользователь не успел нажать ещё раз — откатываемся к фактическому состоянию API.
-            if (!desiredQtyRef.current.has(productId)) {
+            if (!pendingActionsRef.current.has(productId) && mutationVersionRef.current === actionVersion) {
               setOptimisticQty((prev) => {
                 if (prev[productId] === undefined) return prev;
                 const next = { ...prev };
                 delete next[productId];
+                return next;
+              });
+              setOptimisticRemoved((prev) => {
+                if (!prev.has(productId)) return prev;
+                const next = new Set(prev);
+                next.delete(productId);
                 return next;
               });
             }
@@ -214,17 +219,113 @@ export function CartPage() {
             setLineErrors((prev) => ({ ...prev, [productId]: msg }));
             showToast(msg);
           }
+        } else {
+          try {
+            await removeCartItem(productId);
+            if (
+              !pendingActionsRef.current.has(productId) &&
+              mutationVersionRef.current === actionVersion
+            ) {
+              queryClient.setQueryData<CartResponse>(['cart'], (prev) => {
+                if (!prev) return prev;
+                const filtered = prev.items.filter((it) => it.product_id !== productId);
+                const total = filtered.reduce((sum, it) => sum + it.subtotal_minor, 0);
+                return { ...prev, items: filtered, total_minor: total };
+              });
+              setOptimisticRemoved((prev) => {
+                if (!prev.has(productId)) return prev;
+                const next = new Set(prev);
+                next.delete(productId);
+                return next;
+              });
+              try {
+                const fresh = await fetchCart();
+                if (mutationVersionRef.current === actionVersion) {
+                  queryClient.setQueryData(['cart'], fresh);
+                }
+              } catch {
+                // Локальный кэш уже обновлён после успешного DELETE.
+              }
+            }
+            setLineErrors((prev) => {
+              if (!prev[productId]) return prev;
+              const next = { ...prev };
+              delete next[productId];
+              return next;
+            });
+          } catch (err) {
+            if (
+              !pendingActionsRef.current.has(productId) &&
+              mutationVersionRef.current === actionVersion
+            ) {
+              setOptimisticRemoved((prev) => {
+                if (!prev.has(productId)) return prev;
+                const next = new Set(prev);
+                next.delete(productId);
+                return next;
+              });
+            }
+            showToast(getErrorText(err));
+          }
         }
-      } finally {
-        inflightRef.current.delete(productId);
       }
+    } finally {
+      workerRunningRef.current = false;
+      if (pendingActionsRef.current.size > 0) {
+        void flushCartQueue();
+      } else {
+        setIsQueueBusy(false);
+      }
+    }
+  }, [queryClient, showToast]);
+
+  const enqueueCartAction = useCallback(
+    (productId: number, action: CartMutationAction) => {
+      mutationVersionRef.current += 1;
+      void queryClient.cancelQueries({ queryKey: ['cart'] });
+      pendingActionsRef.current.set(productId, action);
+
+      if (action.type === 'set') {
+        setOptimisticRemoved((prev) => {
+          if (!prev.has(productId)) return prev;
+          const next = new Set(prev);
+          next.delete(productId);
+          return next;
+        });
+        setOptimisticQty((prev) => ({ ...prev, [productId]: action.quantity }));
+      } else {
+        setOptimisticQty((prev) => {
+          if (prev[productId] === undefined) return prev;
+          const next = { ...prev };
+          delete next[productId];
+          return next;
+        });
+        setOptimisticRemoved((prev) => {
+          const next = new Set(prev);
+          next.add(productId);
+          return next;
+        });
+      }
+
+      setLineErrors((prev) => {
+        if (!prev[productId]) return prev;
+        const next = { ...prev };
+        delete next[productId];
+        return next;
+      });
+      setIsQueueBusy(true);
+      void flushCartQueue();
     },
-    [queryClient, showToast],
+    [flushCartQueue, queryClient],
   );
 
   const handleAdjustQuantity = useCallback(
     (item: CartItem, delta: number) => {
-      const current = desiredQtyRef.current.get(item.product_id) ?? optimisticQty[item.product_id] ?? item.quantity;
+      const pending = pendingActionsRef.current.get(item.product_id);
+      const current =
+        pending?.type === 'set'
+          ? pending.quantity
+          : (optimisticQty[item.product_id] ?? item.quantity);
       const meta = productMetaById.get(item.product_id);
       const maxAllowed =
         meta?.product && meta.product.stock > 0
@@ -239,61 +340,35 @@ export function CartPage() {
         return;
       }
       if (next === current) return;
-      desiredQtyRef.current.set(item.product_id, next);
-      setOptimisticQty((prev) => ({ ...prev, [item.product_id]: next }));
-      setLineErrors((prev) => {
-        if (!prev[item.product_id]) return prev;
-        const copy = { ...prev };
-        delete copy[item.product_id];
-        return copy;
-      });
-      void flushQuantityQueue(item.product_id);
+      enqueueCartAction(item.product_id, { type: 'set', quantity: next });
     },
-    [flushQuantityQueue, optimisticQty, productMetaById],
+    [enqueueCartAction, optimisticQty, productMetaById],
   );
 
   const handleRemoveItem = useCallback(
-    async (item: CartItem) => {
+    (item: CartItem) => {
+      const pending = pendingActionsRef.current.get(item.product_id);
       const previousQty =
-        desiredQtyRef.current.get(item.product_id) ??
-        optimisticQty[item.product_id] ??
-        item.quantity;
-      desiredQtyRef.current.delete(item.product_id);
-      try {
-        await removeCartItem(item.product_id);
-        setOptimisticQty((prev) => {
-          const next = { ...prev };
-          delete next[item.product_id];
-          return next;
-        });
-        setLineErrors((prev) => {
-          const next = { ...prev };
-          delete next[item.product_id];
-          return next;
-        });
-        await queryClient.invalidateQueries({ queryKey: ['cart'] });
-        showToast(
-          `Удалено: ${item.title}`,
-          {
-            label: 'Вернуть',
-            onClick: () => {
-              void (async () => {
-                try {
-                  const restored = await setCartItemQuantity(item.product_id, previousQty);
-                  queryClient.setQueryData(['cart'], restored);
-                } catch (err) {
-                  showToast(getErrorText(err));
-                }
-              })();
-            },
+        pending?.type === 'set'
+          ? pending.quantity
+          : (optimisticQty[item.product_id] ?? item.quantity);
+      enqueueCartAction(item.product_id, {
+        type: 'remove',
+        title: item.title,
+        previousQty,
+      });
+      showToast(
+        `Удалено: ${item.title}`,
+        {
+          label: 'Вернуть',
+          onClick: () => {
+            enqueueCartAction(item.product_id, { type: 'set', quantity: previousQty });
           },
-          { durationMs: 5000 },
-        );
-      } catch (err) {
-        showToast(getErrorText(err));
-      }
+        },
+        { durationMs: 5000 },
+      );
     },
-    [optimisticQty, queryClient, showToast],
+    [enqueueCartAction, optimisticQty, showToast],
   );
 
   const getItemIssue = useCallback(
@@ -329,12 +404,17 @@ export function CartPage() {
     [optimisticQty, productMetaById],
   );
 
-  const hasBlockingIssues = useMemo(
-    () => items.some((item) => Boolean(getItemIssue(item)?.blocking)),
-    [getItemIssue, items],
+  const visibleItems = useMemo(
+    () => items.filter((item) => !optimisticRemoved.has(item.product_id)),
+    [items, optimisticRemoved],
   );
 
-  const hasPendingQtyUpdates = inflightRef.current.size > 0 || desiredQtyRef.current.size > 0;
+  const hasBlockingIssues = useMemo(
+    () => visibleItems.some((item) => Boolean(getItemIssue(item)?.blocking)),
+    [getItemIssue, visibleItems],
+  );
+
+  const hasPendingUpdates = isQueueBusy;
 
   const updateAddressField = <K extends keyof ShippingAddress>(
     field: K,
@@ -352,7 +432,7 @@ export function CartPage() {
 
   const handleCheckout = async () => {
     if (submitLockRef.current || submitting) return;
-    if (!cartQuery.data || items.length === 0) {
+    if (!cartQuery.data || visibleItems.length === 0) {
       setSubmitError('Корзина пуста. Добавьте товар, чтобы оформить заказ.');
       return;
     }
@@ -360,7 +440,7 @@ export function CartPage() {
       setSubmitError('Исправьте позиции с пометкой выше, прежде чем оформлять заказ.');
       return;
     }
-    if (hasPendingQtyUpdates) {
+    if (hasPendingUpdates || workerRunningRef.current || pendingActionsRef.current.size > 0) {
       setSubmitError('Подождите секунду — обновляем количество товаров.');
       return;
     }
@@ -453,7 +533,11 @@ export function CartPage() {
   }
 
   const cart = cartQuery.data;
-  const totalMinor = cart?.total_minor ?? 0;
+  const displayTotalMinor = visibleItems.reduce(
+    (sum, item) => sum + (optimisticQty[item.product_id] ?? item.quantity) * item.unit_price_minor,
+    0,
+  );
+  const totalMinor = hasPendingUpdates ? displayTotalMinor : (cart?.total_minor ?? displayTotalMinor);
   const currency = cart?.currency ?? 'EUR';
 
   return (
@@ -462,7 +546,7 @@ export function CartPage() {
 
       <div className="polka-cart-layout">
         <div className="polka-cart-main">
-          {items.length === 0 ? (
+          {visibleItems.length === 0 ? (
             <div className="polka-cart-empty">
               <p className="polka-cart-empty-text">
                 В корзине пусто. Добавьте товар, чтобы оформить заказ.
@@ -473,9 +557,10 @@ export function CartPage() {
             </div>
           ) : (
             <div className="polka-cart-list">
-              {items.map((item) => {
+              {visibleItems.map((item) => {
                 const meta = productMetaById.get(item.product_id);
                 const displayQty = optimisticQty[item.product_id] ?? item.quantity;
+                const displaySubtotal = displayQty * item.unit_price_minor;
                 const issue = getItemIssue(item);
                 const lineErr = lineErrors[item.product_id];
                 const imageUrl = meta?.product?.image_url ?? null;
@@ -566,7 +651,7 @@ export function CartPage() {
                     </div>
 
                     <div className="polka-cart-sum">
-                      {formatPrice(item.subtotal_minor, currency)}
+                      {formatPrice(displaySubtotal, currency)}
                     </div>
                   </article>
                 );
@@ -691,7 +776,7 @@ export function CartPage() {
             type="button"
             size="lg"
             className="polka-summary-btn"
-            disabled={items.length === 0 || hasBlockingIssues || submitting}
+            disabled={visibleItems.length === 0 || hasBlockingIssues || hasPendingUpdates || submitting}
             onClick={() => void handleCheckout()}
           >
             {submitting ? 'Оформляем…' : 'Оформить и оплатить'}
