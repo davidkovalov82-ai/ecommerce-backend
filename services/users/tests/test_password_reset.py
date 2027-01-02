@@ -28,10 +28,12 @@ def test_password_reset_full_lifecycle_and_single_use(
 
     # Захващаме токена чрез mock на мейлъра
     captured_tokens: list[str] = []
+    captured_urls: list[str] = []
     mock_mailer = MagicMock(spec=AccountMailer)
 
     def capture_email(to_email: str, token: str, reset_url: str) -> None:
         captured_tokens.append(token)
+        captured_urls.append(reset_url)
 
     mock_mailer.send_password_reset_email.side_effect = capture_email
     app.dependency_overrides[get_account_mailer] = lambda: mock_mailer
@@ -48,6 +50,10 @@ def test_password_reset_full_lifecycle_and_single_use(
         }
         assert len(captured_tokens) == 1
         plain_token = captured_tokens[0]
+        assert (
+            captured_urls[0]
+            == f"http://localhost:3000/reset-password?token={plain_token}"
+        )
 
         # 2. Потвърждаване на новата парола с получения токен
         confirm_res = client.post(

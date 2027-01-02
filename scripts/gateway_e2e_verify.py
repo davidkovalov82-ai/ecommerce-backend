@@ -25,7 +25,13 @@ from e2e_common import (
 )
 
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-gateway-e2e")
+GATEWAY_STOREFRONT_URL = os.environ.get(
+    "GATEWAY_STOREFRONT_URL", "http://127.0.0.1:58300"
+)
 GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:58090")
+GATEWAY_PROD_STOREFRONT_URL = os.environ.get(
+    "GATEWAY_PROD_STOREFRONT_URL", "http://127.0.0.1:58091"
+)
 GATEWAY_TLS_URL = os.environ.get("GATEWAY_TLS_URL", "https://127.0.0.1:58443")
 TLS_CERT_PATH = os.environ.get("GATEWAY_TLS_CERT_PATH", "")
 ALLOWED_ORIGIN = os.environ.get("GATEWAY_ALLOWED_ORIGIN", "http://allowed.example.test")
@@ -559,6 +565,73 @@ def verify_tls_https() -> None:
     print("   OK: HTTPS TLS 1.2 & 1.3 verified without HSTS.")
 
 
+def verify_storefront_port_3000() -> None:
+    print(
+        "-> [GW-9] Storefront port 3000: CSP, Referrer-Policy on /reset-password, internal 404, shared auth_limit"
+    )
+    with httpx.Client(timeout=5.0) as client:
+        r_home = client.get(f"{GATEWAY_STOREFRONT_URL}/")
+        assert r_home.status_code == 200, (
+            f"Expected 200 on storefront /, got {r_home.status_code}"
+        )
+        csp = r_home.headers.get("content-security-policy", "")
+        assert "script-src 'self'" in csp and "unsafe-inline" not in csp, (
+            f"Unexpected CSP on storefront /: {csp!r}"
+        )
+        assert "img-src 'self' https:" in csp, (
+            f"Missing img-src 'self' https: in CSP: {csp!r}"
+        )
+        assert r_home.headers.get("x-content-type-options") == "nosniff"
+        assert r_home.headers.get("x-frame-options") == "DENY"
+
+        r_reset = client.get(f"{GATEWAY_STOREFRONT_URL}/reset-password?token=test")
+        assert r_reset.status_code == 200
+        assert r_reset.headers.get("referrer-policy") == "no-referrer", (
+            f"Expected no-referrer on /reset-password, got {r_reset.headers.get('referrer-policy')!r}"
+        )
+
+        # SPA fallback returns index.html for client routes after F5
+        r_spa = client.get(f"{GATEWAY_STOREFRONT_URL}/catalog")
+        assert r_spa.status_code == 200 and "text/html" in r_spa.headers.get(
+            "content-type", ""
+        )
+
+        # Internal and metrics routes are blocked on port 3000 too
+        for blocked_path in (
+            "/internal",
+            "/internal/users/1",
+            "/api/internal",
+            "/api/internal/users/1",
+            "/api/internal%2fusers/1",
+            "/metrics",
+            "/api/metrics",
+        ):
+            r_blk = client.get(f"{GATEWAY_STOREFRONT_URL}{blocked_path}")
+            assert r_blk.status_code == 404, (
+                f"Expected 404 on port 3000 {blocked_path}, got {r_blk.status_code}"
+            )
+
+        # Shared auth_limit between prod port 80 and port 3000 despite spoofed XFF and X-Real-IP
+        # Note: verify_rate_limit_and_xff_spoof already ran before this and exhausted auth_limit!
+        r_shared_3000 = client.post(
+            f"{GATEWAY_PROD_STOREFRONT_URL}/api/auth/login",
+            json={"email": "ratelimit@example.com", "password": "wrong-password-123"},
+            headers={
+                "X-Forwarded-For": "198.51.100.77",
+                "X-Real-IP": "203.0.113.88",
+            },
+        )
+        assert r_shared_3000.status_code == 429, (
+            f"Expected shared 429 on prod port 3000 /api/auth/login, got {r_shared_3000.status_code}"
+        )
+        assert r_shared_3000.headers.get("Retry-After") == "6", (
+            f"Expected Retry-After: 6 on port 3000, got {r_shared_3000.headers.get('Retry-After')!r}"
+        )
+    print(
+        "   OK: Port 3000 CSP, no-referrer, internal 404, SPA fallback, and shared auth_limit verified."
+    )
+
+
 def main() -> None:
     wait_until(
         "gateway ready",
@@ -574,6 +647,7 @@ def main() -> None:
     verify_upstream_down_and_gateway_health()
     verify_tls_https()
     verify_rate_limit_and_xff_spoof()
+    verify_storefront_port_3000()
     print("\nSUCCESS: All Stage 2 Gateway E2E checks PASSED!")
 
 

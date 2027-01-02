@@ -70,9 +70,16 @@ services:
       timeout: 3s
       retries: 10
 
+  frontend:
+    healthcheck:
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   gateway:
     ports: !override
       - "127.0.0.1:58000:80"
+      - "127.0.0.1:58300:3000"
     volumes: !override
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro

@@ -1,0 +1,191 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useParams } from 'react-router-dom';
+import { fetchCategories, fetchProduct, fetchProducts } from '../api/catalog';
+import { Button } from '../components/Button';
+import { useCart } from '../components/CartContext';
+import { ProductCard } from '../components/ProductCard';
+import { ProductImage } from '../components/ProductImage';
+import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
+import { ApiError, getErrorText } from '../utils/errors';
+import { formatPrice, formatProductDetailStock } from '../utils/format';
+import { NotFoundPage } from './NotFoundPage';
+
+export function ProductPage() {
+  const { id } = useParams<{ id: string }>();
+  const productId = Number(id);
+  const validId = Number.isInteger(productId) && productId > 0;
+  const { addToCart, quantities, isBusy } = useCart();
+  const [qty, setQty] = useState(1);
+
+  const productQuery = useQuery({
+    queryKey: ['product', productId],
+    queryFn: () => fetchProduct(productId),
+    enabled: validId,
+    retry: (failureCount, err) => {
+      if (err instanceof ApiError && err.status === 404) return false;
+      return failureCount < 1;
+    },
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: fetchCategories,
+    staleTime: 60_000,
+  });
+
+  const relatedQuery = useQuery({
+    queryKey: ['products', 'related', productQuery.data?.category_id],
+    queryFn: () =>
+      fetchProducts({
+        limit: 6,
+        offset: 0,
+        category_id: productQuery.data?.category_id ?? undefined,
+        sort: 'newest',
+      }),
+    enabled: Boolean(productQuery.data),
+  });
+
+  if (!validId) {
+    return <NotFoundPage />;
+  }
+
+  if (productQuery.isLoading) {
+    return <ProductGridSkeleton count={5} columns={5} />;
+  }
+
+  if (productQuery.isError) {
+    if (productQuery.error instanceof ApiError && productQuery.error.status === 404) {
+      return <NotFoundPage />;
+    }
+    return (
+      <ErrorBlock
+        message={getErrorText(productQuery.error)}
+        onRetry={() => {
+          void productQuery.refetch();
+        }}
+      />
+    );
+  }
+
+  const product = productQuery.data;
+  if (!product) {
+    return <NotFoundPage />;
+  }
+
+  const category = categoriesQuery.data?.find((c) => c.id === product.category_id);
+  const stockInfo = formatProductDetailStock(product.stock);
+  const maxQty = Math.min(99, Math.max(1, product.stock));
+  const clampedQty = Math.min(qty, maxQty);
+  const inCart = quantities.has(product.id);
+  const busy = isBusy(product.id);
+  const relatedItems = (relatedQuery.data?.items ?? [])
+    .filter((item) => item.id !== product.id)
+    .slice(0, 5);
+
+  return (
+    <>
+      <Link
+        to={category ? `/category/${category.id}` : '/catalog'}
+        className="polka-back-link"
+      >
+        {category ? `Назад в «${category.name}»` : 'Назад в каталог'}
+      </Link>
+      <section className="polka-product-detail">
+        <div className="polka-product-gallery">
+          <ProductImage
+            src={product.image_url}
+            alt={product.title}
+            className="polka-product-gallery-img"
+          />
+        </div>
+        <div className="polka-product-info">
+          <h1 className="polka-h1">{product.title}</h1>
+          <div className="polka-product-price">
+            {formatPrice(product.price_minor, product.currency)}
+          </div>
+          <div
+            className={[
+              'polka-product-stock',
+              stockInfo.tone === 'low'
+                ? 'polka-product-stock-low'
+                : stockInfo.tone === 'out'
+                  ? 'polka-product-stock-out'
+                  : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {stockInfo.label}
+          </div>
+          <div className="polka-product-buy-row">
+            {!stockInfo.disabled ? (
+              <div role="group" aria-label="Количество" className="polka-stepper">
+                <button
+                  type="button"
+                  className="polka-step-btn"
+                  aria-label="Меньше"
+                  disabled={clampedQty <= 1}
+                  onClick={() => setQty((prev) => Math.max(1, prev - 1))}
+                >
+                  −
+                </button>
+                <span aria-live="polite" className="polka-stepper-val">
+                  {clampedQty}
+                </span>
+                <button
+                  type="button"
+                  className="polka-step-btn"
+                  aria-label="Больше"
+                  disabled={clampedQty >= maxQty}
+                  onClick={() => setQty((prev) => Math.min(maxQty, prev + 1))}
+                >
+                  +
+                </button>
+              </div>
+            ) : null}
+            <Button
+              size="xl"
+              variant={stockInfo.disabled ? 'muted' : inCart ? 'in-cart' : 'primary'}
+              disabled={stockInfo.disabled || busy}
+              className="polka-product-buy-btn"
+              onClick={() => {
+                void addToCart(product.id, product.title, clampedQty);
+              }}
+            >
+              {stockInfo.disabled ? 'Закончился' : inCart ? 'Обновить в корзине' : 'В корзину'}
+            </Button>
+          </div>
+          {inCart ? (
+            <Link to="/cart" className="polka-back-link">
+              Перейти в корзину
+            </Link>
+          ) : null}
+          {product.description ? (
+            <>
+              <h2 className="polka-product-desc-heading">Описание</h2>
+              <p className="polka-product-desc">{product.description}</p>
+            </>
+          ) : null}
+          <div className="polka-product-note">
+            До отправки заказ можно отменить, и деньги вернутся на карту.
+          </div>
+        </div>
+      </section>
+      {relatedItems.length > 0 ? (
+        <section className="polka-section">
+          <div className="polka-section-head">
+            <h2 className="polka-h2">
+              {category ? `Ещё из категории «${category.name}»` : 'Ещё товары'}
+            </h2>
+          </div>
+          <div className="polka-grid-5">
+            {relatedItems.map((item) => (
+              <ProductCard key={item.id} product={item} compact />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}

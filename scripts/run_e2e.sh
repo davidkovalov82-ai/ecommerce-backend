@@ -10,10 +10,10 @@ fi
 
 SUITE="${1:-}"
 case "${SUITE}" in
-  shop|gateway|logging|monitoring|users|k4|k5)
+  shop|gateway|storefront|logging|monitoring|users|k4|k5)
     ;;
   *)
-    echo "Usage: $0 <shop|gateway|logging|monitoring|users|k4|k5>" >&2
+    echo "Usage: $0 <shop|gateway|storefront|logging|monitoring|users|k4|k5>" >&2
     exit 2
     ;;
 esac
@@ -36,6 +36,8 @@ TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
 TLS_HTTPS_PORT="58443"
 PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
 PROD_RL_PORT="58090"
+PROD_RL_STOREFRONT_PORT="58091"
+STOREFRONT_CREDS_FILE=""
 
 bash "${ROOT_DIR}/scripts/prepare_e2e_keys.sh" "${KEYS_DIR}"
 export USERS_E2E_JWT_PRIVATE_KEY_PATH="${KEYS_DIR}/jwt_private.pem"
@@ -62,6 +64,14 @@ case "${SUITE}" in
     bash "${ROOT_DIR}/scripts/generate_gateway_tls_cert.sh" "${TLS_DIR}"
     export GATEWAY_CORS_ALLOWED_ORIGINS="${ALLOWED_ORIGIN}"
     LOG_SERVICES=(gateway)
+    ;;
+  storefront)
+    export REFRESH_COOKIE_SECURE="false"
+    export PASSWORD_RESET_BASE_URL="http://gateway:3000/reset-password"
+    PROD_RL_CONTAINER_NAME="commerce-gateway-storefront-prod-rl-e2e-check"
+    STOREFRONT_CREDS_FILE="$(mktemp "${ROOT_DIR}/.tmp_storefront_creds_XXXXXX")"
+    rm -f "${STOREFRONT_CREDS_FILE}"
+    LOG_SERVICES=(gateway frontend users catalog cart)
     ;;
   logging)
     OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"
@@ -142,12 +152,12 @@ cleanup() {
       docker compose "${COMPOSE_ARGS[@]}" logs "${svc}" || true
     done
   fi
-  if [ "${SUITE}" = "gateway" ]; then
+  if [ "${SUITE}" = "gateway" ] || [ "${SUITE}" = "storefront" ]; then
     docker rm -f "${TLS_CONTAINER_NAME}" "${PROD_RL_CONTAINER_NAME}" >/dev/null 2>&1 || true
   fi
   echo "==> Cleaning up isolated ${SUITE} E2E stack (${PROJECT_NAME})..."
   docker compose "${COMPOSE_ARGS[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}" "${OBS_TMP_DIR:-}"
+  rm -rf "${KEYS_DIR:-}" "${TLS_DIR:-}" "${OBS_TMP_DIR:-}" "${STOREFRONT_CREDS_FILE:-}"
 }
 trap cleanup EXIT INT TERM
 
@@ -183,6 +193,7 @@ if [ "${SUITE}" = "gateway" ]; then
   docker run -d --name "${PROD_RL_CONTAINER_NAME}" \
     --network "${PROJECT_NAME}_default" \
     -p "127.0.0.1:${PROD_RL_PORT}:80" \
+    -p "127.0.0.1:${PROD_RL_STOREFRONT_PORT}:3000" \
     -e "GATEWAY_CORS_ALLOWED_ORIGINS=${ALLOWED_ORIGIN}" \
     -v "${ROOT_DIR}/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "${ROOT_DIR}/gateway/conf:/etc/nginx/gateway:ro" \
@@ -190,11 +201,53 @@ if [ "${SUITE}" = "gateway" ]; then
     nginx:1.27.5-alpine >/dev/null
 
   for _ in $(seq 1 30); do
-    if curl -fsS "http://127.0.0.1:${PROD_RL_PORT}/gateway/health" >/dev/null 2>&1; then
+    if curl -fsS "http://127.0.0.1:${PROD_RL_PORT}/gateway/health" >/dev/null 2>&1 && \
+       curl -fsS "http://127.0.0.1:${PROD_RL_STOREFRONT_PORT}/gateway/health" >/dev/null 2>&1; then
       break
     fi
     sleep 0.5
   done
+fi
+
+if [ "${SUITE}" = "storefront" ]; then
+  echo "==> Starting temporary prod-config gateway container for shared port 80/3000 rate-limit checks..."
+  docker run -d --name "${PROD_RL_CONTAINER_NAME}" \
+    --network "${PROJECT_NAME}_default" \
+    -v "${ROOT_DIR}/gateway/nginx.conf:/etc/nginx/nginx.conf:ro" \
+    -v "${ROOT_DIR}/gateway/conf:/etc/nginx/gateway:ro" \
+    -v "${ROOT_DIR}/gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro" \
+    nginx:1.27.5-alpine >/dev/null
+
+  for _ in $(seq 1 30); do
+    if docker exec "${PROD_RL_CONTAINER_NAME}" curl -fsS "http://127.0.0.1:3000/gateway/health" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
+
+  echo "==> Seeding Russian demo data on isolated storefront stack..."
+  ALLOW_DEMO_SEED=true \
+    DEMO_BASE_URL="http://127.0.0.1:58300" \
+    COMPOSE_PROJECT_NAME="${PROJECT_NAME}" \
+    DEMO_COMPOSE_FILES="-f compose.yaml -f compose.e2e.yaml" \
+    DEMO_COMPOSE_ENV_FILE="e2e.env" \
+    DEMO_CREDENTIALS_FILE="${STOREFRONT_CREDS_FILE}" \
+    make seed-demo
+
+  echo "==> [2/2] Running Playwright storefront E2E verification..."
+  docker run --rm \
+    --network "${PROJECT_NAME}_default" \
+    -v "${ROOT_DIR}/frontend:/work/frontend" \
+    -w /work/frontend \
+    -e "STOREFRONT_URL=http://gateway:3000" \
+    -e "MAILPIT_URL=http://mailpit:8025" \
+    -e "GATEWAY_PROD_URL=http://${PROD_RL_CONTAINER_NAME}:80" \
+    -e "GATEWAY_PROD_STOREFRONT_URL=http://${PROD_RL_CONTAINER_NAME}:3000" \
+    mcr.microsoft.com/playwright:v1.52.0-noble \
+    npx --no-install playwright test
+
+  echo "==> [DONE] storefront E2E suite completed successfully."
+  exit 0
 fi
 
 echo "==> [2/2] Running ${SUITE} E2E verification..."
@@ -206,7 +259,9 @@ echo "==> [2/2] Running ${SUITE} E2E verification..."
   export COMPOSE_ENV_FILE="${E2E_ENV}"
   if [ "${SUITE}" = "gateway" ]; then
     export GATEWAY_URL="http://127.0.0.1:58000"
+    export GATEWAY_STOREFRONT_URL="http://127.0.0.1:58300"
     export GATEWAY_PROD_URL="http://127.0.0.1:${PROD_RL_PORT}"
+    export GATEWAY_PROD_STOREFRONT_URL="http://127.0.0.1:${PROD_RL_STOREFRONT_PORT}"
     export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"
     export GATEWAY_TLS_CERT_PATH="${TLS_DIR}/localhost.crt"
     export GATEWAY_ALLOWED_ORIGIN="${ALLOWED_ORIGIN}"

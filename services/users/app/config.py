@@ -162,7 +162,7 @@ class ApiSettings(DatabaseSettings):
 
     # Настройки за възстановяване на парола
     password_reset_expire_minutes: int = 15
-    password_reset_base_url: str = "http://localhost:8002/auth/password-reset/confirm"
+    password_reset_base_url: str = "http://localhost:3000/reset-password"
 
     @field_validator("smtp_ca_file", mode="before")
     @classmethod
