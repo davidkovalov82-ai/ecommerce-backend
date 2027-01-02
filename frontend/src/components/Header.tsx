@@ -133,6 +133,28 @@ export function Header({
             </button>
           </form>
           <nav aria-label="Аккаунт" className="polka-account-nav">
+            {isAuthenticated && user?.role === 'admin' ? (
+              <Link
+                to="/admin"
+                className="polka-icon-link"
+                onClick={() => onCloseMenu(false)}
+              >
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 22 22"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 4h6v6H4zM12 4h6v6h-6zM4 12h6v6H4zM12 12h6v6h-6z" />
+                </svg>
+                <span>Админка</span>
+              </Link>
+            ) : null}
             <Link
               to={isAuthenticated ? '/profile' : '/login'}
               className="polka-icon-link"

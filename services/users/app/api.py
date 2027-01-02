@@ -62,6 +62,7 @@ from app.service import (
     InvalidCurrentPassword,
     InvalidRefreshToken,
     InvalidResetToken,
+    LastAdminProtected,
     RateLimitExceeded,
     SamePasswordError,
     SelfModerationForbidden,
@@ -579,6 +580,14 @@ def block_user(
                 "message": "Cannot moderate your own account",
             },
         )
+    except LastAdminProtected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "LAST_ADMIN_PROTECTED",
+                "message": "Cannot moderate the last active admin",
+            },
+        )
     except TechnicalAccountProtected:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -679,6 +688,14 @@ def close_user(
             detail={
                 "code": "SELF_MODERATION_FORBIDDEN",
                 "message": "Cannot moderate your own account",
+            },
+        )
+    except LastAdminProtected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "LAST_ADMIN_PROTECTED",
+                "message": "Cannot moderate the last active admin",
             },
         )
     except TechnicalAccountProtected:

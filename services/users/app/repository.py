@@ -72,6 +72,18 @@ class UserRepository:
         self._session.flush()
         return user
 
+    def acquire_admin_moderation_lock(self) -> None:
+        """Сериализира модерацията на администратори в рамките на текущата транзакция."""
+        self._session.execute(text("SELECT pg_advisory_xact_lock(74291031)"))
+
+    def count_active_admins(self) -> int:
+        """Връща броя на активните администратори."""
+        stmt = select(func.count(User.id)).where(
+            User.role == "admin",
+            User.status == "active",
+        )
+        return int(self._session.scalar(stmt) or 0)
+
     def lock_by_id(self, user_id: int) -> User | None:
         """Заключва реда на потребителя с FOR UPDATE и опреснява данните му от БД."""
         stmt = (

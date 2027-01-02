@@ -68,6 +68,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.removeQueries({ queryKey: ['cart'] });
     queryClient.removeQueries({ queryKey: ['orders'] });
     queryClient.removeQueries({ queryKey: ['order'] });
+    queryClient.removeQueries({ queryKey: ['seller-shipments'] });
+    queryClient.removeQueries({ queryKey: ['seller-shipment'] });
+    queryClient.removeQueries({ queryKey: ['admin-users'] });
+    queryClient.removeQueries({ queryKey: ['admin-refunds'] });
+    queryClient.removeQueries({ queryKey: ['admin-active-admins'] });
   }, [queryClient]);
 
   const clearSession = useCallback(() => {

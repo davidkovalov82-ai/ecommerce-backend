@@ -10,6 +10,7 @@ import { ProductCard } from '../components/ProductCard';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import { formatMemberSince, formatPrice, formatProductDetailStock } from '../utils/format';
 import { NotFoundPage } from './NotFoundPage';
@@ -59,6 +60,7 @@ export function ProductPage() {
   });
 
   const product = productQuery.data;
+  usePageTitle(product?.title ?? 'Товар');
   const relatedItems = product
     ? (relatedQuery.data?.items ?? [])
         .filter((item) => item.id !== product.id)

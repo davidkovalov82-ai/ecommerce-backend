@@ -5,11 +5,13 @@ import { createCheckoutSession, fetchOrder } from '../api/orders';
 import { useAuth } from '../auth/AuthContext';
 import { Button, ButtonLink } from '../components/Button';
 import { ErrorBlock } from '../components/StateBlocks';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import { parsePositiveIntId } from '../utils/format';
 import { getOrderDisplayStatus } from '../utils/orderStatus';
 
 export function CheckoutCancelPage() {
+  usePageTitle('Оплата не завершена');
   const { isAuthenticated, isInitializing } = useAuth();
   const location = useLocation();
   const [searchParams] = useSearchParams();

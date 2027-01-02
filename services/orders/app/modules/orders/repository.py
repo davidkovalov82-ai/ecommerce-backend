@@ -7,6 +7,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.modules.orders.models import (
+    SELLER_ACTIVE_ORDER_STATUSES,
+    SELLER_CANCELLED_ORDER_STATUSES,
+    SELLER_VISIBLE_ORDER_STATUSES,
     Order,
     OrderInboxEvent,
     OrderItem,
@@ -450,18 +453,37 @@ class OrderRepository:
         seller_id: int,
         limit: int = 20,
         offset: int = 0,
+        status_filter: str | None = None,
     ) -> tuple[Sequence[Shipment], int]:
         """Извлича пагиниран списък с пратки за конкретен продавач и общия им брой."""
+        conditions = [
+            Shipment.seller_id == seller_id,
+            Order.status.in_(SELLER_VISIBLE_ORDER_STATUSES),
+        ]
+        if status_filter == "unshipped":
+            conditions.append(Shipment.status == "unshipped")
+            conditions.append(Order.status == "paid")
+        elif status_filter == "shipped":
+            conditions.append(Shipment.status == "shipped")
+            conditions.append(Order.status.in_(SELLER_ACTIVE_ORDER_STATUSES))
+        elif status_filter == "delivered":
+            conditions.append(Shipment.status == "delivered")
+            conditions.append(Order.status.in_(SELLER_ACTIVE_ORDER_STATUSES))
+        elif status_filter == "cancelled":
+            conditions.append(Order.status.in_(SELLER_CANCELLED_ORDER_STATUSES))
+
         count_stmt = (
             select(func.count())
             .select_from(Shipment)
-            .where(Shipment.seller_id == seller_id)
+            .join(Order, Shipment.order_id == Order.id)
+            .where(*conditions)
         )
         total = self._session.scalar(count_stmt) or 0
 
         stmt = (
             select(Shipment)
-            .where(Shipment.seller_id == seller_id)
+            .join(Order, Shipment.order_id == Order.id)
+            .where(*conditions)
             .options(selectinload(Shipment.order).selectinload(Order.items))
             .order_by(Shipment.created_at.desc(), Shipment.id.desc())
             .limit(limit)

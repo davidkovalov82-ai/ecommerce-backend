@@ -1792,6 +1792,7 @@ select:focus-visible {
 .polka-profile-tile-blue { background: var(--color-blue); }
 .polka-profile-tile-yellow { background: var(--color-yellow); }
 .polka-profile-tile-peach { background: var(--color-peach); }
+.polka-profile-tile-green { background: var(--color-green-soft); }
 
 .polka-profile-tile-copy {
   display: flex;

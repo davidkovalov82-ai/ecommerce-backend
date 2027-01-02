@@ -14,6 +14,7 @@ import { Modal } from '../components/Modal';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import { formatPrice, formatRuDate, formatRuDateTime, parsePositiveIntId } from '../utils/format';
 import {
@@ -62,6 +63,7 @@ export function OrderDetailsPage() {
   });
 
   const order = orderQuery.data;
+  usePageTitle(order ? `Заказ ${order.id}` : 'Заказ');
 
   // Дедупликация product_id для загрузки фото товаров из Catalog без повторных запросов.
   const uniqueProductIds = useMemo(() => {

@@ -168,12 +168,16 @@ export interface SellerShipmentItem {
   subtotal_minor: number;
 }
 
+export type SellerShipmentStatusFilter = ShipmentStatus | 'cancelled';
+
 export interface SellerShipmentSummary {
   id: number;
   order_id: number;
   seller_id: number;
   buyer_id: number;
   status: ShipmentStatus;
+  order_status: OrderStatus;
+  order_cancelled: boolean;
   created_at: string;
   shipped_at: string | null;
   delivered_at: string | null;
@@ -187,6 +191,8 @@ export interface SellerShipmentDetail {
   seller_id: number;
   buyer_id: number;
   status: ShipmentStatus;
+  order_status: OrderStatus;
+  order_cancelled: boolean;
   created_at: string;
   shipped_at: string | null;
   delivered_at: string | null;
@@ -204,10 +210,12 @@ export interface SellerShipmentListResponse {
 export function fetchSellerShipments(params: {
   limit?: number;
   offset?: number;
+  status?: SellerShipmentStatusFilter;
 } = {}): Promise<SellerShipmentListResponse> {
   const qs = new URLSearchParams();
   if (params.limit !== undefined) qs.set('limit', String(params.limit));
   if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  if (params.status) qs.set('status', params.status);
   const query = qs.toString();
   return apiFetch<SellerShipmentListResponse>(
     `/api/seller/shipments${query ? `?${query}` : ''}`,

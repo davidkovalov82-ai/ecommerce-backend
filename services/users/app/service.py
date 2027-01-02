@@ -91,6 +91,10 @@ class TechnicalAccountProtected(Exception):
     """Сигнализира за недопустим опит за модерация на служебен системен профил."""
 
 
+class LastAdminProtected(Exception):
+    """Сигнализира за опит да бъде блокиран или закрит последният активен администратор."""
+
+
 class InvalidAccountState(Exception):
     """Сигнализира за невалидно текущо състояние на потребителя за исканата модерация."""
 
@@ -776,6 +780,7 @@ class UserService:
         if admin_id == target_user_id:
             raise SelfModerationForbidden("Cannot moderate your own account")
 
+        self._user_repository.acquire_admin_moderation_lock()
         target_user = self._user_repository.lock_by_id(target_user_id)
         if target_user is None:
             raise UserNotFound(f"User with id {target_user_id} not found")
@@ -788,6 +793,13 @@ class UserService:
 
         if target_user.status == "closed":
             raise InvalidAccountState("Cannot block an already closed account")
+
+        if (
+            target_user.role == "admin"
+            and target_user.status == "active"
+            and self._user_repository.count_active_admins() <= 1
+        ):
+            raise LastAdminProtected("Cannot block or close the last active admin")
 
         target_user.status = "blocked"
         target_user.token_version += 1
@@ -894,6 +906,7 @@ class UserService:
         if admin_id == target_user_id:
             raise SelfModerationForbidden("Cannot moderate your own account")
 
+        self._user_repository.acquire_admin_moderation_lock()
         target_user = self._user_repository.lock_by_id(target_user_id)
         if target_user is None:
             raise UserNotFound(f"User with id {target_user_id} not found")
@@ -906,6 +919,13 @@ class UserService:
 
         if target_user.status == "closed":
             raise InvalidAccountState("Account is already closed")
+
+        if (
+            target_user.role == "admin"
+            and target_user.status == "active"
+            and self._user_repository.count_active_admins() <= 1
+        ):
+            raise LastAdminProtected("Cannot block or close the last active admin")
 
         target_user.status = "closed"
         target_user.token_version += 1

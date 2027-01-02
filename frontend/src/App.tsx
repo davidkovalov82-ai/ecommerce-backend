@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router-dom';
+import { AdminGate } from './components/AdminGate';
 import { Layout } from './components/Layout';
 import { ScrollManager } from './components/ScrollManager';
 import { CartPage } from './pages/CartPage';
@@ -176,6 +177,10 @@ export function App() {
             <SellerShipmentDetailPage />
           </Layout>
         }
+      />
+      <Route
+        path="/admin/*"
+        element={<AdminGate />}
       />
       <Route
         path="*"

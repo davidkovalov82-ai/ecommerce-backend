@@ -1,0 +1,702 @@
+.polka-admin-shell {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  min-height: 100vh;
+  background: #ffffff;
+  color: #10241a;
+}
+
+.polka-admin-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 28px 16px;
+  background: #10241a;
+  color: #ffffff;
+}
+
+.polka-admin-brand {
+  padding: 0 14px;
+}
+
+.polka-admin-logo {
+  display: inline-block;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -1.1px;
+  line-height: 1.1;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.polka-admin-logo:hover {
+  color: #ffffff;
+}
+
+.polka-admin-brand-sub {
+  margin-top: 2px;
+  font-size: 15px;
+  color: #b9cbc1;
+}
+
+.polka-admin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.polka-admin-nav-link {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+
+.polka-admin-nav-link:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.polka-admin-nav-link:focus-visible {
+  outline: 3px solid #f2d544;
+  outline-offset: 2px;
+}
+
+.polka-admin-nav-link[aria-current='page'] {
+  background: #f2d544;
+  color: #10241a;
+}
+
+.polka-admin-nav-link[aria-current='page']:hover {
+  background: #f2d544;
+  color: #10241a;
+}
+
+.polka-admin-nav-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.polka-admin-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.polka-admin-email {
+  padding: 0 14px 10px;
+  font-size: 14px;
+  color: #b9cbc1;
+  overflow-wrap: anywhere;
+}
+
+.polka-admin-main {
+  min-width: 0;
+  padding: 36px 40px 56px;
+}
+
+.polka-admin-head {
+  margin-bottom: 24px;
+}
+
+.polka-admin-title {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -1.2px;
+  color: #10241a;
+}
+
+.polka-admin-subtitle {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #43544b;
+}
+
+.polka-admin-h2 {
+  margin: 40px 0 16px;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: #10241a;
+}
+
+/* Home cards / refund cards */
+.polka-admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.polka-admin-refund-card {
+  border: 1px solid #cdd8d2;
+  border-radius: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 32px;
+}
+
+.polka-admin-refund-body {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.polka-admin-refund-title {
+  margin: 10px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #10241a;
+}
+
+.polka-admin-raw-code {
+  display: inline-block;
+  margin-left: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f1f4f2;
+  color: #55655d;
+  font-size: 12px;
+  line-height: 1.3;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.polka-admin-disc-list .polka-admin-raw-code {
+  background: #ffffff;
+}
+
+.polka-admin-disc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.polka-admin-refund-why {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #43544b;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.polka-admin-refund-meta {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #55655d;
+}
+
+.polka-admin-disc-list {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f1f4f2;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: #10241a;
+}
+
+.polka-admin-refund-sum {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.7px;
+  color: #10241a;
+  white-space: nowrap;
+}
+
+.polka-admin-refund-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px 24px;
+}
+
+.polka-admin-blocked-note {
+  margin: 0;
+  font-size: 14px;
+  color: #123a66;
+  max-width: 280px;
+  text-align: right;
+}
+
+/* Home quick tiles */
+.polka-admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+
+.polka-admin-tile {
+  border-radius: 20px;
+  padding: 20px 14px 14px 22px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  color: #10241a;
+  text-decoration: none;
+  transition: transform 0.12s, filter 0.15s;
+}
+
+.polka-admin-tile:hover {
+  color: #10241a;
+  filter: brightness(0.97);
+}
+
+.polka-admin-tile:active {
+  transform: scale(0.99);
+}
+
+.polka-admin-tile-blue {
+  background: #cfe3fa;
+}
+
+.polka-admin-tile-yellow {
+  background: #f7e9a0;
+}
+
+.polka-admin-tile-copy {
+  align-self: flex-start;
+}
+
+.polka-admin-tile-title {
+  display: block;
+  font-size: 20px;
+  font-weight: 700;
+  color: #10241a;
+}
+
+.polka-admin-tile-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 15px;
+  color: #10241a;
+}
+
+.polka-admin-tile-img {
+  width: 84px;
+  height: 84px;
+  flex: none;
+}
+
+/* Filters / chips */
+.polka-admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.polka-admin-search-wrap {
+  flex: 1 1 260px;
+  max-width: 380px;
+  min-width: 0;
+}
+
+.polka-admin-filter-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.polka-admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.polka-admin-chip {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: #e3eae6;
+  color: #10241a;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.16s, transform 0.1s;
+}
+
+.polka-admin-chip:hover {
+  filter: brightness(0.94);
+}
+
+.polka-admin-chip:active {
+  transform: scale(0.97);
+}
+
+.polka-admin-chip-active {
+  background: #10241a;
+  color: #ffffff;
+}
+
+.polka-admin-chip-active:hover {
+  filter: brightness(1.15);
+}
+
+.polka-admin-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Users table */
+.polka-admin-table-wrap {
+  margin-top: 24px;
+  overflow-x: auto;
+}
+
+.polka-admin-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.polka-admin-table thead th {
+  padding: 0 12px 12px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  color: #55655d;
+  border-bottom: 1px solid #cdd8d2;
+}
+
+.polka-admin-table tbody th,
+.polka-admin-table tbody td {
+  padding: 12px;
+  border-bottom: 1px solid #e3eae6;
+  font-size: 16px;
+  vertical-align: middle;
+  text-align: left;
+}
+
+.polka-admin-table tbody th {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.polka-admin-table tbody tr:last-child th,
+.polka-admin-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.polka-admin-table tbody tr {
+  transition: background 0.12s;
+}
+
+.polka-admin-table tbody tr:hover {
+  background: #f7f9f8;
+}
+
+.polka-admin-row-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.polka-admin-pagination {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.polka-admin-page-info {
+  font-size: 14px;
+  color: #55655d;
+}
+
+.polka-admin-page-btns {
+  display: flex;
+  gap: 8px;
+}
+
+/* User drawer */
+.polka-admin-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(16, 36, 26, 0.5);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.polka-admin-drawer {
+  box-sizing: border-box;
+  width: 440px;
+  max-width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  background: #ffffff;
+  padding: 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.polka-admin-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.polka-admin-drawer-title {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+  color: #10241a;
+}
+
+.polka-admin-drawer-email {
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: #43544b;
+  overflow-wrap: anywhere;
+}
+
+.polka-admin-icon-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #10241a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.polka-admin-icon-close:hover {
+  background: rgba(16, 36, 26, 0.1);
+}
+
+.polka-admin-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid #e3eae6;
+  font-size: 16px;
+}
+
+.polka-admin-kv-label {
+  color: #55655d;
+}
+
+.polka-admin-kv-val {
+  font-weight: 600;
+  text-align: right;
+}
+
+.polka-admin-drawer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.polka-admin-drawer-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Categories */
+.polka-admin-cat-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 760px;
+}
+
+.polka-admin-cat-input-wrap {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.polka-admin-cat-add-btn {
+  margin-top: 28px;
+}
+
+.polka-admin-cat-list {
+  max-width: 760px;
+  margin-top: 28px;
+}
+
+.polka-admin-cat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-height: 52px;
+  padding: 12px 0;
+  border-bottom: 1px solid #e3eae6;
+}
+
+.polka-admin-cat-name {
+  flex: 1 1 200px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #10241a;
+  overflow-wrap: anywhere;
+}
+
+.polka-admin-cat-edit-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.polka-admin-cat-del-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Empty / alert notes */
+.polka-admin-empty {
+  padding: 28px 16px;
+  border: 1px solid #e3eae6;
+  border-radius: 20px;
+  color: #43544b;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.polka-admin-warning-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fbe9e4;
+  color: #a8321a;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.polka-admin-summary-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f1f4f2;
+  font-size: 16px;
+  color: #10241a;
+}
+
+.polka-admin-summary-line strong {
+  font-weight: 800;
+}
+
+@media (max-width: 860px) {
+  .polka-admin-shell {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  .polka-admin-aside {
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .polka-admin-brand {
+    padding: 0 4px;
+  }
+
+  .polka-admin-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .polka-admin-foot {
+    margin-top: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .polka-admin-email {
+    display: none;
+  }
+
+  .polka-admin-main {
+    padding: 24px 16px 48px;
+  }
+
+  .polka-admin-title {
+    font-size: 30px;
+  }
+
+  .polka-admin-cat-add-btn {
+    margin-top: 0;
+  }
+
+  .polka-admin-refund-side {
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .polka-admin-blocked-note {
+    text-align: left;
+  }
+
+  .polka-admin-drawer {
+    width: 100%;
+    padding: 24px 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .polka-admin-nav-link,
+  .polka-admin-tile,
+  .polka-admin-chip,
+  .polka-admin-table tbody tr {
+    transition: none;
+  }
+}

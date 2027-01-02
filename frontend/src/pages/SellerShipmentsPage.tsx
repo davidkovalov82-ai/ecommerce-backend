@@ -7,6 +7,7 @@ import {
   fetchSellerShipments,
   shipSellerShipment,
   type SellerShipmentDetail,
+  type SellerShipmentStatusFilter,
   type SellerShipmentSummary,
   type ShipmentStatus,
   type ShippingAddress,
@@ -19,10 +20,12 @@ import { Modal } from '../components/Modal';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import { formatPrice, formatRuDateTime, parsePositiveIntId } from '../utils/format';
+import { getCountryName } from '../utils/orderStatus';
 
-type ShipmentTab = 'all' | ShipmentStatus;
+type ShipmentTab = 'all' | SellerShipmentStatusFilter;
 
 const PAGE_SIZE = 20;
 
@@ -31,9 +34,16 @@ const SHIPMENT_TABS: ReadonlyArray<{ id: ShipmentTab; label: string }> = [
   { id: 'unshipped', label: 'Ждут отправки' },
   { id: 'shipped', label: 'В пути' },
   { id: 'delivered', label: 'Доставлены' },
+  { id: 'cancelled', label: 'Отменены' },
 ];
 
-function getShipmentBadge(status: ShipmentStatus): { label: string; className: string } {
+function getShipmentBadge(
+  status: ShipmentStatus,
+  orderCancelled?: boolean,
+): { label: string; className: string } {
+  if (orderCancelled) {
+    return { label: 'Заказ отменён', className: 'polka-badge polka-badge-neutral' };
+  }
   if (status === 'shipped') {
     return { label: 'В пути', className: 'polka-badge polka-badge-blue' };
   }
@@ -44,7 +54,12 @@ function getShipmentBadge(status: ShipmentStatus): { label: string; className: s
 }
 
 function formatAddressLine(address: ShippingAddress): string {
-  const parts = [address.city, address.postal_code, address.country_code, address.address_line1];
+  const parts = [
+    address.city,
+    address.postal_code,
+    getCountryName(address.country_code),
+    address.address_line1,
+  ];
   if (address.address_line2) parts.push(address.address_line2);
   return parts.filter(Boolean).join(', ');
 }
@@ -130,10 +145,11 @@ function ShipmentCard({
   const detailQuery = useQuery({
     queryKey: ['seller-shipment', shipment.id],
     queryFn: () => fetchSellerShipment(shipment.id),
+    enabled: !shipment.order_cancelled,
     staleTime: 30_000,
   });
 
-  const badge = getShipmentBadge(shipment.status);
+  const badge = getShipmentBadge(shipment.status, shipment.order_cancelled);
   const firstItem = shipment.items[0];
   const totalQty = shipment.items.reduce((sum, it) => sum + it.quantity, 0);
   const heading = firstItem
@@ -161,15 +177,23 @@ function ShipmentCard({
         ) : null}
       </div>
 
-      <BuyerInfo
-        buyerId={shipment.buyer_id}
-        recipientName={detailQuery.data?.shipping_address?.recipient_name}
-        phone={detailQuery.data?.shipping_address?.phone}
-        address={detailQuery.data?.shipping_address ?? null}
-      />
+      {shipment.order_cancelled ? (
+        <div className="polka-seller-shipment-buyer">
+          <p className="polka-seller-shipment-addr">
+            Оплаченный заказ отменён, адрес и телефон покупателя скрыты.
+          </p>
+        </div>
+      ) : (
+        <BuyerInfo
+          buyerId={shipment.buyer_id}
+          recipientName={detailQuery.data?.shipping_address?.recipient_name}
+          phone={detailQuery.data?.shipping_address?.phone}
+          address={detailQuery.data?.shipping_address ?? null}
+        />
+      )}
 
       <div className="polka-seller-shipment-actions">
-        {shipment.status === 'unshipped' ? (
+        {!shipment.order_cancelled && shipment.status === 'unshipped' ? (
           <Button
             type="button"
             size="md"
@@ -191,6 +215,7 @@ function ShipmentCard({
 }
 
 export function SellerShipmentsPage() {
+  usePageTitle('Отправления');
   const { isAuthenticated, isInitializing } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -202,13 +227,14 @@ export function SellerShipmentsPage() {
   const [cardErrors, setCardErrors] = useState<Record<number, string>>({});
 
   const shipmentsQuery = useInfiniteQuery({
-    queryKey: ['seller-shipments'],
+    queryKey: ['seller-shipments', tab],
     initialPageParam: 0,
     enabled: isAuthenticated,
     queryFn: ({ pageParam }) =>
       fetchSellerShipments({
         limit: PAGE_SIZE,
         offset: pageParam,
+        status: tab === 'all' ? undefined : tab,
       }),
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
@@ -231,8 +257,7 @@ export function SellerShipmentsPage() {
     return <Navigate to="/login?returnTo=%2Fseller%2Fshipments" replace />;
   }
 
-  const allItems = shipmentsQuery.data?.pages.flatMap((page) => page.items) ?? [];
-  const items = tab === 'all' ? allItems : allItems.filter((sh) => sh.status === tab);
+  const items = shipmentsQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
   const handleConfirmShip = async () => {
     if (!confirmTarget || shipping) return;
@@ -404,6 +429,9 @@ export function SellerShipmentDetailPage() {
       return failureCount < 1;
     },
   });
+  usePageTitle(
+    detailQuery.data ? `Отправление по заказу ${detailQuery.data.order_id}` : 'Отправление',
+  );
 
   if (isInitializing) {
     return (
@@ -466,7 +494,7 @@ export function SellerShipmentDetailPage() {
   }
 
   const shipment: SellerShipmentDetail = detailQuery.data!;
-  const badge = getShipmentBadge(shipment.status);
+  const badge = getShipmentBadge(shipment.status, shipment.order_cancelled);
   const totalMinor = shipment.items.reduce((sum, it) => sum + it.subtotal_minor, 0);
 
   const handleConfirmShip = async () => {
@@ -498,7 +526,7 @@ export function SellerShipmentDetailPage() {
           <h1 className="polka-h1">Заказ {shipment.order_id}</h1>
           <span className={badge.className}>{badge.label}</span>
         </div>
-        {shipment.status === 'unshipped' ? (
+        {!shipment.order_cancelled && shipment.status === 'unshipped' ? (
           <Button
             type="button"
             size="lg"
@@ -545,12 +573,18 @@ export function SellerShipmentDetailPage() {
 
         <section className="polka-seller-shipment-detail-card">
           <h2 className="polka-h2-sub">Покупатель и доставка</h2>
-          <BuyerInfo
-            buyerId={shipment.buyer_id}
-            recipientName={shipment.shipping_address?.recipient_name}
-            phone={shipment.shipping_address?.phone}
-            address={shipment.shipping_address}
-          />
+          {shipment.order_cancelled ? (
+            <p className="polka-auth-muted">
+              Заказ отменён — адрес и телефон покупателя скрыты.
+            </p>
+          ) : (
+            <BuyerInfo
+              buyerId={shipment.buyer_id}
+              recipientName={shipment.shipping_address?.recipient_name}
+              phone={shipment.shipping_address?.phone}
+              address={shipment.shipping_address}
+            />
+          )}
           <div className="polka-seller-shipment-dates">
             <p className="polka-profile-hint">
               Оформлено: {formatRuDateTime(shipment.created_at)}

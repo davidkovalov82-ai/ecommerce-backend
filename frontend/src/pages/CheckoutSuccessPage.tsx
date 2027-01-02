@@ -5,6 +5,7 @@ import { fetchOrder } from '../api/orders';
 import { useAuth } from '../auth/AuthContext';
 import { ButtonLink } from '../components/Button';
 import { ErrorBlock } from '../components/StateBlocks';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import { parsePositiveIntId } from '../utils/format';
 import { getOrderDisplayStatus } from '../utils/orderStatus';
@@ -13,6 +14,7 @@ const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_DURATION_MS = 60_000;
 
 export function CheckoutSuccessPage() {
+  usePageTitle('Оплата прошла');
   const { isAuthenticated, isInitializing } = useAuth();
   const location = useLocation();
   const [searchParams] = useSearchParams();

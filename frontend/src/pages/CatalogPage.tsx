@@ -10,6 +10,7 @@ import { ProductCard } from '../components/ProductCard';
 import { Select, type SelectOption } from '../components/Select';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 
 const PAGE_SIZE = 12;
@@ -105,6 +106,12 @@ export function CatalogPage() {
     fallbackItems.map((p) => p.id),
   );
   const activeCategory = categoriesQuery.data?.find((c) => c.id === categoryId);
+  const pageTitle = activeCategory
+    ? activeCategory.name
+    : q
+      ? `Поиск: ${q}`
+      : 'Каталог';
+  usePageTitle(pageTitle);
 
   const activePresetId =
     PRICE_PRESETS.find(

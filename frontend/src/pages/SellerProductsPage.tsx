@@ -13,6 +13,7 @@ import { Modal } from '../components/Modal';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 import { formatPrice } from '../utils/format';
 
@@ -42,6 +43,7 @@ function getStatusBadge(product: Product): { label: string; className: string } 
 }
 
 export function SellerProductsPage() {
+  usePageTitle('Мои товары');
   const { isAuthenticated, isInitializing } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();

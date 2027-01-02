@@ -23,6 +23,7 @@ import { ProductImage } from '../components/ProductImage';
 import { Select, type SelectOption } from '../components/Select';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { ApiError, getErrorText } from '../utils/errors';
 import {
   formatCentsToInput,
@@ -49,6 +50,7 @@ function isValidImageInput(value: string): boolean {
 export function SellerProductFormPage() {
   const { id } = useParams<{ id: string }>();
   const isEdit = Boolean(id);
+  usePageTitle(isEdit ? 'Редактирование товара' : 'Новый товар');
   const productId = isEdit ? parsePositiveIntId(id) : null;
   const { isAuthenticated, isInitializing } = useAuth();
 
