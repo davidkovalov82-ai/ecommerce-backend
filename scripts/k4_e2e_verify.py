@@ -34,12 +34,12 @@ if str(NOTIFICATIONS_DIR) not in sys.path:
     sys.path.insert(0, str(NOTIFICATIONS_DIR))
 
 os.environ["DB_HOST"] = "127.0.0.1"
-os.environ["DB_PORT"] = "55432"
+os.environ["DB_PORT"] = "25432"
 os.environ["DB_USER"] = "notifications_app"
 os.environ["DB_PASSWORD"] = "notifications_app"
 os.environ["DB_NAME"] = "notifications"
 os.environ["RABBITMQ_HOST"] = "127.0.0.1"
-os.environ["RABBITMQ_PORT"] = "55672"
+os.environ["RABBITMQ_PORT"] = "25672"
 os.environ["RABBITMQ_USER"] = "guest"
 os.environ["RABBITMQ_PASSWORD"] = "guest"
 
@@ -74,7 +74,7 @@ from e2e_common import (
 )
 
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-k4-e2e")
-NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:55432/notifications"
+NOTIFICATIONS_SQLALCHEMY_URL = "postgresql+psycopg://notifications_app:notifications_app@127.0.0.1:25432/notifications"
 
 
 def wait_until[T](
@@ -273,7 +273,7 @@ def get_outbox_rows(
 def get_rabbitmq_queue_count(queue_name: str) -> int:
     params = pika.ConnectionParameters(
         host="127.0.0.1",
-        port=55672,
+        port=25672,
         credentials=pika.PlainCredentials("guest", "guest"),
         connection_attempts=1,
         socket_timeout=3.0,
@@ -328,16 +328,16 @@ def verify_db_isolation() -> None:
         assert cur.fetchone() is not None
 
     _assert_db_access_denied(
-        "postgresql://notifications_app:notifications_app@127.0.0.1:55432/commerce"
+        "postgresql://notifications_app:notifications_app@127.0.0.1:25432/commerce"
     )
     _assert_db_access_denied(
-        "postgresql://commerce_app:commerce_app@127.0.0.1:55432/notifications"
+        "postgresql://commerce_app:commerce_app@127.0.0.1:25432/notifications"
     )
     _assert_db_access_denied(
-        "postgresql://payments_app:payments_app@127.0.0.1:55432/commerce"
+        "postgresql://payments_app:payments_app@127.0.0.1:25432/commerce"
     )
     _assert_db_access_denied(
-        "postgresql://commerce_app:commerce_app@127.0.0.1:55432/payments"
+        "postgresql://commerce_app:commerce_app@127.0.0.1:25432/payments"
     )
     try:
         _assert_db_access_denied(
@@ -539,7 +539,7 @@ def drop_before_ack(ev, _ch, _method):
 consumer = RabbitMQEventConsumer(
     session_factory=sf,
     host="127.0.0.1",
-    port=55672,
+    port=25672,
     before_ack_hook=drop_before_ack,
 )
 consumer.consume_available(max_messages=10, idle_timeout_seconds=1.0)
@@ -832,7 +832,7 @@ def _get_service_container_state(service_name: str) -> dict[str, Any]:
 
 def _peek_dlq_payloads(queue_name: str = "notifications.events.dlq") -> list[str]:
     resp = httpx.post(
-        f"http://127.0.0.1:55673/api/queues/%2F/{queue_name}/get",
+        f"http://127.0.0.1:25673/api/queues/%2F/{queue_name}/get",
         auth=("guest", "guest"),
         json={"count": 50, "ackmode": "ack_requeue_true", "encoding": "auto"},
         timeout=3.0,
@@ -848,7 +848,7 @@ def verify_dlq_and_legacy_no_phone() -> None:
     consumer_state_before = _get_service_container_state("notifications")
     params = pika.ConnectionParameters(
         host="127.0.0.1",
-        port=55672,
+        port=25672,
         credentials=pika.PlainCredentials("guest", "guest"),
         connection_attempts=1,
         socket_timeout=3.0,
@@ -1272,7 +1272,7 @@ def verify_stage5_smtp_tls_and_errors() -> None:
     try:
         EmailSender(
             host="127.0.0.1",
-            port=51025,
+            port=21025,
             security="none",
             username=smtp_user,
             password=smtp_secret,
@@ -1706,7 +1706,7 @@ def verify_stage5_dlq_tool_notifications() -> None:
             "--host",
             "127.0.0.1",
             "--port",
-            "55672",
+            "25672",
             "--limit",
             "10",
         ],
@@ -1748,7 +1748,7 @@ def verify_stage5_dlq_tool_notifications() -> None:
     temp_dlq = f"notifications.events.dlq.e2e_{uuid.uuid4().hex[:8]}"
     params = pika.ConnectionParameters(
         host="127.0.0.1",
-        port=55672,
+        port=25672,
         credentials=pika.PlainCredentials("guest", "guest"),
         connection_attempts=1,
         socket_timeout=3.0,
@@ -1792,7 +1792,7 @@ def verify_stage5_dlq_tool_notifications() -> None:
                 "--host",
                 "127.0.0.1",
                 "--port",
-                "55672",
+                "25672",
                 "--limit",
                 "5",
             ],
@@ -1822,7 +1822,7 @@ def verify_stage5_dlq_tool_notifications() -> None:
                 "--host",
                 "127.0.0.1",
                 "--port",
-                "55672",
+                "25672",
             ],
             capture_output=True,
             text=True,
@@ -1860,7 +1860,7 @@ def main() -> None:
         "Orders API ready",
         lambda: (
             True
-            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:28005/health", timeout=2.0).status_code
             == 200
             else None
         ),

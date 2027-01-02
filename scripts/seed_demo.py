@@ -84,7 +84,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Полноразмерные наушники закрытого типа с мягкими амбушюрами и ровным звучанием для дома и дороги.",
         price_minor=8900,
         stock=24,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8b/Headphones.jpg/960px-Headphones.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b8/B%26W_P7_Wireless.jpg/960px-B%26W_P7_Wireless.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller1",
@@ -102,7 +102,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Компактная акустическая колонка с чистыми высокими частотами и плотным басом для комнаты.",
         price_minor=12900,
         stock=8,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/6/67/JBL_Flip_3_bluetooth_speaker_%28DSCF2653%29.jpg/960px-JBL_Flip_3_bluetooth_speaker_%28DSCF2653%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/2/21/2016_Kolumna_g%C5%82o%C5%9Bnikowa_Altus_110.jpg/960px-2016_Kolumna_g%C5%82o%C5%9Bnikowa_Altus_110.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -111,7 +111,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Портативный приёмник с выдвижной антенной и понятной настройкой волн для кухни, дачи и поездок.",
         price_minor=6900,
         stock=14,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ce/Portable_radio_receiver%2C_Walkman%2C_Sony%2C_2.jpg/960px-Portable_radio_receiver%2C_Walkman%2C_Sony%2C_2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Vintage_Zenith_Transistor_Radio%2C_Model_RF42%2C_AM-FM_Bands%2C_AC_%26_Battery_Operation%2C_Telescopic_Antenna%2C_Made_In_Taiwan%2C_Circa_1974_%2849020569596%29.jpg/960px-Vintage_Zenith_Transistor_Radio%2C_Model_RF42%2C_AM-FM_Bands%2C_AC_%26_Battery_Operation%2C_Telescopic_Antenna%2C_Made_In_Taiwan%2C_Circa_1974_%2849020569596%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -129,7 +129,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Настольный микшерный пульт для домашней записи, подкастов и прямых эфиров.",
         price_minor=24900,
         stock=0,  # Намеренно без остатка для проверки состояния «Нет в наличии».
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/TASCAM%2C_ExpoMusic_2010.jpg/960px-TASCAM%2C_ExpoMusic_2010.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/4/45/Mackie_1402-VLZ_Pro.jpg/960px-Mackie_1402-VLZ_Pro.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     # Дом (5) — seller1: 3, seller2: 2
     DemoProduct(
@@ -166,7 +166,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Декоративная лампочка с открытой спиралью и мягким тёплым свечением для открытых светильников.",
         price_minor=1400,
         stock=60,
-        image_url="https://upload.wikimedia.org/wikipedia/commons/7/76/Edison_bulb.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d3/Edison_incandescent_light_bulb_enclosed_in_cage.jpg/960px-Edison_incandescent_light_bulb_enclosed_in_cage.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -185,7 +185,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Удобный чайник с узким носиком для точного пролива воды при заваривании чая и кофе.",
         price_minor=3490,
         stock=12,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c2/Coffee_Pour_Over_Setup.jpg/960px-Coffee_Pour_Over_Setup.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/1/17/Yellow_kettle_with_boiling_water_on_stovetop.jpeg/960px-Yellow_kettle_with_boiling_water_on_stovetop.jpeg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller1",
@@ -194,7 +194,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Толстостенная керамическая кружка, которая долго сохраняет напиток тёплым и удобно ложится в руку.",
         price_minor=1190,
         stock=60,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fd/Espresso_cup.jpg/960px-Espresso_cup.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://upload.wikimedia.org/wikipedia/commons/d/d1/1984_Mug-DoubleCasting_Masahiro-Mori.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -203,7 +203,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Надёжная ручная мельница с регулировкой помола от эспрессо до френч-пресса.",
         price_minor=6800,
         stock=12,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/1/19/Coffee_burr_grinder.jpg/960px-Coffee_burr_grinder.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/d/dc/00_2406_Handbetriebene_Kaffeem%C3%BChle.jpg/960px-00_2406_Handbetriebene_Kaffeem%C3%BChle.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -231,7 +231,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Прочный рюкзак из плотного текстиля с просторным основным отделением для работы и учёбы.",
         price_minor=5600,
         stock=15,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/Backpack_%28AM_650840%29.jpg/960px-Backpack_%28AM_650840%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/8/83/Quechua_backpack_-_A.jpg/960px-Quechua_backpack_-_A.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -277,7 +277,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Удобный набор для домашних силовых упражнений с нескользящей рукоятью.",
         price_minor=3800,
         stock=20,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f4/Hand_weights.jpg/960px-Hand_weights.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/A_pair_of_dumbbells.jpeg/960px-A_pair_of_dumbbells.jpeg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     # Книги (2) — seller1: 1, seller2: 1
     DemoProduct(
@@ -287,7 +287,7 @@ DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
         description="Подборка из четырёх изданий в твёрдой обложке о повседневных вещах, архитектуре и уюте.",
         price_minor=4800,
         stock=11,
-        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/Stack_of_books.jpg/960px-Stack_of_books.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+        image_url="https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f2/Antique-books-woodward.jpg/960px-Antique-books-woodward.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
     ),
     DemoProduct(
         seller_key="seller2",
@@ -546,12 +546,12 @@ def _ensure_user_and_token(
     return token, created
 
 
-def _list_seller_product_titles(
+def _list_seller_products(
     base_url: str,
     token: str,
     http_fn: Callable[..., tuple[int, Any]],
-) -> set[str]:
-    titles: set[str] = set()
+) -> dict[str, dict[str, Any]]:
+    products: dict[str, dict[str, Any]] = {}
     limit = 100
     offset = 0
     while True:
@@ -567,11 +567,11 @@ def _list_seller_product_titles(
             raise SystemExit("Unexpected seller products response shape")
         for item in items:
             if isinstance(item, dict) and isinstance(item.get("title"), str):
-                titles.add(item["title"].strip().casefold())
+                products[item["title"].strip().casefold()] = item
         if len(items) < limit:
             break
         offset += limit
-    return titles
+    return products
 
 
 def run_seed(
@@ -655,20 +655,42 @@ def run_seed(
         else:
             raise SystemExit(f"Failed to create category '{cat_name}': HTTP {status}")
 
-    # Seed products idempotently per seller (never modify existing or foreign data).
-    seller_existing: dict[str, set[str]] = {}
+    # Seed products idempotently per seller; update image_url only for existing non-archived demo products.
+    seller_existing: dict[str, dict[str, dict[str, Any]]] = {}
     for seller_key in ("seller1", "seller2"):
-        seller_existing[seller_key] = _list_seller_product_titles(
+        seller_existing[seller_key] = _list_seller_products(
             base_url, tokens[seller_key], http_fn
         )
 
     products_created = 0
+    products_updated = 0
     for product in DEMO_PRODUCTS:
         title_key = product.title.strip().casefold()
-        if title_key in seller_existing[product.seller_key]:
+        existing = seller_existing[product.seller_key].get(title_key)
+        if existing is not None:
+            if (
+                not existing.get("is_archived", False)
+                and isinstance(existing.get("id"), int)
+                and existing.get("image_url") != product.image_url
+            ):
+                patch_status, updated_prod = http_fn(
+                    "PATCH",
+                    f"{base_url}/api/products/{existing['id']}",
+                    token=tokens[product.seller_key],
+                    payload={"image_url": product.image_url},
+                )
+                if patch_status != 200:
+                    raise SystemExit(
+                        f"Failed to update image_url for '{product.title}': HTTP {patch_status}"
+                    )
+                if isinstance(updated_prod, dict):
+                    seller_existing[product.seller_key][title_key] = updated_prod
+                else:
+                    existing["image_url"] = product.image_url
+                products_updated += 1
             continue
         category_id = category_ids[product.category.strip().casefold()]
-        status, _ = http_fn(
+        status, created_prod = http_fn(
             "POST",
             f"{base_url}/api/products",
             token=tokens[product.seller_key],
@@ -687,13 +709,18 @@ def run_seed(
             raise SystemExit(
                 f"Failed to create product '{product.title}': HTTP {status}"
             )
-        seller_existing[product.seller_key].add(title_key)
+        seller_existing[product.seller_key][title_key] = (
+            created_prod
+            if isinstance(created_prod, dict)
+            else {"title": product.title, "image_url": product.image_url}
+        )
         products_created += 1
 
     return {
         "users_created": users_created,
         "categories_created": categories_created,
         "products_created": products_created,
+        "products_updated": products_updated,
         "total_categories": len(DEMO_CATEGORIES),
         "total_products": len(DEMO_PRODUCTS),
     }
@@ -706,6 +733,7 @@ def main() -> None:
         f"users_created={summary['users_created']} "
         f"categories_created={summary['categories_created']} "
         f"products_created={summary['products_created']} "
+        f"products_updated={summary['products_updated']} "
         f"(demo_categories={summary['total_categories']}, demo_products={summary['total_products']})"
     )
 

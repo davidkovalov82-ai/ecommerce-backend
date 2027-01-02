@@ -1,15 +1,33 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { fetchProducts } from '../api/catalog';
+import { fetchCategories, fetchProducts } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getErrorText } from '../utils/errors';
+
+const MOBILE_CAT_TILES = [
+  { label: 'Техника', categoryName: 'Электроника', svg: '/images/shelf/speaker.svg', cls: 'polka-mob-cat-blue' },
+  { label: 'Дом', categoryName: 'Дом', svg: '/images/shelf/chair.svg', cls: 'polka-mob-cat-yellow' },
+  { label: 'Кухня', categoryName: 'Кухня', svg: '/images/shelf/kettle.svg', cls: 'polka-mob-cat-peach' },
+  { label: 'Одежда', categoryName: 'Одежда и обувь', svg: '/images/shelf/backpack.svg', cls: 'polka-mob-cat-green' },
+] as const;
 
 export function HomePage() {
   const newestQuery = useQuery({
     queryKey: ['products', 'home-newest'],
     queryFn: () => fetchProducts({ limit: 10, offset: 0, sort: 'newest' }),
   });
+
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: fetchCategories,
+    staleTime: 60_000,
+  });
+
+  const categoryIdByName = new Map<string, number>();
+  for (const cat of categoriesQuery.data ?? []) {
+    categoryIdByName.set(cat.name.trim().toLowerCase(), cat.id);
+  }
 
   return (
     <>
@@ -80,6 +98,19 @@ export function HomePage() {
           </span>
         </Link>
       </section>
+
+      <nav aria-label="Быстрые категории" className="polka-mob-cats">
+        {MOBILE_CAT_TILES.map((tile) => {
+          const catId = categoryIdByName.get(tile.categoryName.toLowerCase());
+          const to = catId ? `/category/${catId}` : '/catalog';
+          return (
+            <Link key={tile.label} to={to} className={`polka-tile polka-mob-cat ${tile.cls}`}>
+              <img src={tile.svg} alt="" className="polka-mob-cat-img" />
+              <span>{tile.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
 
       <section className="polka-section">
         <div className="polka-section-head">

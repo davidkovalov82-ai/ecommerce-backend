@@ -11,7 +11,7 @@ PostgreSQL (postgres-exporter:v0.17.1, порт 9187, read-only роль pg_moni
    ▼ (Docker DNS SD: dns_sd_configs type A — находит все реплики, например --scale catalog=2)
 Prometheus (prom/prometheus:v3.2.1, хранение 7 дней в prometheus_data, порт наружу не публикуется)
    ├──▶ Alertmanager (prom/alertmanager:v0.28.1, порт наружу не публикуется) ──▶ Mailpit (SMTP :1025)
-   └──▶ Grafana (grafana/grafana:11.6.0, 127.0.0.1:3000, анонимный вход выключен)
+   └──▶ Grafana (grafana/grafana:11.6.0, 127.0.0.1:3001, анонимный вход выключен)
 ```
 
 Сбой `prometheus`, `alertmanager`, `postgres-exporter` или `grafana` **не влияет на работу магазина**: сервисы не зависят от стека наблюдаемости. Основной `compose.yaml` запускается и без `compose.observability.yaml` (и без `POSTGRES_EXPORTER_PASSWORD` в `.env`).
@@ -73,7 +73,7 @@ Prometheus (prom/prometheus:v3.2.1, хранение 7 дней в prometheus_da
 LOG_LEVEL=INFO
 GRAFANA_ADMIN_USER=admin
 GRAFANA_ADMIN_PASSWORD=replace_with_grafana_admin_password
-GRAFANA_PORT=3000
+GRAFANA_PORT=3001
 OBSERVABILITY_COMPOSE_PROJECT=commerce
 POSTGRES_EXPORTER_USER=postgres_exporter
 POSTGRES_EXPORTER_PASSWORD=replace_with_postgres_exporter_password
@@ -85,7 +85,7 @@ POSTGRES_EXPORTER_PASSWORD=replace_with_postgres_exporter_password
 docker compose -f compose.yaml -f compose.observability.yaml up -d
 ```
 
-Grafana доступна только локально на `http://127.0.0.1:3000` (анонимный вход выключен). Datasource `Prometheus` (`uid: prometheus`) и дашборд `Ecommerce Monitoring Overview` (`uid: ecommerce-monitoring`) создаются автоматически.
+Grafana доступна только локально на `http://127.0.0.1:3001` (анонимный вход выключен). Datasource `Prometheus` (`uid: prometheus`) и дашборд `Ecommerce Monitoring Overview` (`uid: ecommerce-monitoring`) создаются автоматически.
 
 Запуск с несколькими репликами `catalog`:
 

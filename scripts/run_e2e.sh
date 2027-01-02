@@ -33,10 +33,10 @@ KEYS_DIR="$(mktemp -d "${ROOT_DIR}/.tmp_keys_${PROJECT_NAME}_XXXXXX")"
 TLS_DIR=""
 OBS_TMP_DIR=""
 TLS_CONTAINER_NAME="commerce-gateway-tls-e2e-check"
-TLS_HTTPS_PORT="58443"
+TLS_HTTPS_PORT="28443"
 PROD_RL_CONTAINER_NAME="commerce-gateway-prod-rl-e2e-check"
-PROD_RL_PORT="58090"
-PROD_RL_STOREFRONT_PORT="58091"
+PROD_RL_PORT="28090"
+PROD_RL_STOREFRONT_PORT="28091"
 STOREFRONT_CREDS_FILE=""
 
 pick_free_port() {
@@ -90,10 +90,12 @@ case "${SUITE}" in
   storefront)
     export REFRESH_COOKIE_SECURE="false"
     export PASSWORD_RESET_BASE_URL="http://gateway:3000/reset-password"
+    export STRIPE_SUCCESS_URL="http://gateway:3000/checkout/success?order_id={order_id}"
+    export STRIPE_CANCEL_URL="http://gateway:3000/checkout/cancel?order_id={order_id}"
     PROD_RL_CONTAINER_NAME="commerce-gateway-storefront-prod-rl-e2e-check"
     STOREFRONT_CREDS_FILE="$(mktemp "${ROOT_DIR}/.tmp_storefront_creds_XXXXXX")"
     rm -f "${STOREFRONT_CREDS_FILE}"
-    LOG_SERVICES=(gateway frontend users catalog cart)
+    LOG_SERVICES=(gateway frontend users catalog cart orders orders-payment-consumer orders-outbox payments payments-outbox stripe-mock)
     ;;
   logging)
     OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"
@@ -249,7 +251,7 @@ if [ "${SUITE}" = "storefront" ]; then
 
   echo "==> Seeding Russian demo data on isolated storefront stack..."
   ALLOW_DEMO_SEED=true \
-    DEMO_BASE_URL="http://127.0.0.1:58300" \
+    DEMO_BASE_URL="http://127.0.0.1:28300" \
     COMPOSE_PROJECT_NAME="${PROJECT_NAME}" \
     DEMO_COMPOSE_FILES="-f compose.yaml -f compose.e2e.yaml" \
     DEMO_COMPOSE_ENV_FILE="e2e.env" \
@@ -263,6 +265,8 @@ if [ "${SUITE}" = "storefront" ]; then
     -w /work/frontend \
     -e "STOREFRONT_URL=http://gateway:3000" \
     -e "MAILPIT_URL=http://mailpit:8025" \
+    -e "STRIPE_MOCK_URL=http://stripe-mock:8081" \
+    -e "STRIPE_WEBHOOK_SECRET=whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok" \
     -e "GATEWAY_PROD_URL=http://${PROD_RL_CONTAINER_NAME}:80" \
     -e "GATEWAY_PROD_STOREFRONT_URL=http://${PROD_RL_CONTAINER_NAME}:3000" \
     mcr.microsoft.com/playwright:v1.52.0-noble \
@@ -280,17 +284,17 @@ echo "==> [2/2] Running ${SUITE} E2E verification..."
   export COMPOSE_FILE="${E2E_COMPOSE}"
   export COMPOSE_ENV_FILE="${E2E_ENV}"
   if [ "${SUITE}" = "gateway" ]; then
-    export GATEWAY_URL="http://127.0.0.1:58000"
-    export GATEWAY_STOREFRONT_URL="http://127.0.0.1:58300"
+    export GATEWAY_URL="http://127.0.0.1:28000"
+    export GATEWAY_STOREFRONT_URL="http://127.0.0.1:28300"
     export GATEWAY_PROD_URL="http://127.0.0.1:${PROD_RL_PORT}"
     export GATEWAY_PROD_STOREFRONT_URL="http://127.0.0.1:${PROD_RL_STOREFRONT_PORT}"
     export GATEWAY_TLS_URL="https://127.0.0.1:${TLS_HTTPS_PORT}"
     export GATEWAY_TLS_CERT_PATH="${TLS_DIR}/localhost.crt"
     export GATEWAY_ALLOWED_ORIGIN="${ALLOWED_ORIGIN}"
   elif [ "${SUITE}" = "logging" ] || [ "${SUITE}" = "monitoring" ]; then
-    export GATEWAY_URL="http://127.0.0.1:58000"
+    export GATEWAY_URL="http://127.0.0.1:28000"
     export GRAFANA_URL="http://127.0.0.1:${GRAFANA_PORT}"
-    export MAILPIT_URL="http://127.0.0.1:58025"
+    export MAILPIT_URL="http://127.0.0.1:28025"
   fi
   uv run --locked python "${VERIFY_SCRIPT}"
 )

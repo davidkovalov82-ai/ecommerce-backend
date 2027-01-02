@@ -11,7 +11,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   use: {
-    baseURL: process.env.STOREFRONT_URL ?? 'http://127.0.0.1:58300',
+    baseURL: process.env.STOREFRONT_URL ?? 'http://127.0.0.1:28300',
     trace: 'off',
   },
 });

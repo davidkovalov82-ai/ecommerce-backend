@@ -24,7 +24,7 @@ export const SHELF_COLLECTIONS: readonly CollectionConfig[] = [
     title: 'Для дома',
     bannerClass: 'polka-shelf-home',
     edgeClass: 'polka-shelf-edge-home',
-    relatedCategoryName: 'Кухня',
+    relatedCategoryName: 'Дом',
     relatedHeading: 'Ещё для дома',
     slots: [
       {

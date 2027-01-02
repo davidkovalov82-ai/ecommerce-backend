@@ -752,7 +752,7 @@ def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) 
 
         params = pika.ConnectionParameters(
             host="127.0.0.1",
-            port=55672,
+            port=25672,
             credentials=pika.PlainCredentials("guest", "guest"),
             connection_attempts=1,
             socket_timeout=5.0,
@@ -867,7 +867,7 @@ def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) 
             "--host",
             "127.0.0.1",
             "--port",
-            "55672",
+            "25672",
             "--limit",
             "5",
         ],
@@ -897,7 +897,7 @@ def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) 
             "--host",
             "127.0.0.1",
             "--port",
-            "55672",
+            "25672",
         ],
         capture_output=True,
         text=True,
@@ -926,7 +926,7 @@ def verify_stage5_catalog_dlq_migration_and_replay(secret_passwords: list[str]) 
     conn = pika.BlockingConnection(
         pika.ConnectionParameters(
             host="127.0.0.1",
-            port=55672,
+            port=25672,
             credentials=pika.PlainCredentials("guest", "guest"),
             connection_attempts=1,
             socket_timeout=5.0,

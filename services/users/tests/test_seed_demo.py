@@ -149,6 +149,8 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
             }
             next_user_id += 1
 
+    patch_calls: list[tuple[int, dict[str, Any]]] = []
+
     def fake_http(
         method: str,
         url: str,
@@ -222,11 +224,24 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
             prod = {
                 "id": next_prod_id,
                 "seller_id": users[email]["id"],
+                "is_archived": False,
                 **payload,
             }
             products.append(prod)
             next_prod_id += 1
             return 201, prod
+
+        if method == "PATCH" and path.startswith("/api/products/"):
+            assert token is not None and payload is not None
+            prod_id = int(path.rsplit("/", 1)[1])
+            email = token.split("tok:", 1)[1]
+            seller_id = users[email]["id"]
+            for prod in products:
+                if prod["id"] == prod_id and prod["seller_id"] == seller_id:
+                    prod.update(payload)
+                    patch_calls.append((prod_id, dict(payload)))
+                    return 200, prod
+            return 404, {"code": "PRODUCT_NOT_FOUND"}
 
         raise AssertionError(f"Unexpected call: {method} {path}")
 
@@ -285,7 +300,30 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert second["users_created"] == 0
     assert second["categories_created"] == 0
     assert second["products_created"] == 0
+    assert second["products_updated"] == 0
+    assert patch_calls == []
     assert len(categories) == 7  # 1 foreign + 6 demo
     assert len(products) == 25  # 1 foreign + 24 demo
     assert len(users) == 5
     assert products[0]["price_minor"] == 1234
+
+    # Имитируем устаревший image_url у одного существующего демо-товара
+    target_prod = next(p for p in products if p["title"] == "Компактный аудиомикшер")
+    old_url = target_prod["image_url"]
+    target_prod["image_url"] = "https://example.invalid/old-mixer.jpg"
+    third = seed_demo.run_seed(
+        env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
+    )
+    assert third["products_created"] == 0
+    assert third["products_updated"] == 1
+    assert target_prod["image_url"] == old_url
+    assert patch_calls == [(target_prod["id"], {"image_url": old_url})]
+
+    # Повторный запуск после обновления ничего не меняет
+    patch_calls.clear()
+    fourth = seed_demo.run_seed(
+        env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
+    )
+    assert fourth["products_created"] == 0
+    assert fourth["products_updated"] == 0
+    assert patch_calls == []

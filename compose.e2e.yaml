@@ -16,7 +16,7 @@ x-e2e-fast-worker-hc: &e2e-fast-worker-hc
 services:
   db:
     ports: !override
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:25432:5432"
     healthcheck:
       interval: 2s
       timeout: 3s
@@ -24,8 +24,8 @@ services:
 
   rabbitmq:
     ports: !override
-      - "127.0.0.1:55672:5672"
-      - "127.0.0.1:55673:15672"
+      - "127.0.0.1:25672:5672"
+      - "127.0.0.1:25673:15672"
     healthcheck:
       interval: 2s
       timeout: 5s
@@ -33,8 +33,8 @@ services:
 
   mailpit:
     ports: !override
-      - "127.0.0.1:51025:1025"
-      - "127.0.0.1:58025:8025"
+      - "127.0.0.1:21025:1025"
+      - "127.0.0.1:28025:8025"
     environment:
       MP_DATABASE: /data/mailpit.db
     volumes:
@@ -49,7 +49,7 @@ services:
     volumes:
       - ./scripts/e2e_sms_mock.py:/app/e2e_sms_mock.py:ro
     ports:
-      - "127.0.0.1:58080:8080"
+      - "127.0.0.1:28080:8080"
     command: python /app/e2e_sms_mock.py
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
@@ -62,7 +62,7 @@ services:
     volumes:
       - ./scripts/e2e_stripe_mock.py:/app/e2e_stripe_mock.py:ro
     ports:
-      - "127.0.0.1:58081:8081"
+      - "127.0.0.1:28081:8081"
     command: python /app/e2e_stripe_mock.py
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"]
@@ -78,8 +78,8 @@ services:
 
   gateway:
     ports: !override
-      - "127.0.0.1:58000:80"
-      - "127.0.0.1:58300:3000"
+      - "127.0.0.1:28000:80"
+      - "127.0.0.1:28300:3000"
     volumes: !override
       - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
@@ -91,26 +91,26 @@ services:
 
   users:
     ports: !override
-      - "127.0.0.1:58002:8002"
+      - "127.0.0.1:28002:8002"
     volumes: !override
       - ${USERS_E2E_JWT_PRIVATE_KEY_PATH:?Set USERS_E2E_JWT_PRIVATE_KEY_PATH}:/app/jwt_private.pem:ro
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
 
   catalog:
     ports: !override
-      - "127.0.0.1:58003:8003"
+      - "127.0.0.1:28003:8003"
     volumes: !override
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
 
   cart:
     ports: !override
-      - "127.0.0.1:58004:8004"
+      - "127.0.0.1:28004:8004"
     volumes: !override
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
 
   orders:
     ports: !override
-      - "127.0.0.1:58005:8000"
+      - "127.0.0.1:28005:8000"
     volumes: !override
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     healthcheck: *e2e-fast-api-hc
@@ -126,7 +126,7 @@ services:
     volumes: !override
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
     ports: !override
-      - "127.0.0.1:58001:8001"
+      - "127.0.0.1:28001:8001"
     healthcheck: *e2e-fast-api-hc
 
   notifications:

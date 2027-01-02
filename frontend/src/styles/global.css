@@ -1555,6 +1555,715 @@ select:focus-visible {
   filter: brightness(0.94);
 }
 
+/* Full-width Select variant (address country) */
+.polka-select-full {
+  width: 100%;
+  display: block;
+}
+
+.polka-select-trigger-full {
+  width: 100%;
+  height: 48px;
+  border: 1px solid var(--color-field);
+  border-radius: var(--radius-control);
+  padding: 0 16px;
+  background: #ffffff;
+  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 500;
+  justify-content: space-between;
+}
+
+.polka-select-trigger-invalid {
+  border-color: var(--color-danger);
+}
+
+.polka-select-full .polka-select-menu {
+  width: 100%;
+  left: 0;
+  right: 0;
+  max-height: 284px;
+  overflow-y: auto;
+}
+
+.polka-toast-action-btn {
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+/* Mobile quick categories & bottom nav (hidden on desktop) */
+.polka-mob-cats {
+  display: none;
+}
+
+.polka-bottom-nav {
+  display: none;
+}
+
+/* Small spacing helpers */
+.polka-mt-12 { margin-top: 12px; }
+.polka-mt-16 { margin-top: 16px; }
+.polka-mb-20 { margin-bottom: 20px; }
+
+/* Cart & Checkout */
+.polka-cart-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px 40px;
+}
+
+.polka-cart-main {
+  flex: 999 1 520px;
+  min-width: 0;
+}
+
+.polka-cart-empty {
+  background: var(--color-surface);
+  border-radius: 24px;
+  padding: 32px;
+  margin-bottom: 32px;
+}
+
+.polka-cart-empty-text {
+  margin: 0 0 18px;
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--color-ink);
+}
+
+.polka-cart-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.polka-cart-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 0 0 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.polka-cart-item-issue {
+  background: var(--color-danger-soft);
+  border-radius: 18px;
+  padding: 16px;
+  border-bottom: 0;
+}
+
+.polka-cart-thumb {
+  flex: none;
+  width: 116px;
+  height: 116px;
+  background: var(--color-surface);
+  border-radius: 16px;
+  padding: 12px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.polka-cart-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.polka-cart-info {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.polka-cart-title {
+  display: inline-block;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.polka-cart-title:hover {
+  color: var(--color-green);
+}
+
+.polka-cart-unit {
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--color-muted);
+}
+
+.polka-cart-warn {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--color-danger);
+  font-weight: 500;
+}
+
+.polka-cart-remove {
+  margin-top: 10px;
+  min-height: 44px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  font-weight: 600;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.polka-cart-remove:hover {
+  background: var(--color-danger-hover);
+}
+
+.polka-cart-remove:active {
+  background: var(--color-danger-active);
+}
+
+.polka-qty {
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  background: var(--color-button-soft);
+}
+
+.polka-qty-btn {
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 24px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.polka-qty-btn:hover:not(:disabled) {
+  background: rgba(16, 36, 26, 0.1);
+}
+
+.polka-qty-btn:active:not(:disabled) {
+  background: rgba(16, 36, 26, 0.18);
+}
+
+.polka-qty-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.polka-qty-val {
+  min-width: 28px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.polka-cart-sum {
+  min-width: 96px;
+  text-align: right;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  white-space: nowrap;
+}
+
+.polka-checkout-heading {
+  margin: 36px 0 18px;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.7px;
+}
+
+.polka-address-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.polka-addr-col-half {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.polka-addr-col-wide {
+  flex: 2 1 300px;
+  min-width: 0;
+}
+
+.polka-addr-col-narrow {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.polka-addr-col-full {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.polka-summary-card {
+  flex: 1 1 320px;
+  min-width: 0;
+  background: var(--color-surface);
+  border-radius: 24px;
+  padding: 28px;
+  box-sizing: border-box;
+}
+
+.polka-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.polka-summary-label {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.polka-summary-total {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  white-space: nowrap;
+}
+
+.polka-summary-btn {
+  margin-top: 22px;
+  width: 100%;
+  height: 56px;
+  font-size: 18px;
+}
+
+.polka-summary-note {
+  margin: 16px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-muted-body);
+}
+
+/* Checkout return banners (success & cancel) */
+.polka-checkout-banner {
+  border-radius: 28px;
+  padding: 48px 24px 0;
+  text-align: center;
+  overflow: hidden;
+}
+
+.polka-checkout-banner-green {
+  background: var(--color-green-soft);
+}
+
+.polka-checkout-banner-peach {
+  background: var(--color-peach);
+}
+
+.polka-checkout-banner-inner {
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.polka-checkout-live {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.polka-checkout-title {
+  margin: 0;
+  font-size: 44px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -1.2px;
+  color: var(--color-ink);
+}
+
+.polka-checkout-text {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+
+.polka-checkout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.polka-checkout-shelf {
+  margin-top: 36px;
+  min-height: 130px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.polka-checkout-art-lg {
+  width: 190px;
+  height: 190px;
+  display: block;
+  margin-bottom: -14px;
+  max-width: 100%;
+}
+
+.polka-checkout-art-sm {
+  width: 140px;
+  height: 140px;
+  display: block;
+  margin-bottom: -10px;
+  max-width: 100%;
+}
+
+.polka-checkout-ledge {
+  position: relative;
+  height: 16px;
+  margin: 0 -24px;
+  background: #ffffff;
+}
+
+.polka-checkout-edge {
+  height: 8px;
+  margin: 0 -24px;
+}
+
+.polka-checkout-edge-green {
+  background: #a9cdb9;
+}
+
+.polka-checkout-edge-peach {
+  background: var(--color-shelf-peach);
+}
+
+.polka-checkout-base {
+  height: 44px;
+}
+
+/* Badges */
+.polka-badge {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.polka-badge-yellow {
+  background: var(--color-yellow);
+  color: var(--color-ink);
+}
+
+.polka-badge-blue {
+  background: var(--color-blue);
+  color: var(--color-blue-ink);
+}
+
+.polka-badge-green {
+  background: var(--color-green-soft);
+  color: var(--color-green-deep);
+}
+
+.polka-badge-neutral {
+  background: var(--color-button-soft);
+  color: var(--color-ink);
+}
+
+.polka-badge-danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+/* Orders list */
+.polka-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.polka-order-card {
+  border: 1px solid var(--color-line-card);
+  border-radius: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 28px;
+}
+
+.polka-order-card-main {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.polka-order-card-title {
+  margin: 12px 0 4px;
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.polka-order-card-title a {
+  color: var(--color-ink);
+}
+
+.polka-order-card-title a:hover {
+  color: var(--color-green);
+}
+
+.polka-order-card-desc {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-muted-body);
+}
+
+.polka-order-card-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.polka-order-card-price {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+}
+
+.polka-order-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.polka-load-more-wrap {
+  margin-top: 24px;
+  display: flex;
+  justify-content: center;
+}
+
+/* Order details */
+.polka-back-link {
+  display: inline-block;
+  padding: 8px 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--color-green);
+}
+
+.polka-order-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 4px 0 24px;
+}
+
+.polka-order-head-title {
+  padding: 0;
+}
+
+.polka-order-steps {
+  list-style: none;
+  margin: 0 0 32px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 12px;
+}
+
+.polka-order-step {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.polka-step-bar {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-button-soft);
+}
+
+.polka-step-bar-green {
+  background: var(--color-green);
+}
+
+.polka-step-bar-yellow {
+  background: var(--color-yellow);
+}
+
+.polka-step-name {
+  display: block;
+  margin-top: 10px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.polka-step-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+.polka-info-banner {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-card);
+  border-radius: 16px;
+  padding: 16px 20px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+
+.polka-order-detail-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px 40px;
+}
+
+.polka-order-shipments {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.polka-shipment-card {
+  border: 1px solid var(--color-line-card);
+  border-radius: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.polka-shipment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.polka-shipment-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.polka-shipment-thumb {
+  flex: none;
+  width: 92px;
+  height: 92px;
+  background: var(--color-surface);
+  border-radius: 14px;
+  padding: 10px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.polka-shipment-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.polka-shipment-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.polka-shipment-item-title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-ink);
+}
+
+.polka-shipment-item-title:hover {
+  color: var(--color-green);
+}
+
+.polka-shipment-item-qty {
+  margin-top: 2px;
+  font-size: 15px;
+  color: var(--color-muted);
+}
+
+.polka-shipment-item-price {
+  font-size: 20px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.polka-shipment-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.polka-order-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.polka-aside-h {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.polka-addr-lines {
+  line-height: 1.55;
+}
+
+.polka-cancel-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
 /* Responsive */
 @media (max-width: 1060px) {
   .polka-hero {
@@ -1589,51 +2298,159 @@ select:focus-visible {
 }
 
 @media (max-width: 640px) {
+  .polka-shell {
+    padding-bottom: 92px;
+  }
   .polka-container {
     padding: 0 16px;
   }
   .polka-header {
-    gap: 10px 12px;
-    padding: 14px 0 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 0 10px;
   }
   .polka-logo {
     font-size: 26px;
+    align-self: flex-start;
   }
-  .polka-catalog-btn {
-    height: 44px;
-    padding: 0 14px;
-    font-size: 15px;
+  .polka-catalog-btn,
+  .polka-account-nav,
+  .polka-cat-nav {
+    display: none;
   }
   .polka-search-form {
-    flex-basis: 100%;
-    order: 3;
+    flex: 1 1 auto;
+    width: 100%;
     height: 46px;
   }
   .polka-search-submit {
     padding: 0 16px;
     font-size: 15px;
   }
-  .polka-account-nav {
-    order: 4;
+  .polka-mob-cats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .polka-mob-cat {
+    border-radius: 16px;
+    padding: 10px 4px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-ink);
+    text-align: center;
+  }
+  .polka-mob-cat-img {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+  }
+  .polka-mob-cat-blue { background: var(--color-blue); }
+  .polka-mob-cat-yellow { background: #f7e9a0; }
+  .polka-mob-cat-peach { background: var(--color-peach); }
+  .polka-mob-cat-green { background: var(--color-green-soft); }
+  .polka-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: flex;
+    background: #ffffff;
+    border-top: 1px solid var(--color-line);
+    padding: 6px 4px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .polka-bottom-nav-link {
+    flex: 1;
+    min-height: 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-ink);
+    position: relative;
+  }
+  .polka-bottom-nav-active {
+    color: var(--color-green);
+  }
+  .polka-bottom-nav-badge {
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 6px);
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    background: var(--color-yellow);
+    color: var(--color-ink);
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .polka-toast-wrap {
+    bottom: 84px;
+  }
+  .polka-cart-thumb {
+    width: 84px;
+    height: 84px;
+    padding: 8px;
+  }
+  .polka-cart-sum {
+    margin-left: auto;
+    min-width: 0;
+    font-size: 19px;
+  }
+  .polka-checkout-banner {
+    padding: 32px 16px 0;
+  }
+  .polka-checkout-title {
+    font-size: 32px;
+  }
+  .polka-checkout-ledge,
+  .polka-checkout-edge {
+    margin: 0 -16px;
+  }
+  .polka-order-card {
+    padding: 18px;
+  }
+  .polka-order-card-side {
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .polka-order-card-actions {
     width: 100%;
     justify-content: flex-start;
-    gap: 8px;
   }
-  .polka-icon-link {
-    flex-direction: row;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0 10px;
-    font-size: 13px;
+  .polka-shipment-card {
+    padding: 18px;
   }
-  .polka-cart-badge {
-    position: static;
-    margin-left: 2px;
+  .polka-shipment-thumb {
+    width: 72px;
+    height: 72px;
+    padding: 8px;
   }
-  .polka-cat-nav {
-    gap: 0 16px;
-    padding-bottom: 12px;
-    font-size: 14px;
+  .polka-shipment-item-price {
+    font-size: 17px;
+  }
+  .polka-summary-card {
+    padding: 20px;
+  }
+  .polka-summary-total {
+    font-size: 28px;
   }
   .polka-hero-big {
     flex-direction: column;

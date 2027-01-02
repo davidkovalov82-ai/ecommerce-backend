@@ -10,14 +10,24 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 
+export interface ToastAction {
+  label: string;
+  to?: string;
+  onClick?: () => void;
+}
+
 interface ToastState {
   message: string;
-  actionLabel?: string;
-  actionTo?: string;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  showToast: (message: string, action?: { label: string; to: string }) => void;
+  showToast: (
+    message: string,
+    action?: ToastAction,
+    options?: { durationMs?: number },
+  ) => void;
+  dismissToast: () => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -26,20 +36,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const timerRef = useRef<number | null>(null);
 
+  const dismissToast = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
   const showToast = useCallback(
-    (message: string, action?: { label: string; to: string }) => {
+    (
+      message: string,
+      action?: ToastAction,
+      options?: { durationMs?: number },
+    ) => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
-      setToast({
-        message,
-        actionLabel: action?.label,
-        actionTo: action?.to,
-      });
+      setToast({ message, action });
+      const duration = options?.durationMs ?? 2600;
       timerRef.current = window.setTimeout(() => {
         setToast(null);
         timerRef.current = null;
-      }, 2600);
+      }, duration);
     },
     [],
   );
@@ -53,7 +72,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const value = useMemo<ToastContextValue>(() => ({ showToast }), [showToast]);
+  const value = useMemo<ToastContextValue>(
+    () => ({ showToast, dismissToast }),
+    [showToast, dismissToast],
+  );
 
   return (
     <ToastContext.Provider value={value}>
@@ -62,10 +84,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toast ? (
           <div className="polka-toast" role="status">
             <span>{toast.message}</span>
-            {toast.actionLabel && toast.actionTo ? (
-              <Link className="polka-toast-action" to={toast.actionTo}>
-                {toast.actionLabel}
+            {toast.action?.to ? (
+              <Link
+                className="polka-toast-action"
+                to={toast.action.to}
+                onClick={dismissToast}
+              >
+                {toast.action.label}
               </Link>
+            ) : toast.action?.onClick ? (
+              <button
+                type="button"
+                className="polka-toast-action polka-toast-action-btn"
+                onClick={() => {
+                  const fn = toast.action?.onClick;
+                  dismissToast();
+                  fn?.();
+                }}
+              >
+                {toast.action.label}
+              </button>
             ) : null}
           </div>
         ) : null}

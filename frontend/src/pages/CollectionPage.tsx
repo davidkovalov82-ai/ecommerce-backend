@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { fetchProducts, type Product } from '../api/catalog';
+import { fetchCategories, fetchProducts, type Product } from '../api/catalog';
 import { Button, ButtonLink } from '../components/Button';
 import { useCart } from '../components/CartContext';
 import { ProductCard } from '../components/ProductCard';
@@ -15,10 +15,39 @@ export function CollectionPage() {
   const config = getCollectionBySlug(slug);
   const { quantities, isBusy, toggleInCart } = useCart();
 
-  const allProductsQuery = useQuery({
-    queryKey: ['products', 'shelf-lookup'],
-    queryFn: () => fetchProducts({ limit: 100, offset: 0, sort: 'newest' }),
+  // Ищем товары полок по названию через q, а не в первых 100 товарах.
+  const slotQueries = useQueries({
+    queries: (config?.slots ?? []).map((slot) => ({
+      queryKey: ['products', 'shelf-item', slot.title],
+      queryFn: () => fetchProducts({ q: slot.title, limit: 10, offset: 0 }),
+      enabled: Boolean(config),
+      staleTime: 30_000,
+    })),
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: fetchCategories,
     enabled: Boolean(config),
+    staleTime: 60_000,
+  });
+
+  const relatedCategory = config
+    ? (categoriesQuery.data ?? []).find(
+        (cat) => cat.name.trim().toLowerCase() === config.relatedCategoryName.trim().toLowerCase(),
+      )
+    : undefined;
+
+  const relatedQuery = useQuery({
+    queryKey: ['products', 'shelf-related', relatedCategory?.id],
+    queryFn: () =>
+      fetchProducts({
+        category_id: relatedCategory!.id,
+        limit: 12,
+        offset: 0,
+        sort: 'newest',
+      }),
+    enabled: Boolean(config && relatedCategory),
     staleTime: 30_000,
   });
 
@@ -26,22 +55,23 @@ export function CollectionPage() {
     return <NotFoundPage />;
   }
 
-  const allProducts = allProductsQuery.data?.items ?? [];
-  const byTitle = new Map<string, Product>();
-  for (const product of allProducts) {
-    if (!byTitle.has(product.title)) {
-      byTitle.set(product.title, product);
-    }
-  }
+  const isLoadingSlots = slotQueries.some((q) => q.isLoading);
+  const firstSlotError = slotQueries.find((q) => q.isError)?.error;
 
   const matchedSlots = config.slots
-    .map((slot) => ({ slot, product: byTitle.get(slot.title) }))
+    .map((slot, idx) => {
+      const items = slotQueries[idx]?.data?.items ?? [];
+      const exact = items.find(
+        (item) => item.title.trim().toLowerCase() === slot.title.trim().toLowerCase(),
+      );
+      return { slot, product: exact };
+    })
     .filter((entry): entry is { slot: typeof entry.slot; product: Product } =>
       Boolean(entry.product),
     );
 
   const shelfIds = new Set(matchedSlots.map((entry) => entry.product.id));
-  const relatedItems = allProducts
+  const relatedItems = (relatedQuery.data?.items ?? [])
     .filter((item) => !shelfIds.has(item.id))
     .slice(0, 5);
 
@@ -68,13 +98,15 @@ export function CollectionPage() {
           </nav>
         </div>
 
-        {allProductsQuery.isLoading ? (
+        {isLoadingSlots ? (
           <ProductGridSkeleton count={4} columns={4} />
-        ) : allProductsQuery.isError ? (
+        ) : firstSlotError ? (
           <ErrorBlock
-            message={getErrorText(allProductsQuery.error)}
+            message={getErrorText(firstSlotError)}
             onRetry={() => {
-              void allProductsQuery.refetch();
+              for (const q of slotQueries) {
+                if (q.isError) void q.refetch();
+              }
             }}
           />
         ) : matchedSlots.length === 0 ? (
@@ -155,11 +187,26 @@ export function CollectionPage() {
         )}
       </section>
 
-      {relatedItems.length > 0 ? (
+      {relatedQuery.isError ? (
         <section className="polka-section">
           <div className="polka-section-head">
             <h2 className="polka-h2">{config.relatedHeading}</h2>
-            <Link to="/catalog" className="polka-section-link">
+          </div>
+          <ErrorBlock
+            message={getErrorText(relatedQuery.error)}
+            onRetry={() => {
+              void relatedQuery.refetch();
+            }}
+          />
+        </section>
+      ) : relatedItems.length > 0 ? (
+        <section className="polka-section">
+          <div className="polka-section-head">
+            <h2 className="polka-h2">{config.relatedHeading}</h2>
+            <Link
+              to={relatedCategory ? `/category/${relatedCategory.id}` : '/catalog'}
+              className="polka-section-link"
+            >
               Все товары
             </Link>
           </div>

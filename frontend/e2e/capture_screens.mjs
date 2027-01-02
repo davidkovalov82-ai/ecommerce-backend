@@ -2,7 +2,7 @@ import { chromium } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE_URL = process.env.STOREFRONT_URL ?? 'http://127.0.0.1:58300';
+const BASE_URL = process.env.STOREFRONT_URL ?? 'http://127.0.0.1:28300';
 const OUT_DIR = process.env.SCREENS_OUT_DIR ?? '/tmp/polka-screens';
 
 fs.mkdirSync(OUT_DIR, { recursive: true });

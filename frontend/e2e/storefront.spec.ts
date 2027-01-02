@@ -1,9 +1,25 @@
-import { expect, test, type Page } from '@playwright/test';
+import crypto from 'node:crypto';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
-const STOREFRONT_URL = process.env.STOREFRONT_URL ?? 'http://127.0.0.1:58300';
-const MAILPIT_URL = process.env.MAILPIT_URL ?? 'http://127.0.0.1:58025';
-const PROD_GW_80 = process.env.GATEWAY_PROD_URL ?? 'http://127.0.0.1:58090';
-const PROD_GW_3000 = process.env.GATEWAY_PROD_STOREFRONT_URL ?? 'http://127.0.0.1:58091';
+const STOREFRONT_URL = process.env.STOREFRONT_URL ?? 'http://127.0.0.1:28300';
+const MAILPIT_URL = process.env.MAILPIT_URL ?? 'http://127.0.0.1:28025';
+const STRIPE_MOCK_URL = process.env.STRIPE_MOCK_URL ?? 'http://127.0.0.1:28081';
+const STRIPE_WEBHOOK_SECRET =
+  process.env.STRIPE_WEBHOOK_SECRET ?? 'whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok';
+const PROD_GW_80 = process.env.GATEWAY_PROD_URL ?? 'http://127.0.0.1:28090';
+const PROD_GW_3000 = process.env.GATEWAY_PROD_STOREFRONT_URL ?? 'http://127.0.0.1:28091';
+
+const STUB_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="16" fill="#E3EAE6"/><rect x="34" y="34" width="52" height="52" rx="10" fill="#0B7A43" opacity="0.3"/></svg>';
+
+const TEST_ADDRESS = {
+  recipient: 'Анна Тестова',
+  phone: '+359 888 123 456',
+  city: 'София',
+  line1: 'ул. Витоша, 15',
+  postal: '1000',
+  line2: 'кв. 4',
+};
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -11,7 +27,6 @@ function trackErrors(page: Page): string[] {
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const txt = msg.text();
-      // Ignore expected 401/404 network error console messages from intentionally negative fetches.
       if (txt.includes('status of 401') || txt.includes('status of 404')) return;
       errors.push(`console.error: ${txt}`);
     }
@@ -19,7 +34,119 @@ function trackErrors(page: Page): string[] {
   return errors;
 }
 
+async function stubExternalImages(page: Page): Promise<void> {
+  await page.route('**/*.wikimedia.org/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: STUB_SVG,
+    });
+  });
+}
+
+function signStripePayload(payload: object): { body: string; signature: string } {
+  const body = JSON.stringify(payload);
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = crypto
+    .createHmac('sha256', STRIPE_WEBHOOK_SECRET)
+    .update(`${ts}.${body}`)
+    .digest('hex');
+  return { body, signature: `t=${ts},v1=${sig}` };
+}
+
+async function sendStripeWebhook(
+  request: APIRequestContext,
+  payload: object,
+): Promise<void> {
+  const { body, signature } = signStripePayload(payload);
+  const res = await request.post(`${STOREFRONT_URL}/api/webhooks/stripe`, {
+    headers: {
+      'Content-Type': 'application/json',
+      'Stripe-Signature': signature,
+    },
+    data: body,
+  });
+  expect(res.status(), await res.text()).toBe(200);
+}
+
+async function getMockSession(
+  request: APIRequestContext,
+  sessionId: string,
+): Promise<{ id: string; payment_intent: string; amount_total: number; currency: string }> {
+  const res = await request.get(`${STRIPE_MOCK_URL}/v1/checkout/sessions/${sessionId}`);
+  expect(res.status()).toBe(200);
+  return (await res.json()) as {
+    id: string;
+    payment_intent: string;
+    amount_total: number;
+    currency: string;
+  };
+}
+
+async function completeMockPayment(
+  request: APIRequestContext,
+  orderId: number,
+  sessionId: string,
+): Promise<void> {
+  const session = await getMockSession(request, sessionId);
+  await request.post(`${STRIPE_MOCK_URL}/_control/set_session`, {
+    data: { session_id: sessionId, status: 'complete', payment_status: 'paid' },
+  });
+  await sendStripeWebhook(request, {
+    id: `evt_pay_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+    type: 'checkout.session.completed',
+    livemode: false,
+    data: {
+      object: {
+        id: sessionId,
+        payment_intent: session.payment_intent,
+        livemode: false,
+        payment_status: 'paid',
+        amount_total: session.amount_total,
+        currency: session.currency,
+        client_reference_id: String(orderId),
+        metadata: { order_id: String(orderId) },
+      },
+    },
+  });
+}
+
+async function registerUserViaApi(
+  request: APIRequestContext,
+  email: string,
+  password: string,
+): Promise<string> {
+  const regRes = await request.post(`${STOREFRONT_URL}/api/users`, {
+    data: { email, password },
+  });
+  expect(regRes.status()).toBe(201);
+  const loginRes = await request.post(`${STOREFRONT_URL}/api/auth/login`, {
+    data: { email, password },
+  });
+  expect(loginRes.status()).toBe(200);
+  const data = (await loginRes.json()) as { access_token: string };
+  return data.access_token;
+}
+
+async function loginInBrowser(page: Page, email: string, password: string): Promise<void> {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Пароль').fill(password);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
+}
+
+async function fillAddressForm(page: Page): Promise<void> {
+  await page.getByLabel('Имя и фамилия получателя').fill(TEST_ADDRESS.recipient);
+  await page.getByLabel('Телефон').fill(TEST_ADDRESS.phone);
+  await page.getByLabel('Город').fill(TEST_ADDRESS.city);
+  await page.getByLabel('Улица, дом').fill(TEST_ADDRESS.line1);
+  await page.getByLabel('Индекс').fill(TEST_ADDRESS.postal);
+  await page.getByLabel('Квартира, этаж (необязательно)').fill(TEST_ADDRESS.line2);
+}
+
 test('register, F5 session restore, profile update, logout, and login', async ({ page }) => {
+  await stubExternalImages(page);
   const errors = trackErrors(page);
   const email = `e2e-${Date.now()}@example.com`;
   const password = 'PolkaStorefrontPassword123!';
@@ -29,9 +156,8 @@ test('register, F5 session restore, profile update, logout, and login', async ({
   await page.getByLabel('Придумайте пароль').fill(password);
   await page.getByRole('button', { name: 'Создать аккаунт' }).click();
 
-  await expect(page.getByRole('link', { name: 'Профиль' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
 
-  // Access token must NOT be persisted in Web Storage.
   const storageKeys = await page.evaluate(() => ({
     local: Object.keys(window.localStorage),
     session: Object.keys(window.sessionStorage),
@@ -39,11 +165,10 @@ test('register, F5 session restore, profile update, logout, and login', async ({
   expect(storageKeys.local).toEqual([]);
   expect(storageKeys.session).toEqual([]);
 
-  // F5 preserves session via HttpOnly refresh cookie.
   await page.reload();
-  await expect(page.getByRole('link', { name: 'Профиль' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
 
-  await page.getByRole('link', { name: 'Профиль' }).click();
+  await page.getByRole('link', { name: 'Профиль' }).first().click();
   await page.getByLabel('Имя на сайте').fill('Анна Тест');
   await page.getByRole('button', { name: 'Сохранить имя' }).click();
   await expect(page.getByText('Имя сохранено')).toBeVisible();
@@ -51,30 +176,27 @@ test('register, F5 session restore, profile update, logout, and login', async ({
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await expect(page).toHaveURL(/\/login/);
 
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Пароль').fill(password);
-  await page.getByRole('button', { name: 'Войти' }).click();
-  await expect(page.getByRole('link', { name: 'Профиль' })).toBeVisible();
-
+  await loginInBrowser(page, email, password);
   expect(errors).toEqual([]);
 });
 
-test('catalog filters, sorting, search empty, pagination, collections, product and cart', async ({
+test('catalog filters, sorting, search empty, pagination, collections, and cart undo', async ({
   page,
 }) => {
+  await stubExternalImages(page);
   const errors = trackErrors(page);
 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Дом, куда хочется вернуться' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Новинки' })).toBeVisible();
 
-  // Collections render real seeded shelf items.
   await page.goto('/collections/home');
   await expect(page.getByRole('heading', { name: 'Для дома', exact: true })).toBeVisible();
   await expect(page.getByText('Настольная лампа с абажуром').first()).toBeVisible();
   await expect(page.getByText('Стул с деревянными ножками').first()).toBeVisible();
+  // Блок «Ещё для дома» должен содержать только товары категории «Дом».
+  await expect(page.getByRole('heading', { name: 'Ещё для дома' })).toBeVisible();
 
-  // Catalog filter + sort persisted in URL across F5.
   await page.goto('/catalog');
   await expect(page.getByRole('heading', { name: 'Все товары' })).toBeVisible();
   await page.getByRole('button', { name: 'До 30 €' }).click();
@@ -87,25 +209,22 @@ test('catalog filters, sorting, search empty, pagination, collections, product a
   await page.reload();
   await expect(page.locator('#catalog-sort')).toContainText('Сначала дешевле');
 
-  // Load more pagination on unfiltered catalog (24 seeded products, page size 12).
   await page.goto('/catalog');
   const loadMoreBtn = page.getByRole('button', { name: 'Показать ещё' });
   await expect(loadMoreBtn).toBeVisible();
   await loadMoreBtn.click();
   await expect(loadMoreBtn).toBeHidden();
 
-  // Empty search page.
   await page.goto('/search?q=несуществующийтовар999');
   await expect(page.getByText('По запросу «несуществующийтовар999» ничего нет')).toBeVisible();
 
-  // Login and add product to cart via API.
   const email = `cart-${Date.now()}@example.com`;
   const password = 'PolkaCartPassword12345!';
   await page.goto('/register');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Придумайте пароль').fill(password);
   await page.getByRole('button', { name: 'Создать аккаунт' }).click();
-  await expect(page.getByRole('link', { name: 'Профиль' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
 
   await page.goto('/collections/home');
   await page.getByRole('link', { name: 'Стул с деревянными ножками' }).first().click();
@@ -114,8 +233,16 @@ test('catalog filters, sorting, search empty, pagination, collections, product a
   await expect(page.getByText('Добавлено: Стул с деревянными ножками')).toBeVisible();
 
   await page.goto('/cart');
-  await expect(page.getByRole('heading', { name: 'Корзина скоро появится' })).toBeVisible();
-  await expect(page.getByText(/товаров: 1/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Корзина', exact: true })).toBeVisible();
+  await expect(page.getByText('Стул с деревянными ножками')).toBeVisible();
+
+  // Увеличиваем количество и проверяем удаление + «Вернуть».
+  await page.getByRole('button', { name: /Больше: Стул с деревянными ножками/ }).click();
+  await expect(page.locator('.polka-qty-val')).toHaveText('2');
+  await page.getByRole('button', { name: 'Удалить: Стул с деревянными ножками' }).click();
+  await expect(page.getByText('В корзине пусто')).toBeVisible();
+  await page.getByRole('button', { name: 'Вернуть' }).click();
+  await expect(page.getByText('Стул с деревянными ножками')).toBeVisible();
 
   await page.goto('/help');
   await expect(page.getByRole('heading', { name: 'Помощь' })).toBeVisible();
@@ -126,16 +253,239 @@ test('catalog filters, sorting, search empty, pagination, collections, product a
   expect(errors).toEqual([]);
 });
 
+test('checkout, Stripe mock payment, success polling, cancel + retry pay, and double-click guard', async ({
+  page,
+  request,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  const buyerEmail = `buyer-pay-${Date.now()}@example.com`;
+  const password = 'PolkaPayPassword12345!';
+  const sellerEmail = `seller-pay-${Date.now()}@example.com`;
+  const sellerToken = await registerUserViaApi(request, sellerEmail, password);
+
+  const prodRes = await request.post(`${STOREFRONT_URL}/api/products`, {
+    headers: { Authorization: `Bearer ${sellerToken}` },
+    data: {
+      title: `Тест оплаты ${Date.now()}`,
+      price_minor: 2500,
+      currency: 'EUR',
+      stock: 10,
+      active: true,
+    },
+  });
+  expect(prodRes.status()).toBe(201);
+  const prod = (await prodRes.json()) as { id: number; title: string };
+
+  const buyerToken = await registerUserViaApi(request, buyerEmail, password);
+  await request.put(`${STOREFRONT_URL}/api/cart/items/${prod.id}`, {
+    headers: { Authorization: `Bearer ${buyerToken}` },
+    data: { quantity: 1 },
+  });
+
+  await loginInBrowser(page, buyerEmail, password);
+  await page.goto('/cart');
+  await expect(page.getByText(prod.title)).toBeVisible();
+  await fillAddressForm(page);
+
+  // Перехватываем переход на https://checkout.stripe.mock/pay/... и запоминаем session_id.
+  let capturedSessionId: string | null = null;
+  let createOrderRequests = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/orders')) {
+      createOrderRequests += 1;
+    }
+  });
+  await page.route('https://checkout.stripe.mock/**', async (route) => {
+    const match = route.request().url().match(/\/pay\/(cs_[A-Za-z0-9_]+)/);
+    if (match) capturedSessionId = match[1]!;
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Stripe Mock</body></html>' });
+  });
+
+  // Двойное нажатие создаёт ровно 1 заказ.
+  const payBtn = page.getByRole('button', { name: 'Оформить и оплатить' });
+  await payBtn.dblclick();
+  await expect.poll(() => capturedSessionId, { timeout: 15_000 }).toBeTruthy();
+  expect(createOrderRequests).toBe(1);
+
+  const ordersRes = await request.get(`${STOREFRONT_URL}/api/orders`, {
+    headers: { Authorization: `Bearer ${buyerToken}` },
+  });
+  const ordersData = (await ordersRes.json()) as { items: Array<{ id: number; status: string }>; total: number };
+  expect(ordersData.total).toBe(1);
+  const orderId = ordersData.items[0]!.id;
+
+  // Адрес не должен попадать в Web Storage.
+  await page.goto(`/checkout/cancel?order_id=${orderId}`);
+  await expect(page.getByRole('heading', { name: 'Оплата не завершена' })).toBeVisible();
+  const storageDump = await page.evaluate(() => ({
+    local: Object.keys(window.localStorage),
+    session: Object.keys(window.sessionStorage),
+  }));
+  expect(storageDump.local).toEqual([]);
+  expect(storageDump.session).toEqual([]);
+
+  // Повторная оплата со страницы /checkout/cancel.
+  capturedSessionId = null;
+  await page.getByRole('button', { name: 'Оплатить' }).click();
+  await expect.poll(() => capturedSessionId, { timeout: 15_000 }).toBeTruthy();
+
+  // Симулируем успешную оплату через webhook и открываем /checkout/success.
+  await completeMockPayment(request, orderId, capturedSessionId!);
+  await page.goto(`/checkout/success?order_id=${orderId}`);
+  await expect(page.getByRole('heading', { name: `Заказ ${orderId} оплачен` })).toBeVisible({
+    timeout: 20_000,
+  });
+
+  // Чужой заказ должен показывать «Заказ не найден».
+  const strangerEmail = `stranger-${Date.now()}@example.com`;
+  await registerUserViaApi(request, strangerEmail, password);
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await loginInBrowser(page, strangerEmail, password);
+  await page.goto(`/orders/${orderId}`);
+  await expect(page.getByRole('heading', { name: 'Заказ не найден' })).toBeVisible();
+  await page.goto(`/checkout/success?order_id=${orderId}`);
+  await expect(page.getByRole('heading', { name: 'Заказ не найден' })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('cancel paid order with refund flow and seller ship + buyer deliver flow', async ({
+  page,
+  request,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  const password = 'PolkaFlowPassword12345!';
+  const sellerToken = await registerUserViaApi(request, `seller-flow-${Date.now()}@example.com`, password);
+  const buyerEmail = `buyer-flow-${Date.now()}@example.com`;
+  const buyerToken = await registerUserViaApi(request, buyerEmail, password);
+
+  const prodRes = await request.post(`${STOREFRONT_URL}/api/products`, {
+    headers: { Authorization: `Bearer ${sellerToken}` },
+    data: {
+      title: `Товар доставки ${Date.now()}`,
+      price_minor: 3100,
+      currency: 'EUR',
+      stock: 10,
+      active: true,
+    },
+  });
+  const prod = (await prodRes.json()) as { id: number };
+
+  const createPaidOrder = async (): Promise<number> => {
+    await request.put(`${STOREFRONT_URL}/api/cart/items/${prod.id}`, {
+      headers: { Authorization: `Bearer ${buyerToken}` },
+      data: { quantity: 1 },
+    });
+    const orderRes = await request.post(`${STOREFRONT_URL}/api/orders`, {
+      headers: {
+        Authorization: `Bearer ${buyerToken}`,
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      data: {
+        shipping_address: {
+          recipient_name: TEST_ADDRESS.recipient,
+          phone: TEST_ADDRESS.phone,
+          country_code: 'BG',
+          city: TEST_ADDRESS.city,
+          postal_code: TEST_ADDRESS.postal,
+          address_line1: TEST_ADDRESS.line1,
+          address_line2: null,
+        },
+      },
+    });
+    expect(orderRes.status()).toBe(201);
+    const order = (await orderRes.json()) as { id: number };
+    const csRes = await request.post(`${STOREFRONT_URL}/api/orders/${order.id}/checkout-session`, {
+      headers: { Authorization: `Bearer ${buyerToken}` },
+    });
+    expect(csRes.status()).toBe(200);
+    const cs = (await csRes.json()) as { session_id: string };
+    await completeMockPayment(request, order.id, cs.session_id);
+
+    await expect
+      .poll(
+        async () => {
+          const r = await request.get(`${STOREFRONT_URL}/api/orders/${order.id}`, {
+            headers: { Authorization: `Bearer ${buyerToken}` },
+          });
+          return ((await r.json()) as { status: string }).status;
+        },
+        { timeout: 20_000 },
+      )
+      .toBe('paid');
+    return order.id;
+  };
+
+  const refundOrderId = await createPaidOrder();
+  const shipOrderId = await createPaidOrder();
+
+  await loginInBrowser(page, buyerEmail, password);
+
+  // Сценарий 1: отмена оплаченного заказа с подтверждением -> возврат.
+  await page.goto(`/orders/${refundOrderId}`);
+  await expect(page.getByRole('heading', { name: `Заказ ${refundOrderId}` })).toBeVisible();
+  await page.getByRole('button', { name: 'Отменить заказ' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отменить заказ' }).click();
+  await expect(page.getByText(/Возвращаем деньги|Деньги возвращены/).first()).toBeVisible();
+  await expect(page.locator('.polka-badge', { hasText: 'Деньги возвращены' })).toBeVisible({
+    timeout: 25_000,
+  });
+
+  // Сценарий 2: продавец отправляет посылку через API, покупатель нажимает «Получил».
+  const shipListRes = await request.get(`${STOREFRONT_URL}/api/seller/shipments?limit=20&offset=0`, {
+    headers: { Authorization: `Bearer ${sellerToken}` },
+  });
+  const shipList = (await shipListRes.json()) as { items: Array<{ id: number; order_id: number }> };
+  const targetShipment = shipList.items.find((s) => s.order_id === shipOrderId);
+  expect(targetShipment).toBeTruthy();
+
+  const shipActionRes = await request.post(
+    `${STOREFRONT_URL}/api/seller/shipments/${targetShipment!.id}/ship`,
+    { headers: { Authorization: `Bearer ${sellerToken}` } },
+  );
+  expect(shipActionRes.status()).toBe(200);
+
+  await page.goto(`/orders/${shipOrderId}`);
+  await expect(page.getByRole('button', { name: 'Получил' })).toBeVisible();
+  await page.getByRole('button', { name: 'Получил' }).click();
+  await expect(page.locator('.polka-badge', { hasText: 'Доставлен' }).first()).toBeVisible();
+
+  expect(errors).toEqual([]);
+});
+
+test('mobile viewport 390 shows compact header and bottom navigation without console errors', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  await page.goto('/');
+  await expect(page.getByRole('navigation', { name: 'Разделы' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Быстрые категории' })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link', { name: 'Корзина' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=%2Fcart/);
+
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test('password reset flow via Mailpit strips token and sets Referrer-Policy: no-referrer', async ({
   page,
   request,
 }) => {
+  await stubExternalImages(page);
   const errors = trackErrors(page);
   const email = `reset-${Date.now()}@example.com`;
   const oldPassword = 'OldPolkaPassword12345!';
   const newPassword = 'NewPolkaPassword98765!';
 
-  // Register account first.
   const regRes = await request.post(`${STOREFRONT_URL}/api/users`, {
     data: { email, password: oldPassword },
   });
@@ -146,7 +496,6 @@ test('password reset flow via Mailpit strips token and sets Referrer-Policy: no-
   await page.getByRole('button', { name: 'Отправить ссылку' }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте почту' })).toBeVisible();
 
-  // Poll Mailpit for the password reset email.
   let resetUrl: string | null = null;
   for (let i = 0; i < 30; i += 1) {
     const listRes = await request.get(`${MAILPIT_URL}/api/v1/messages`);
@@ -170,7 +519,6 @@ test('password reset flow via Mailpit strips token and sets Referrer-Policy: no-
   }
   expect(resetUrl).toBeTruthy();
 
-  // Rewrite host to STOREFRONT_URL if Mailpit link uses gateway:3000.
   const parsed = new URL(resetUrl!);
   const targetUrl = `${STOREFRONT_URL}${parsed.pathname}${parsed.search}`;
 
@@ -182,12 +530,11 @@ test('password reset flow via Mailpit strips token and sets Referrer-Policy: no-
   await page.getByRole('button', { name: 'Сохранить пароль' }).click();
   await expect(page.getByRole('heading', { name: 'Пароль изменён' })).toBeVisible();
 
-  // Login succeeds with the new password.
   await page.getByRole('link', { name: 'Войти' }).click();
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Пароль').fill(newPassword);
   await page.getByRole('button', { name: 'Войти' }).click();
-  await expect(page.getByRole('link', { name: 'Профиль' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Профиль' }).first()).toBeVisible();
 
   expect(errors).toEqual([]);
 });
@@ -195,7 +542,6 @@ test('password reset flow via Mailpit strips token and sets Referrer-Policy: no-
 test('gateway port 3000 blocks internal/metrics, enforces CSP, and shares auth rate limits with port 8000', async ({
   request,
 }) => {
-  // Security headers & strict CSP without unsafe-inline for scripts.
   const homeRes = await request.get(`${STOREFRONT_URL}/`);
   expect(homeRes.status()).toBe(200);
   const csp = homeRes.headers()['content-security-policy'] ?? '';
@@ -203,7 +549,6 @@ test('gateway port 3000 blocks internal/metrics, enforces CSP, and shares auth r
   expect(csp).not.toContain('unsafe-inline');
   expect(csp).toContain("img-src 'self' https:");
 
-  // Internal & metrics routes return 404 on port 3000.
   for (const path of [
     '/internal',
     '/internal/users/1',
@@ -217,7 +562,6 @@ test('gateway port 3000 blocks internal/metrics, enforces CSP, and shares auth r
     expect(res.status(), `Expected 404 for ${path}`).toBe(404);
   }
 
-  // Shared auth_limit across prod gateway port 80 and port 3000 even with spoofed XFF/X-Real-IP.
   let hit429 = false;
   for (let i = 0; i < 8; i += 1) {
     const base = i % 2 === 0 ? PROD_GW_80 : PROD_GW_3000;

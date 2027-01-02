@@ -5,12 +5,22 @@ import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/Button';
 import { Input, PasswordInput } from '../components/Input';
 import { Modal } from '../components/Modal';
+import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
 import { getErrorText } from '../utils/errors';
 
 export function ProfilePage() {
-  const { user, isAuthenticated, isInitializing, refreshUser, logout, logoutAll, clearSession } =
-    useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isInitializing,
+    authCheckError,
+    retryAuthCheck,
+    refreshUser,
+    logout,
+    logoutAll,
+    clearSession,
+  } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -26,6 +36,7 @@ export function ProfilePage() {
 
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
 
   useEffect(() => {
     setDisplayName(user?.display_name ?? '');
@@ -36,6 +47,17 @@ export function ProfilePage() {
       <div className="polka-state-box" aria-busy="true">
         <p className="polka-auth-muted">Загружаем профиль…</p>
       </div>
+    );
+  }
+
+  if (authCheckError) {
+    return (
+      <ErrorBlock
+        message={authCheckError}
+        onRetry={() => {
+          void retryAuthCheck();
+        }}
+      />
     );
   }
 
@@ -77,21 +99,28 @@ export function ProfilePage() {
   };
 
   const handleLogout = async () => {
+    setLogoutError('');
     setLogoutBusy(true);
     try {
       await logout();
       navigate('/login', { replace: true });
+    } catch (err) {
+      setLogoutError(getErrorText(err));
     } finally {
       setLogoutBusy(false);
     }
   };
 
   const handleLogoutAll = async () => {
+    setLogoutError('');
     setLogoutBusy(true);
     try {
       await logoutAll();
       setLogoutModalOpen(false);
       navigate('/login', { replace: true });
+    } catch (err) {
+      setLogoutModalOpen(false);
+      setLogoutError(getErrorText(err));
     } finally {
       setLogoutBusy(false);
     }
@@ -201,6 +230,11 @@ export function ProfilePage() {
             <p className="polka-auth-muted">
               Потеряли телефон или вошли на чужом компьютере? Выйдите сразу везде.
             </p>
+            {logoutError ? (
+              <div role="alert" className="polka-auth-error polka-mt-12">
+                {logoutError}
+              </div>
+            ) : null}
           </div>
           <div className="polka-shelf-tabs">
             <Button
