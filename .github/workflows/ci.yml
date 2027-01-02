@@ -622,3 +622,14 @@ jobs:
 
       - name: Run isolated E2E suite (${{ matrix.suite }})
         run: bash scripts/run_e2e.sh ${{ matrix.suite }}
+
+      - name: Upload storefront Playwright artifacts on failure
+        if: failure() && matrix.suite == 'storefront'
+        uses: actions/upload-artifact@v4
+        with:
+          name: storefront-e2e-artifacts
+          path: |
+            frontend/test-results
+            frontend/playwright-report
+          retention-days: 3
+          if-no-files-found: warn

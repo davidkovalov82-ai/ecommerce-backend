@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -7,7 +7,6 @@ import { resetAuthClientForTests } from '../api/client';
 import type { UserProfile } from '../api/users';
 import { AuthProvider } from '../auth/AuthContext';
 import { ProfilePage } from '../pages/ProfilePage';
-import { CartProvider } from '../components/CartContext';
 import { ToastProvider } from '../components/Toast';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -36,9 +35,6 @@ function renderProfile(initialUser: UserProfile, patchHandler?: (body: unknown) 
       if (patchHandler) return patchHandler(parsed);
       return jsonResponse({ ...initialUser, ...parsed }, 200);
     }
-    if (url === '/api/cart') {
-      return jsonResponse({ items: [], total_minor: 0, currency: 'EUR' }, 200);
-    }
     return jsonResponse({}, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -48,12 +44,10 @@ function renderProfile(initialUser: UserProfile, patchHandler?: (body: unknown) 
       <MemoryRouter initialEntries={['/profile']}>
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <Routes>
-                <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/login" element={<div>Login</div>} />
-              </Routes>
-            </CartProvider>
+            <Routes>
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/login" element={<div>Login</div>} />
+            </Routes>
           </AuthProvider>
         </ToastProvider>
       </MemoryRouter>
@@ -126,10 +120,8 @@ describe('ProfilePage', () => {
 
     const nameInput = screen.getByLabelText('Имя');
     const aboutInput = screen.getByLabelText('Про себя');
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Ольга');
-    await user.clear(aboutInput);
-    await user.type(aboutInput, '<b>Тест</b> без HTML!');
+    fireEvent.change(nameInput, { target: { value: 'Ольга' } });
+    fireEvent.change(aboutInput, { target: { value: '<b>Тест</b> без HTML!' } });
 
     expect(screen.getByTestId('about-counter')).toHaveTextContent('21 из 300');
     const preview = screen.getByTestId('profile-preview');
@@ -176,10 +168,8 @@ describe('ProfilePage', () => {
 
     const nameInput = screen.getByLabelText('Имя');
     const aboutInput = screen.getByLabelText('Про себя');
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Новое имя');
-    await user.clear(aboutInput);
-    await user.type(aboutInput, 'Несохранённый рассказ');
+    fireEvent.change(nameInput, { target: { value: 'Новое имя' } });
+    fireEvent.change(aboutInput, { target: { value: 'Несохранённый рассказ' } });
     await user.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(() => {

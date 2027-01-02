@@ -78,12 +78,6 @@ function ProfileContent({ user }: { user: UserProfile }) {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState('');
 
-  useEffect(() => {
-    setDisplayName(user.display_name ?? '');
-    setAbout(user.about ?? '');
-    setSelectedAvatar(user.avatar ?? DEFAULT_AVATAR);
-  }, [user.display_name, user.about, user.avatar]);
-
   useEffect(() => () => setPreviewAvatar(null), [setPreviewAvatar]);
 
   const activeAvatarMeta = getAvatarMeta(selectedAvatar);
@@ -115,6 +109,9 @@ function ProfileContent({ user }: { user: UserProfile }) {
         about: normalizedAbout.trim() || null,
         avatar: selectedAvatar,
       });
+      setDisplayName(updated.display_name ?? '');
+      setAbout(updated.about ?? '');
+      setSelectedAvatar(updated.avatar ?? DEFAULT_AVATAR);
       applyUserUpdate(updated);
       showToast('Профиль сохранён', undefined, { durationMs: 2400 });
     } catch (err) {
