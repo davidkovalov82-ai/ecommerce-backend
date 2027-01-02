@@ -183,6 +183,18 @@ services:
       timeout: 5s
       retries: 5
 
+  frontend:
+    <<: *service-common
+    build: ./frontend
+    labels:
+      com.ecommerce.service: frontend
+      com.ecommerce.component: spa
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/frontend-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   gateway:
     <<: *service-common
     image: nginx:1.27.5-alpine
@@ -194,6 +206,7 @@ services:
       GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS:-}
     ports:
       - "8000:80"
+      - "3000:3000"
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./gateway/conf:/etc/nginx/gateway:ro
@@ -204,6 +217,8 @@ services:
       timeout: 3s
       retries: 10
     depends_on:
+      frontend:
+        condition: service_healthy
       users:
         condition: service_healthy
       catalog:
@@ -433,6 +448,7 @@ services:
     environment:
       <<: [*users-db-env, *jwt-verify-env, *smtp-env]
       JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      PASSWORD_RESET_BASE_URL: ${PASSWORD_RESET_BASE_URL:-http://localhost:3000/reset-password}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
       REFRESH_REUSE_GRACE_SECONDS: ${REFRESH_REUSE_GRACE_SECONDS:-10}
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}

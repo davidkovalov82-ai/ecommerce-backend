@@ -213,7 +213,8 @@ cd services/<name> && uv run --locked ruff format .
 
 ```bash
 make test-shop-e2e            # K6.2 + K6.3 + K6.4: Catalog (конкурентность), Cart, Orders (полный цикл + изоляция БД)
-make test-gateway-e2e         # Этап 2: API Gateway (X-Request-ID, rate limit, XFF, CORS, ошибки, /gateway/health, TLS)
+make test-gateway-e2e         # Этап 2: API Gateway (X-Request-ID, rate limit, XFF, CORS, ошибки, /gateway/health, TLS, порт 3000)
+make test-storefront-e2e      # Ф2а: Витрина «Полка» (Playwright: auth cookie, F5, каталог, корзина, Mailpit, CSP, лимиты)
 make test-logging-e2e         # Этап 3: Централизованные логи (JSON, request_id, маскирование, Loki/Alloy/Grafana)
 make test-monitoring-e2e      # Этап 4: Мониторинг и алерты (Prometheus, Alertmanager, Grafana, outbox, scaling)
 make test-users-e2e           # Связь Orders -> Users, авторизация и сохранение профиля после рестарта
@@ -222,7 +223,13 @@ make test-k5-e2e              # K5: Payments, сбои Orders/RabbitMQ, поте
 make test-notifications-retry # Алиас к make test-k4-e2e
 ```
 
-Прямой запуск через скрипт: `bash scripts/run_e2e.sh <shop|gateway|logging|monitoring|users|k4|k5>`.
+Прямой запуск через скрипт: `bash scripts/run_e2e.sh <shop|gateway|storefront|logging|monitoring|users|k4|k5>`.
+
+### Витрина «Полка» (`frontend/`, порт `3000`)
+
+- Через Compose витрина открывается на `http://localhost:3000` (обслуживается существующим Gateway: `/api/...` идёт с общими с портом `8000` лимитами, остальное — в не-root контейнер `frontend`).
+- Для локальной разработки: `cd frontend && npm ci && npm run dev` (прокси `/api` на `http://localhost:8000`, переопределяется `VITE_API_PROXY_TARGET`).
+- Ссылка сброса пароля по умолчанию ведёт на `http://localhost:3000/reset-password?token=...` (`PASSWORD_RESET_BASE_URL`), на `/reset-password` выставляется `Referrer-Policy: no-referrer`, токен сразу убирается из адресной строки.
 
 ---
 

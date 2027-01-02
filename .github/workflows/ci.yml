@@ -536,6 +536,41 @@ jobs:
             -v "$TLS_TMP:/etc/nginx/certs:ro" \
             --entrypoint /bin/sh nginx:1.27.5-alpine -c "/docker-entrypoint.d/25-cors-map.sh && nginx -t"
 
+  storefront-checks:
+    name: storefront-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Check lint
+        run: npm run lint
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm run test
+
+      - name: Build frontend
+        run: npm run build
+
   e2e-checks:
     name: e2e (${{ matrix.suite }})
     runs-on: ubuntu-latest
@@ -550,6 +585,9 @@ jobs:
           - suite: gateway
             deps_dir: services/orders
             timeout: 20
+          - suite: storefront
+            deps_dir: services/orders
+            timeout: 25
           - suite: logging
             deps_dir: services/orders
             timeout: 25

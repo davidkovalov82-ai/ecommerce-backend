@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+:root {
+  --color-ink: #10241A;
+  --color-green: #0B7A43;
+  --color-green-soft: #DDEFE5;
+  --color-green-deep: #075230;
+  --color-yellow: #F2D544;
+  --color-yellow-soft: #F7E9A0;
+  --color-blue: #CFE3FA;
+  --color-blue-ink: #123A66;
+  --color-peach: #FAD7CB;
+  --color-surface: #F1F4F2;
+  --color-button-soft: #E3EAE6;
+  --color-button-off: #E8ECEA;
+  --color-line: #DCE3DF;
+  --color-line-card: #CDD8D2;
+  --color-field: #7E8F86;
+  --color-muted: #55655D;
+  --color-muted-body: #43544B;
+  --color-danger: #A8321A;
+  --color-danger-low: #B33A1E;
+  --color-danger-soft: #FBE9E4;
+  --color-danger-hover: #F5D3C9;
+  --color-danger-active: #EFC0B2;
+  --color-warn-bar: #D9A514;
+  --color-shelf-yellow: #C9AC22;
+  --color-shelf-blue: #9DBBDD;
+  --color-shelf-peach: #DBAA99;
+  --color-lamp-glow: #FFF9DC;
+
+  --radius-banner: 24px;
+  --radius-auth-aside: 28px;
+  --radius-card-img: 18px;
+  --radius-menu: 16px;
+  --radius-control: 12px;
+  --radius-badge: 8px;
+
+  --font-sans: 'Golos Text', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}

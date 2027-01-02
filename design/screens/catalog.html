@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Полка: все товары</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&display=swap">
+<style>
+body{margin:0;background:#fff}
+a{color:#10241A;text-decoration:none}a:hover{color:#0B7A43}
+button,select{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #10241A;outline-offset:2px}
+.b{transition:filter .16s,transform .1s}.b:hover:not(:disabled){filter:brightness(.92)}.b.k:hover{filter:brightness(1.7)}.b:active:not(:disabled){transform:scale(.97)}.b:disabled{cursor:not-allowed}
+.s{border-radius:10px;transition:background .15s}.s:hover{background:rgba(16,36,26,.1)!important}.s:active{background:rgba(16,36,26,.18)!important}
+.x{transition:background .15s}.x:hover{background:#F5D3C9!important}.x:active{background:#EFC0B2!important}
+.n{transition:box-shadow .18s}.n:hover{box-shadow:inset 0 -3px 0 #0B7A43}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px}.scroll{overflow-x:auto}.tb{border-collapse:separate;border-spacing:0}.tb tbody tr:last-child td,.tb tbody tr:last-child th{border-bottom:0!important}.tb tbody tr{transition:background .12s}.tb tbody tr:hover{background:#F7F9F8}
+.inp{transition:border-color .15s,box-shadow .15s}.inp:hover{border-color:#43544B!important}.inp:focus{outline:none!important;border-color:#0B7A43!important;box-shadow:0 0 0 4px #DDEFE5}
+.dlg{animation:rise .2s}.fade{animation:fade .15s}
+@container (max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.side{display:none!important}}
+@keyframes fade{from{opacity:0}}
+.i{border-radius:12px;transition:background .15s}.i:hover{background:#F1F4F2;color:#10241A}.i:active{background:#E3EAE6}
+.f{transition:box-shadow .18s}.f:focus-within{box-shadow:0 0 0 4px #DDEFE5}
+.card img{transition:transform .35s cubic-bezier(.2,.8,.3,1)}.card:hover img{transform:scale(1.06)}
+.tile:hover{color:#10241A}.tile{transition:transform .12s}.tile:active{transform:scale(.99)}
+.menu{transform-origin:50% 0;animation:menu .14s ease-out}.o{transition:background .12s}.o:hover,.o:focus-visible{background:#F1F4F2!important}.o:focus-visible{outline-offset:-3px}.chev{transition:transform .18s}
+.glow{opacity:0;transition:opacity .25s}.tile:hover .glow,.stand:hover .glow{opacity:.75}
+.tile:hover .hop{animation:hop .55s ease}.tile:hover .sway{animation:sway .8s ease}.stand:hover img{animation:hop .5s ease}
+.in{animation:drop .55s cubic-bezier(.3,1.4,.5,1) backwards}.bp0{animation:pop0 .4s}.bp1{animation:pop1 .4s}.toast{animation:rise .3s}
+.hero{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-auto-rows:1fr;gap:16px}.big{grid-row:span 2}.pics{display:flex;align-items:flex-end;flex:none}
+@container (max-width:1060px){.hero{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:auto}.big{grid-row:auto;grid-column:span 2}}
+@container (max-width:640px){.big{flex-direction:column;align-items:flex-start!important}.pics{align-self:center;zoom:.72}.hero h2{font-size:20px!important}.hero .tile:not(.big){padding:16px 10px 10px 16px!important}.hero .tile:not(.big) p{display:none}}
+@keyframes menu{from{transform:scaleY(.92) translateY(-6px);opacity:0}}@keyframes hop{35%{transform:translateY(-14px) rotate(-4deg)}65%{transform:translateY(0) rotate(3deg)}}@keyframes sway{25%{transform:rotate(-7deg)}65%{transform:rotate(6deg)}}@keyframes drop{from{transform:translateY(-70px);opacity:0}}@keyframes rise{from{transform:translateY(30px);opacity:0}}@keyframes pop0{45%{transform:scale(1.6)}}@keyframes pop1{45%{transform:scale(1.6)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="position: relative; container-type: inline-size; font-family: 'Golos Text', system-ui, sans-serif; color: #10241A; background: #FFFFFF; min-height: 100%">
+<div style="max-width: 1240px; margin: 0 auto; padding: 0 20px; box-sizing: border-box">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 18px 0 14px">
+<a href="home.html" style="font-size: 30px; font-weight: 800; letter-spacing: -1.2px; color: #0B7A43">Полка</a>
+<button type="button" class="b" style="height: 48px; padding: 0 20px; border: 0; border-radius: 12px; background: #0B7A43; color: #FFFFFF; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 10px">
+<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 4h14M2 9h14M2 14h9"></path></svg>Каталог</button>
+<form class="f" style="flex: 1 1 320px; min-width: 0; display: flex; border: 2px solid #0B7A43; border-radius: 12px; overflow: hidden; height: 48px; box-sizing: border-box">
+<label for="qa" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Поиск товаров</label>
+<input id="qa" type="search" placeholder="Найти товар" style="flex: 1; min-width: 0; border: 0; padding: 0 16px; font: 400 16px 'Golos Text', sans-serif; color: #10241A; background: transparent">
+<button type="button" style="border: 0; background: #0B7A43; color: #FFFFFF; padding: 0 24px; font-size: 16px; font-weight: 600">Найти</button>
+</form>
+<nav aria-label="Аккаунт" style="display: flex; gap: 4px">
+<a class="i" href="login.html" style="min-width: 64px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 500"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="7" r="4"></circle><path d="M3 20c1-5 4-7 8-7s7 2 8 7"></path></svg>Войти</a>
+<a class="i" href="orders.html" style="min-width: 64px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 500"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l8-4 8 4v8l-8 4-8-4zM3 7l8 4 8-4M11 11v8"></path></svg>Заказы</a>
+<a class="i" href="cart.html" style="position: relative; min-width: 64px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 500"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h3l2 11h10l2-8H6"></path><circle cx="8" cy="18.500" r="1"></circle><circle cx="16" cy="18.500" r="1"></circle></svg>Корзина
+<span class="{{ bump }}" style="position: absolute; top: 0; right: 8px; min-width: 20px; height: 20px; border-radius: 10px; background: #F2D544; color: #10241A; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ count }}</span></a>
+</nav>
+</header>
+
+<nav aria-label="Категории" style="display: flex; flex-wrap: wrap; gap: 4px 24px; padding-bottom: 16px; font-size: 15px; font-weight: 500">
+<a class="n" href="catalog.html" style="padding: 8px 0; ">Новинки</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Электроника</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Дом</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Кухня</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Одежда и обувь</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Спорт</a>
+<a class="n" href="catalog.html" style="padding: 8px 0">Книги</a>
+</nav>
+
+<main style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px 32px; padding-top: 8px">
+<aside style="flex: 1 1 200px; min-width: 0"><fieldset style="margin: 0; padding: 0; border: 0"><legend style="padding: 0; margin-bottom: 10px; font-size: 18px; font-weight: 700">Цена</legend>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ prices }}" as="r" hint-placeholder-count="4"><button type="button" class="b" onClick="{{ r.pick }}" aria-pressed="{{ r.on }}" style="height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: {{ r.bg }}; color: {{ r.fg }}; font-size: 15px; font-weight: 600">{{ r.name }}</button></sc-for></div></fieldset></aside>
+<div style="flex: 999 1 560px; min-width: 0">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px"><h1 style="margin: 0; font-size: 36px; line-height: 1.1; font-weight: 800; letter-spacing: -1.2px">Все товары</h1><div ref="{{ ddRef }}" onKeyDown="{{ ddKey }}" style="position: relative; flex: none; min-width: 218px"><button type="button" class="o" id="sort" aria-haspopup="listbox" aria-expanded="{{ open }}" aria-label="Порядок: {{ current }}" onClick="{{ ddToggle }}" style="height: 48px; box-sizing: border-box; width: 100%; border: 1px solid #7E8F86; border-radius: 12px; padding: 0 16px; background: #FFFFFF; color: #10241A; font-size: 16px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 14px; white-space: nowrap">{{ current }}<svg class="chev" width="14" height="9" viewBox="0 0 14 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: {{ chev }}"><path d="M1 1.500l6 6 6-6"></path></svg></button>
+<sc-if value="{{ open }}" hint-placeholder-val="{{ false }}"><div class="menu" role="listbox" aria-labelledby="sort" style="position: absolute; z-index: 20; top: 56px; right: 0; width: 100%; box-sizing: border-box; max-height: 284px; overflow-y: auto; padding: 6px; border-radius: 16px; background: #FFFFFF; box-shadow: 0 12px 32px rgba(16,36,26,.16), 0 0 0 1px rgba(16,36,26,.08)">
+<sc-for list="{{ options }}" as="o" hint-placeholder-count="3"><button type="button" role="option" class="o" aria-selected="{{ o.on }}" onClick="{{ o.pick }}" style="width: 100%; height: 46px; padding: 0 14px; border: 0; border-radius: 11px; background: {{ o.bg }}; color: #10241A; font-size: 16px; font-weight: {{ o.w }}; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 16px; white-space: nowrap">{{ o.name }}<svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="#0B7A43" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity: {{ o.tick }}; flex: none"><path d="M1.500 6l4.500 4.500 8.500-9"></path></svg></button></sc-for>
+</div></sc-if></div></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(max(155px, 22%), 1fr)); gap: 28px 16px">
+<sc-for list="{{ items }}" as="p" hint-placeholder-count="8">
+<article class="card" style="display: flex; flex-direction: column; min-width: 0">
+<a href="product.html" style="display: flex; justify-content: center; background: #F1F4F2; border-radius: 18px; padding: 18px"><img src="{{ p.img }}" alt="{{ p.title }}" style="width: 100%; max-width: 170px; aspect-ratio: 1"></a>
+<div style="margin-top: 12px; font-size: 22px; font-weight: 800; letter-spacing: -0.5px">{{ p.price }}</div>
+<a href="product.html" style="margin-top: 4px; font-size: 15px; line-height: 1.35; min-height: 41px">{{ p.title }}</a>
+<div style="margin: 4px 0 10px; font-size: 13px; color: {{ p.stockColor }}">{{ p.stock }}</div>
+<button type="button" class="b" onClick="{{ p.toggle }}" disabled="{{ p.off }}" style="margin-top: auto; height: 44px; border: 0; border-radius: 12px; background: {{ p.bg }}; color: {{ p.fg }}; font-size: 15px; font-weight: 600">{{ p.label }}</button>
+</article>
+</sc-for>
+</div>
+<div style="display: flex; justify-content: center; margin-top: 32px"><button type="button" class="b" style="height: 52px; padding: 0 32px; border: 0; border-radius: 12px; background: #E3EAE6; color: #10241A; font-size: 16px; font-weight: 600">Показать ещё</button></div>
+</div></main>
+
+<footer style="margin-top: 48px; padding: 24px 0 32px; border-top: 1px solid #DCE3DF; display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 15px">
+<a href="seller-products.html" style="padding: 8px 0">Продавать на Полке</a><a href="help.html" style="padding: 8px 0">Оплата и возврат</a><a href="help.html" style="padding: 8px 0">Помощь</a>
+</footer>
+</div>
+<div aria-live="polite" style="position: sticky; bottom: 20px; height: 0; display: flex; justify-content: center; align-items: flex-end; z-index: 6; pointer-events: none"><sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}"><div class="toast" style="background: #10241A; color: #FFFFFF; border-radius: 14px; padding: 8px 10px 8px 20px; display: flex; align-items: center; gap: 16px; font-size: 16px; pointer-events: auto">{{ toast }}<a class="b" href="cart.html" style="padding: 12px 16px; border-radius: 10px; background: #F2D544; color: #10241A; font-weight: 600">В корзину</a></div></sc-if></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1576}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.dd = { current: null }; this.state = { cart: { kettle: true, mug: true }, toast: '', n: 0, sort: 0, open: false, price: 0 }; }
+componentDidMount() {
+this.away = (e) => { const r = this.dd.current; if (this.state.open && r && !r.contains(e.target)) this.setState({ open: false }); };
+document.addEventListener('pointerdown', this.away);
+}
+componentWillUnmount() { clearTimeout(this.t); document.removeEventListener('pointerdown', this.away); }
+ddVals(names, cur, set) {
+const open = !!this.state.open;
+return { open, ddRef: this.dd, chev: open ? 'rotate(180deg)' : 'none', current: names[cur],
+ddToggle: () => this.setState({ open: !open }),
+ddKey: (e) => {
+const r = this.dd.current;
+if (e.key === 'Escape' && open) { this.setState({ open: false }); r.querySelector('button').focus(); return; }
+if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+e.preventDefault();
+if (!open) { this.setState({ open: true }); return; }
+const l = [...r.querySelectorAll('[role=option]')], i = l.indexOf(document.activeElement), n = l.length;
+l[i < 0 ? cur : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+},
+options: names.map((name, i) => ({ name, on: i === cur, tick: i === cur ? 1 : 0, w: i === cur ? 600 : 400, bg: i === cur ? '#F1F4F2' : 'transparent', pick: () => { this.setState({ open: false }); set(i); this.dd.current.querySelector('button').focus(); } })) };
+}
+put(id, title) {
+const on = !this.state.cart[id];
+clearTimeout(this.t);
+this.setState({ cart: { ...this.state.cart, [id]: on }, n: this.state.n + 1, toast: (on ? 'Добавлено: ' : 'Убрано: ') + title });
+this.t = setTimeout(() => this.setState({ toast: '' }), 2600);
+}
+item(id, title, c, left, img) {
+const on = this.state.cart[id], out = left === 0;
+return { id, title, c, img: '../images/shelf/' + img + '.svg', price: (c / 100).toFixed(2).replace('.', ',') + ' €', off: out,
+stock: out ? 'Нет в наличии' : left < 6 ? 'Осталось ' + left : 'В наличии', stockColor: !out && left < 6 ? '#B33A1E' : '#55655D',
+label: out ? 'Закончился' : on ? 'В корзине' : 'В корзину', bg: out ? '#E8ECEA' : on ? '#DDEFE5' : '#0B7A43', fg: out ? '#55655D' : on ? '#075230' : '#FFFFFF',
+toggle: (e) => this.put(id, title) };
+}
+base() { return { toast: this.state.toast, hasToast: !!this.state.toast, bump: 'bp' + (this.state.n % 2), count: Object.values(this.state.cart).filter(Boolean).length }; }
+renderVals() {
+const data = [
+["lamp", "Настольная лампа с абажуром", 4200, 18, "lamp"],
+["chair", "Стул с деревянными ножками", 6400, 9, "chair"],
+["headphones", "Беспроводные наушники", 8900, 24, "headphones"],
+["books", "Набор из четырёх книг", 4800, 11, "books"],
+["kettle", "Чайник для плиты, 2 литра", 3490, 12, "kettle"],
+["mug", "Кружка «Сердце», 350 мл", 1190, 60, "mug"],
+["speaker", "Полочная колонка", 12900, 0, "speaker"],
+["camera", "Плёночный фотоаппарат", 18900, 2, "camera"],
+["backpack", "Городской рюкзак, 22 литра", 5600, 15, "backpack"],
+["radio", "Радиоприёмник с антенной", 6900, 14, "radio"],
+["suitcase", "Чемодан для ручной клади", 8500, 7, "suitcase"],
+["bottle", "Бутылка для воды, 700 мл", 1800, 40, "bottle"]
+];
+const R = [['Любая', 0, 1e9], ['До 30 €', 0, 3000], ['От 30 до 75 €', 3000, 7500], ['От 75 €', 7500, 1e9]];
+const { sort, price } = this.state;
+const items = data.filter((d) => d[2] >= R[price][1] && d[2] <= R[price][2]).sort((a, b) => sort === 1 ? a[2] - b[2] : sort === 2 ? b[2] - a[2] : 0).map((d) => this.item(...d));
+return { ...this.base(), items, ...this.ddVals(['Сначала новые', 'Сначала дешевле', 'Сначала дороже'], sort, (i) => this.setState({ sort: i })),
+prices: R.map(([name], i) => ({ name, on: i === price, bg: i === price ? '#10241A' : '#E3EAE6', fg: i === price ? '#FFFFFF' : '#10241A', pick: () => this.setState({ price: i }) })) };
+}
+}
+</script>
+</body>
+</html>

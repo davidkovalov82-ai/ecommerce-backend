@@ -240,7 +240,7 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
         env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
     )
     assert first["users_created"] == 4
-    assert first["categories_created"] == 5
+    assert first["categories_created"] == 6
     assert first["products_created"] == 24
     assert sum(1 for p in products if p["stock"] == 0) == 1
     assert categories[99]["name"] == "Foreign Category"
@@ -248,13 +248,44 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert products[0]["seller_id"] == 777
     assert stat.S_IMODE(creds_file.stat().st_mode) == 0o600
 
+    # Проверяем русские категории (минимум 2 товара в каждой) и 12 товаров с полок
+    expected_categories = {
+        "Электроника",
+        "Дом",
+        "Кухня",
+        "Одежда и обувь",
+        "Спорт",
+        "Книги",
+    }
+    assert set(seed_demo.DEMO_CATEGORIES) == expected_categories
+    for cat_name in expected_categories:
+        count_in_cat = sum(1 for p in seed_demo.DEMO_PRODUCTS if p.category == cat_name)
+        assert count_in_cat >= 2, f"Category {cat_name} has only {count_in_cat} items"
+
+    seeded_titles = {p["title"] for p in products[1:]}
+    shelf_titles = {
+        "Настольная лампа с абажуром",
+        "Стул с деревянными ножками",
+        "Фикус в горшке",
+        "Набор из четырёх книг",
+        "Беспроводные наушники",
+        "Проигрыватель пластинок",
+        "Полочная колонка",
+        "Радиоприёмник с антенной",
+        "Чемодан для ручной клади",
+        "Городской рюкзак, 22 литра",
+        "Кроссовки для бега",
+        "Бутылка для воды, 700 мл",
+    }
+    assert shelf_titles.issubset(seeded_titles)
+
     second = seed_demo.run_seed(
         env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
     )
     assert second["users_created"] == 0
     assert second["categories_created"] == 0
     assert second["products_created"] == 0
-    assert len(categories) == 6  # 1 foreign + 5 demo
+    assert len(categories) == 7  # 1 foreign + 6 demo
     assert len(products) == 25  # 1 foreign + 24 demo
     assert len(users) == 5
     assert products[0]["price_minor"] == 1234

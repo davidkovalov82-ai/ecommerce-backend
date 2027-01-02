@@ -1,0 +1,79 @@
+export function formatPrice(minor: number, currency = 'EUR'): string {
+  const safeMinor = Number.isFinite(minor) ? Math.round(minor) : 0;
+  const sign = safeMinor < 0 ? '-' : '';
+  const abs = Math.abs(safeMinor);
+  const whole = Math.floor(abs / 100);
+  const frac = String(abs % 100).padStart(2, '0');
+  const symbol = currency === 'EUR' ? '€' : currency;
+  return `${sign}${whole},${frac}\u00A0${symbol}`;
+}
+
+export interface StockPresentation {
+  label: string;
+  tone: 'out' | 'low' | 'in';
+  disabled: boolean;
+}
+
+export function formatStock(stock: number): StockPresentation {
+  if (stock <= 0) {
+    return { label: 'Нет в наличии', tone: 'out', disabled: true };
+  }
+  if (stock <= 5) {
+    return { label: `Осталось ${stock}`, tone: 'low', disabled: false };
+  }
+  return { label: 'В наличии', tone: 'in', disabled: false };
+}
+
+function pluralPieces(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'штука';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'штуки';
+  return 'штук';
+}
+
+export function formatProductDetailStock(stock: number): StockPresentation {
+  if (stock <= 0) {
+    return { label: 'Нет в наличии', tone: 'out', disabled: true };
+  }
+  if (stock <= 5) {
+    return { label: `Осталось ${stock}`, tone: 'low', disabled: false };
+  }
+  return {
+    label: `В наличии ${stock} ${pluralPieces(stock)}`,
+    tone: 'in',
+    disabled: false,
+  };
+}
+
+const AUTH_PATHS = new Set(['/login', '/register', '/forgot-password', '/reset-password']);
+
+export function sanitizeReturnTo(raw: string | null | undefined): string {
+  if (!raw) return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/')) return '/';
+  if (trimmed.startsWith('//')) return '/';
+  if (trimmed.includes('\\')) return '/';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '/';
+  }
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return '/';
+    if (AUTH_PATHS.has(parsed.pathname)) return '/';
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
+}
+
+export function passwordMeterClass(length: number): string {
+  const clamped = Math.max(0, Math.min(15, length));
+  const steps = [0, 7, 13, 20, 27, 33, 40, 47, 53, 60, 67, 73, 80, 87, 93, 100];
+  return `pw-w-${steps[clamped] ?? 0}`;
+}
+
+export function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
