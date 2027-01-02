@@ -295,7 +295,7 @@ def verify_boundaries_and_isolation() -> None:
         ("notifications_app", "commerce"),
     ):
         _assert_db_access_denied(
-            f"postgresql://{role_user}:{role_user}@127.0.0.1:55432/{target_db}"
+            f"postgresql://{role_user}:{role_user}@127.0.0.1:25432/{target_db}"
         )
 
     # 2. Zero STRIPE_* variables in Commerce containers
@@ -312,7 +312,7 @@ def verify_boundaries_and_isolation() -> None:
 
     # 3. Orders no longer exposes /webhooks/stripe; Gateway proxies it to Payments and blocks /internal/*
     r_old_wh = httpx.post(
-        "http://127.0.0.1:58005/webhooks/stripe", content=b"{}", timeout=5.0
+        "http://127.0.0.1:28005/webhooks/stripe", content=b"{}", timeout=5.0
     )
     assert r_old_wh.status_code == 404
     r_gw_wh = httpx.post(
@@ -522,7 +522,7 @@ def verify_commerce_offline_during_webhook_then_recovery(seller_token: str) -> N
         "Commerce API recovered",
         lambda: (
             True
-            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:28005/health", timeout=2.0).status_code
             == 200
             else None
         ),
@@ -1052,7 +1052,7 @@ def verify_cancel_and_late_payment_discrepancy(seller_token: str) -> None:
     rmq_conn = pika.BlockingConnection(
         pika.ConnectionParameters(
             host="127.0.0.1",
-            port=55672,
+            port=25672,
             credentials=pika.PlainCredentials("guest", "guest"),
         )
     )
@@ -1585,7 +1585,7 @@ def verify_payment_dlq_and_consumer_resilience(seller_token: str) -> None:
     conn = pika.BlockingConnection(
         pika.ConnectionParameters(
             host="127.0.0.1",
-            port=55672,
+            port=25672,
             credentials=pika.PlainCredentials("guest", "guest"),
         )
     )
@@ -2390,7 +2390,7 @@ def main() -> None:
         "Orders API ready",
         lambda: (
             True
-            if httpx.get("http://127.0.0.1:58005/health", timeout=2.0).status_code
+            if httpx.get("http://127.0.0.1:28005/health", timeout=2.0).status_code
             == 200
             else None
         ),

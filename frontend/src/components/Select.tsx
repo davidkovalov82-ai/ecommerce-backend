@@ -11,6 +11,9 @@ export interface SelectProps<T extends string> {
   value: T;
   options: readonly SelectOption<T>[];
   onChange: (value: T) => void;
+  fullWidth?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
 }
 
 export function Select<T extends string>({
@@ -19,6 +22,9 @@ export function Select<T extends string>({
   value,
   options,
   onChange,
+  fullWidth = false,
+  invalid = false,
+  describedBy,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,14 +71,28 @@ export function Select<T extends string>({
   };
 
   return (
-    <div ref={rootRef} className="polka-select" onKeyDown={handleKeyDown}>
+    <div
+      ref={rootRef}
+      className={['polka-select', fullWidth ? 'polka-select-full' : '']
+        .filter(Boolean)
+        .join(' ')}
+      onKeyDown={handleKeyDown}
+    >
       <button
         ref={triggerRef}
         id={id}
         type="button"
-        className="polka-select-trigger"
+        className={[
+          'polka-select-trigger',
+          fullWidth ? 'polka-select-trigger-full' : '',
+          invalid ? 'polka-select-trigger-invalid' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         aria-label={`${labelPrefix}: ${currentOption?.label ?? ''}`}
         onClick={() => setOpen((prev) => !prev)}
       >

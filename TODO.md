@@ -7,7 +7,8 @@
 - [ ] Продумать общий переиспользуемый Python-модуль для `heartbeat.py`, health-роутов и `app/logging_config.py`, когда появится политика общих зависимостей.
 - [ ] Заменить deprecated `TestClient`/`httpx` warning (`httpx2`) в тестовых зависимостях.
 - [ ] Добавить автоматическую проверку `compose.yaml` + `compose.debug.yaml` + `compose.e2e.yaml` + `nginx -t` отдельным шагом в CI.
-- [ ] Развести дефолтный `GRAFANA_PORT=3000` в `.env.example` / `compose.observability.yaml` с портом витрины `3000` (например, перенести Grafana на `3001`).
+- [x] Развести дефолтный `GRAFANA_PORT=3000` в `.env.example` / `compose.observability.yaml` с портом витрины `3000` (перенесён на `3001`).
+- [ ] Добавить публичный batch-эндпоинт каталога `GET /products?ids=...` для загрузки фото и остатков корзины/заказа одним запросом.
 - [ ] Заменить `test`-дефолт `SMS_FROM_NUMBER` в `services/notifications/app/config.py` на явный флаг только в тестовых фикстурах.
 - [ ] Убрать историческую папку `.tmp_keys_commerce-k4-e2e_m1In0R` из старых коммитов (только если понадобится переписывать историю; ключи проверены и не совпадают с `services/users/jwt_private.pem`).
 - [ ] При добавлении новых значений `reason` в `services/notifications/app/worker.py` обновлять `NOTIFICATION_NON_RETRYABLE_REASONS` в `services/notifications/app/metrics.py` и тест `observability/prometheus/tests/alerts_test.yml`.

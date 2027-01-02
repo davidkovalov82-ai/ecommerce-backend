@@ -12,7 +12,7 @@ Grafana Alloy (grafana/alloy:v1.8.1)
 Loki (grafana/loki:3.4.2, TSDB v13, хранение 7 дней / 168h, без публикации порта)
    ▲
    │  authenticated proxy (/api/datasources/proxy/uid/loki)
-Grafana (grafana/grafana:11.6.0, 127.0.0.1:3000, анонимный вход выключен)
+Grafana (grafana/grafana:11.6.0, 127.0.0.1:3001, анонимный вход выключен)
 ```
 
 Сбой `loki`, `alloy` или `grafana` **не влияет на работу магазина**: сервисы не зависят от стека наблюдаемости и пишут только в `stdout`. Основной `compose.yaml` запускается и без `compose.observability.yaml`.
@@ -80,7 +80,7 @@ Email и телефоны маскируются: `alice.smith@example.com` → 
 LOG_LEVEL=INFO
 GRAFANA_ADMIN_USER=admin
 GRAFANA_ADMIN_PASSWORD=replace_with_strong_password
-GRAFANA_PORT=3000
+GRAFANA_PORT=3001
 OBSERVABILITY_COMPOSE_PROJECT=commerce
 ```
 
@@ -90,7 +90,7 @@ OBSERVABILITY_COMPOSE_PROJECT=commerce
 docker compose -f compose.yaml -f compose.observability.yaml up -d
 ```
 
-Grafana доступна только локально на `http://127.0.0.1:3000` (анонимный вход выключен, регистрация отключена). Datasource `Loki` и дашборд `Ecommerce Centralized Logs` создаются автоматически. Хранение логов — 7 дней (`168h`) в volume `loki_data`.
+Grafana доступна только локально на `http://127.0.0.1:3001` (анонимный вход выключен, регистрация отключена). Datasource `Loki` и дашборд `Ecommerce Centralized Logs` создаются автоматически. Хранение логов — 7 дней (`168h`) в volume `loki_data`.
 
 ## Риск доступа к Docker socket
 

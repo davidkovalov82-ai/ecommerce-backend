@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   apiFetch,
   getAccessToken,
+  refreshAccessToken,
   resetAuthClientForTests,
   setAccessToken,
+  subscribeAccessToken,
 } from './client';
 import { ApiError } from '../utils/errors';
 
@@ -73,4 +75,69 @@ describe('apiFetch refresh coordination', () => {
     expect(refreshCalls).toBe(1);
     expect(cartCalls).toBe(2);
   });
+
+  it.each([429, 503])(
+    'keeps session and does not broadcast logout when refresh returns %i',
+    async (status) => {
+      setAccessToken('existing-token', false);
+      const events: Array<string | null> = [];
+      const unsub = subscribeAccessToken((token) => events.push(token));
+
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/auth/refresh') {
+          return jsonResponse({ detail: { code: status === 429 ? 'RATE_LIMIT_EXCEEDED' : 'SERVER_ERROR' } }, status);
+        }
+        return jsonResponse({ detail: { code: 'INVALID_TOKEN' } }, 401);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      await expect(apiFetch('/api/cart')).rejects.toMatchObject({ status });
+      expect(getAccessToken()).toBe('existing-token');
+      expect(events).toEqual([]);
+      unsub();
+    },
+  );
+
+  it('keeps session and returns transient_error when refresh hits network failure', async () => {
+    setAccessToken('existing-token', false);
+    const events: Array<string | null> = [];
+    const unsub = subscribeAccessToken((token) => events.push(token));
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+
+    const result = await refreshAccessToken();
+    expect(result.status).toBe('transient_error');
+    if (result.status === 'transient_error') {
+      expect(result.error.code).toBe('NETWORK_ERROR');
+    }
+    expect(getAccessToken()).toBe('existing-token');
+    expect(events).toEqual([]);
+    unsub();
+  });
+
+  it.each([401, 403])(
+    'clears session and broadcasts logout when refresh returns %i',
+    async (status) => {
+      setAccessToken('existing-token', false);
+      const events: Array<string | null> = [];
+      const unsub = subscribeAccessToken((token) => events.push(token));
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => jsonResponse({ detail: { code: 'INVALID_REFRESH_TOKEN' } }, status)),
+      );
+
+      const result = await refreshAccessToken();
+      expect(result).toEqual({ status: 'unauthorized', httpStatus: status });
+      expect(getAccessToken()).toBeNull();
+      expect(events).toEqual([null]);
+      unsub();
+    },
+  );
 });

@@ -1,13 +1,18 @@
 import { Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { ComingSoonPage } from './pages/CartPlaceholderPage';
+import { CartPage } from './pages/CartPage';
 import { CatalogPage } from './pages/CatalogPage';
-import { CartPlaceholderPage, ComingSoonPage } from './pages/CartPlaceholderPage';
+import { CheckoutCancelPage } from './pages/CheckoutCancelPage';
+import { CheckoutSuccessPage } from './pages/CheckoutSuccessPage';
 import { CollectionPage } from './pages/CollectionPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HelpPage } from './pages/HelpPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { OrderDetailsPage } from './pages/OrderDetailsPage';
+import { OrdersPage } from './pages/OrdersPage';
 import { ProductPage } from './pages/ProductPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -88,7 +93,23 @@ export function App() {
         path="/cart"
         element={
           <Layout>
-            <CartPlaceholderPage />
+            <CartPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/checkout/success"
+        element={
+          <Layout>
+            <CheckoutSuccessPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/checkout/cancel"
+        element={
+          <Layout>
+            <CheckoutCancelPage />
           </Layout>
         }
       />
@@ -96,7 +117,15 @@ export function App() {
         path="/orders"
         element={
           <Layout>
-            <ComingSoonPage title="Заказы скоро появятся" />
+            <OrdersPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/orders/:id"
+        element={
+          <Layout>
+            <OrderDetailsPage />
           </Layout>
         }
       />

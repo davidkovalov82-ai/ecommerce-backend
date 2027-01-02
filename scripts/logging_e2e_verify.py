@@ -32,7 +32,7 @@ from e2e_common import (
 
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-logging-e2e")
 OBS_COMPOSE_FILE = str(ROOT_DIR / "compose.observability.yaml")
-GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://127.0.0.1:53000")
+GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://127.0.0.1:23000")
 GRAFANA_USER = os.environ.get("GRAFANA_ADMIN_USER", "admin")
 GRAFANA_PASSWORD = os.environ["GRAFANA_ADMIN_PASSWORD"]
 

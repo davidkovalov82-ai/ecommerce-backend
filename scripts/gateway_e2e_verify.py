@@ -26,13 +26,13 @@ from e2e_common import (
 
 COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "commerce-gateway-e2e")
 GATEWAY_STOREFRONT_URL = os.environ.get(
-    "GATEWAY_STOREFRONT_URL", "http://127.0.0.1:58300"
+    "GATEWAY_STOREFRONT_URL", "http://127.0.0.1:28300"
 )
-GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:58090")
+GATEWAY_PROD_URL = os.environ.get("GATEWAY_PROD_URL", "http://127.0.0.1:28090")
 GATEWAY_PROD_STOREFRONT_URL = os.environ.get(
-    "GATEWAY_PROD_STOREFRONT_URL", "http://127.0.0.1:58091"
+    "GATEWAY_PROD_STOREFRONT_URL", "http://127.0.0.1:28091"
 )
-GATEWAY_TLS_URL = os.environ.get("GATEWAY_TLS_URL", "https://127.0.0.1:58443")
+GATEWAY_TLS_URL = os.environ.get("GATEWAY_TLS_URL", "https://127.0.0.1:28443")
 TLS_CERT_PATH = os.environ.get("GATEWAY_TLS_CERT_PATH", "")
 ALLOWED_ORIGIN = os.environ.get("GATEWAY_ALLOWED_ORIGIN", "http://allowed.example.test")
 DISALLOWED_ORIGIN = "https://evil.example.test"

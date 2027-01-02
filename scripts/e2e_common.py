@@ -19,16 +19,16 @@ E2E_ENV_FILE = os.environ.get("COMPOSE_ENV_FILE", str(ROOT_DIR / "e2e.env"))
 E2E_BASE_COMPOSE = os.environ.get("COMPOSE_BASE_FILE", str(ROOT_DIR / "compose.yaml"))
 E2E_OVERLAY_COMPOSE = os.environ.get("COMPOSE_FILE", str(ROOT_DIR / "compose.e2e.yaml"))
 
-GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:58000")
-PAYMENTS_API_URL = os.environ.get("PAYMENTS_API_URL", "http://127.0.0.1:58001")
-USERS_API_URL = os.environ.get("USERS_API_URL", "http://127.0.0.1:58002")
-CATALOG_API_URL = os.environ.get("CATALOG_API_URL", "http://127.0.0.1:58003")
-CART_API_URL = os.environ.get("CART_API_URL", "http://127.0.0.1:58004")
-ORDERS_API_URL = os.environ.get("ORDERS_API_URL", "http://127.0.0.1:58005")
-MAILPIT_API_URL = os.environ.get("MAILPIT_API_URL", "http://127.0.0.1:58025")
-SMS_MOCK_URL = os.environ.get("SMS_MOCK_URL", "http://127.0.0.1:58080")
-STRIPE_MOCK_URL = os.environ.get("STRIPE_MOCK_URL", "http://127.0.0.1:58081")
-RABBITMQ_MGMT_URL = os.environ.get("RABBITMQ_MGMT_URL", "http://127.0.0.1:55673")
+GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://127.0.0.1:28000")
+PAYMENTS_API_URL = os.environ.get("PAYMENTS_API_URL", "http://127.0.0.1:28001")
+USERS_API_URL = os.environ.get("USERS_API_URL", "http://127.0.0.1:28002")
+CATALOG_API_URL = os.environ.get("CATALOG_API_URL", "http://127.0.0.1:28003")
+CART_API_URL = os.environ.get("CART_API_URL", "http://127.0.0.1:28004")
+ORDERS_API_URL = os.environ.get("ORDERS_API_URL", "http://127.0.0.1:28005")
+MAILPIT_API_URL = os.environ.get("MAILPIT_API_URL", "http://127.0.0.1:28025")
+SMS_MOCK_URL = os.environ.get("SMS_MOCK_URL", "http://127.0.0.1:28080")
+STRIPE_MOCK_URL = os.environ.get("STRIPE_MOCK_URL", "http://127.0.0.1:28081")
+RABBITMQ_MGMT_URL = os.environ.get("RABBITMQ_MGMT_URL", "http://127.0.0.1:25673")
 
 STRIPE_WEBHOOK_SECRET = os.environ.get(
     "STRIPE_WEBHOOK_SECRET",
@@ -37,27 +37,27 @@ STRIPE_WEBHOOK_SECRET = os.environ.get(
 
 ORDERS_DSN = os.environ.get(
     "ORDERS_DSN",
-    "postgresql://commerce_app:commerce_app@127.0.0.1:55432/commerce",
+    "postgresql://commerce_app:commerce_app@127.0.0.1:25432/commerce",
 )
 USERS_DSN = os.environ.get(
     "USERS_DSN",
-    "postgresql://users_app:users_app@127.0.0.1:55432/users",
+    "postgresql://users_app:users_app@127.0.0.1:25432/users",
 )
 CATALOG_DSN = os.environ.get(
     "CATALOG_DSN",
-    "postgresql://catalog_app:catalog_app@127.0.0.1:55432/catalog",
+    "postgresql://catalog_app:catalog_app@127.0.0.1:25432/catalog",
 )
 CART_DSN = os.environ.get(
     "CART_DSN",
-    "postgresql://cart_app:cart_app@127.0.0.1:55432/cart",
+    "postgresql://cart_app:cart_app@127.0.0.1:25432/cart",
 )
 PAYMENTS_DSN = os.environ.get(
     "PAYMENTS_DSN",
-    "postgresql://payments_app:payments_app@127.0.0.1:55432/payments",
+    "postgresql://payments_app:payments_app@127.0.0.1:25432/payments",
 )
 NOTIFICATIONS_DSN = os.environ.get(
     "NOTIFICATIONS_DSN",
-    "postgresql://notifications_app:notifications_app@127.0.0.1:55432/notifications",
+    "postgresql://notifications_app:notifications_app@127.0.0.1:25432/notifications",
 )
 
 DEFAULT_SHIPPING_ADDRESS = {
