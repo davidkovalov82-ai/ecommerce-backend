@@ -40,6 +40,8 @@ interface AuthContextValue {
   applyUserUpdate: (next: UserProfile) => void;
   previewAvatar: AvatarPreset | null;
   setPreviewAvatar: (avatar: AvatarPreset | null) => void;
+  previewAvatarUrl: string | null | undefined;
+  setPreviewAvatarUrl: (url: string | null | undefined) => void;
   clearSession: () => void;
 }
 
@@ -51,6 +53,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [previewAvatar, setPreviewAvatar] = useState<AvatarPreset | null>(null);
+  const [previewAvatarUrl, setPreviewAvatarUrl] = useState<string | null | undefined>(
+    undefined,
+  );
   const [isInitializing, setIsInitializing] = useState(true);
   const [authCheckError, setAuthCheckError] = useState<string | null>(null);
   const userIdRef = useRef<number | null>(null);
@@ -70,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     userIdRef.current = null;
     setUser(null);
     setPreviewAvatar(null);
+    setPreviewAvatarUrl(undefined);
     setAuthCheckError(null);
     clearUserScopedCache();
   }, [clearUserScopedCache]);
@@ -129,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userIdRef.current = me.id;
       setUser(me);
       setPreviewAvatar(null);
+      setPreviewAvatarUrl(undefined);
       setAuthCheckError(null);
       setIsInitializing(false);
       await queryClient.invalidateQueries({ queryKey: ['cart'] });
@@ -153,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         userIdRef.current = null;
         setUser(null);
         setPreviewAvatar(null);
+        setPreviewAvatarUrl(undefined);
         setAuthCheckError(null);
         clearUserScopedCache();
         return;
@@ -184,6 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userIdRef.current = me.id;
       setUser(me);
       setPreviewAvatar(null);
+      setPreviewAvatarUrl(undefined);
       setAuthCheckError(null);
       await queryClient.invalidateQueries({ queryKey: ['cart'] });
       await queryClient.invalidateQueries({ queryKey: ['orders'] });
@@ -231,12 +240,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     userIdRef.current = me.id;
     setUser(me);
     setPreviewAvatar(null);
+    setPreviewAvatarUrl(undefined);
   }, []);
 
   const applyUserUpdate = useCallback((next: UserProfile) => {
     userIdRef.current = next.id;
     setUser(next);
     setPreviewAvatar(null);
+    setPreviewAvatarUrl(undefined);
   }, []);
 
   const value = useMemo<AuthContextValue>(
@@ -254,6 +265,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       applyUserUpdate,
       previewAvatar,
       setPreviewAvatar,
+      previewAvatarUrl,
+      setPreviewAvatarUrl,
       clearSession,
     }),
     [
@@ -268,6 +281,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       applyUserUpdate,
       previewAvatar,
+      previewAvatarUrl,
       clearSession,
     ],
   );

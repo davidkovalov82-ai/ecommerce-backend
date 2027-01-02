@@ -1,6 +1,7 @@
 """Pydantic схеми за заявки и отговори в Catalog."""
 
 import datetime
+import re
 from typing import Any, Literal, Self
 from urllib.parse import unquote, urlsplit
 
@@ -16,6 +17,7 @@ from pydantic import (
 
 ProductSort = Literal["newest", "price_asc", "price_desc"]
 ArchivedFilter = Literal["false", "true", "all"]
+MEDIA_IMAGE_URL_RE = re.compile(r"^/media/[0-9a-f]{32}\.webp$")
 
 
 def _normalize_description(v: object) -> object:
@@ -31,7 +33,7 @@ def _normalize_description(v: object) -> object:
 
 
 def _validate_image_url(v: object) -> object:
-    """Валидира image_url: допуска само https:// или относителен път /images/..."""
+    """Валидира image_url: допуска само https://, /images/... или /media/<32hex>.webp."""
     if v is None:
         return None
     if not isinstance(v, str):
@@ -53,6 +55,11 @@ def _validate_image_url(v: object) -> object:
         raise ValueError("image_url must not contain backslashes")
     if ".." in trimmed or ".." in decoded:
         raise ValueError("image_url must not contain path traversal segments")
+
+    if trimmed.startswith("/media/"):
+        if not MEDIA_IMAGE_URL_RE.fullmatch(trimmed):
+            raise ValueError("Relative media image_url must match /media/<id>.webp")
+        return trimmed
 
     if trimmed.startswith("/images/"):
         if len(trimmed) <= len("/images/"):

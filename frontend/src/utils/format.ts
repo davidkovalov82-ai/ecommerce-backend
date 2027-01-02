@@ -146,3 +146,26 @@ export function formatMemberSinceFromIso(iso: string | null | undefined): string
   if (Number.isNaN(date.getTime())) return null;
   return formatMemberSince(date.getUTCFullYear(), date.getUTCMonth() + 1);
 }
+
+const MAX_PRICE_MINOR = 2_147_483_647;
+
+/** Точный перевод цены в евро (строка с запятой или точкой) в центы без float. */
+export function parseEuroToCents(raw: string): number | null {
+  const trimmed = raw.trim().replace(/\s+/g, '');
+  if (!/^\d+([.,]\d{1,2})?$/.test(trimmed)) return null;
+  const [wholePart = '0', fracPart = ''] = trimmed.split(/[.,]/);
+  const whole = Number(wholePart);
+  if (!Number.isSafeInteger(whole)) return null;
+  const paddedFrac = fracPart.padEnd(2, '0');
+  const frac = Number(paddedFrac);
+  const total = whole * 100 + frac;
+  if (!Number.isSafeInteger(total) || total < 0 || total > MAX_PRICE_MINOR) return null;
+  return total;
+}
+
+export function formatCentsToInput(minor: number): string {
+  const safe = Number.isFinite(minor) ? Math.max(0, Math.round(minor)) : 0;
+  const whole = Math.floor(safe / 100);
+  const frac = String(safe % 100).padStart(2, '0');
+  return `${whole},${frac}`;
+}

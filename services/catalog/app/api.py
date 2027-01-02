@@ -338,6 +338,26 @@ def get_my_products(
     )
 
 
+@seller_router.get("/{product_id}", response_model=ProductResponse)
+def get_my_product(
+    product_id: int,
+    current_user: CurrentUserDep,
+    catalog_service: CatalogServiceDep,
+) -> ProductResponse:
+    """Извличане на собствен продукт на продавача (вкл. скрит или архивиран)."""
+    try:
+        product = catalog_service.get_seller_product_by_id(
+            product_id=product_id,
+            seller_id=current_user.user_id,
+        )
+        return ProductResponse.model_validate(product)
+    except ProductNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "PRODUCT_NOT_FOUND", "message": "Product not found"},
+        )
+
+
 # --- Вътрешен API договор за Cart и Orders ---
 
 

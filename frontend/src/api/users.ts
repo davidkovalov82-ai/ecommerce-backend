@@ -9,6 +9,7 @@ export interface UserProfile {
   display_name: string | null;
   about: string | null;
   avatar: AvatarPreset | null;
+  avatar_url: string | null;
   created_at: string | null;
 }
 
@@ -16,6 +17,7 @@ export interface UserProfilePatch {
   display_name?: string | null;
   about?: string | null;
   avatar?: AvatarPreset | null;
+  avatar_url?: string | null;
 }
 
 export interface PublicUserProfile {
@@ -23,6 +25,7 @@ export interface PublicUserProfile {
   display_name: string | null;
   about: string | null;
   avatar: AvatarPreset | null;
+  avatar_url: string | null;
   registered_year: number | null;
   registered_month: number | null;
 }

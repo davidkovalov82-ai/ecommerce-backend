@@ -601,6 +601,7 @@ class UserService:
         display_name: str | None | _UnsetType = UNSET,
         about: str | None | _UnsetType = UNSET,
         avatar: str | None | _UnsetType = UNSET,
+        avatar_url: str | None | _UnsetType = UNSET,
     ) -> User:
         """Сценарий: частично обновяване на профила на потребителя."""
         user = self._user_repository.get_by_id(user_id)
@@ -613,6 +614,8 @@ class UserService:
             user.about = about
         if not isinstance(avatar, _UnsetType):
             user.avatar = avatar
+        if not isinstance(avatar_url, _UnsetType):
+            user.avatar_url = avatar_url
         try:
             self._session.commit()
             self._session.refresh(user)

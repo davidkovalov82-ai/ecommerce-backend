@@ -14,6 +14,7 @@ def test_product_image_url_create_read_patch_and_clear(
     user_auth_headers = make_auth_headers(user_id=10, role="customer")
     https_url = "https://cdn.example.com/products/headphones.jpg?size=lg"
     rel_url = "/images/demo/headphones.jpg"
+    media_url = f"/media/{'a' * 32}.webp"
 
     # Създаване с https://
     create_res = client.post(
@@ -59,6 +60,15 @@ def test_product_image_url_create_read_patch_and_clear(
     assert patch_rel.status_code == 200, patch_rel.text
     assert patch_rel.json()["image_url"] == rel_url
 
+    # PATCH към /media/<32hex>.webp
+    patch_media = client.patch(
+        f"/products/{pid}",
+        headers=user_auth_headers,
+        json={"image_url": media_url},
+    )
+    assert patch_media.status_code == 200, patch_media.text
+    assert patch_media.json()["image_url"] == media_url
+
     # PATCH с null изтрива картинката
     patch_null = client.patch(
         f"/products/{pid}",
@@ -80,6 +90,12 @@ def test_product_image_url_create_read_patch_and_clear(
         "/images/",
         "/images/../secret.jpg",
         "/images/%2e%2e/secret.jpg",
+        "/media/not-hex.webp",
+        "/media/a.jpg",
+        f"/media/{'a' * 32}.png",
+        f"/media/{'a' * 32}.webp?x=1",
+        f"/media/{'A' * 32}.webp",
+        "/media/../secret.webp",
         "https://example.com/img/../secret.jpg",
         "https://example.com/a\\b.jpg",
         "/images/a\\b.jpg",
@@ -113,3 +129,35 @@ def test_product_image_url_rejects_unsafe_values(
     assert res.status_code == 422, (
         f"Expected 422 for {bad_url!r}, got {res.status_code}: {res.text}"
     )
+
+
+def test_get_my_product_returns_own_hidden_and_hides_foreign(
+    client: TestClient,
+) -> None:
+    seller_a = make_auth_headers(user_id=10, role="customer")
+    seller_b = make_auth_headers(user_id=20, role="customer")
+
+    create_res = client.post(
+        "/products",
+        headers=seller_a,
+        json={
+            "title": "Hidden Seller Product",
+            "price_minor": 2500,
+            "currency": "EUR",
+            "stock": 3,
+            "active": False,
+        },
+    )
+    assert create_res.status_code == 201
+    pid = create_res.json()["id"]
+
+    # Публичният endpoint не го връща
+    assert client.get(f"/products/{pid}").status_code == 404
+    # Собственикът го вижда
+    own = client.get(f"/users/me/products/{pid}", headers=seller_a)
+    assert own.status_code == 200
+    assert own.json()["id"] == pid
+    assert own.json()["active"] is False
+    # Чужд продавач получава 404
+    other = client.get(f"/users/me/products/{pid}", headers=seller_b)
+    assert other.status_code == 404

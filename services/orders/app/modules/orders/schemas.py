@@ -195,6 +195,7 @@ class SellerShipmentSummaryResponse(BaseModel):
     id: int
     order_id: int
     seller_id: int
+    buyer_id: int
     status: str
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
@@ -211,6 +212,7 @@ class SellerShipmentDetailResponse(BaseModel):
     id: int
     order_id: int
     seller_id: int
+    buyer_id: int
     status: str
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None

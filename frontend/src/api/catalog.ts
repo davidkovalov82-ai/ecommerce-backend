@@ -61,3 +61,65 @@ export function fetchProducts(params: ProductQueryParams): Promise<ProductListRe
 export function fetchProduct(id: number): Promise<Product> {
   return apiFetch<Product>(`/api/products/${id}`, { auth: false });
 }
+
+export type ArchivedFilter = 'false' | 'true' | 'all';
+
+export interface ProductCreatePayload {
+  title: string;
+  description: string | null;
+  image_url: string | null;
+  price_minor: number;
+  currency: 'EUR';
+  stock: number;
+  active: boolean;
+  category_id: number | null;
+}
+
+export type ProductUpdatePayload = Partial<ProductCreatePayload>;
+
+export function fetchMyProducts(params: {
+  limit?: number;
+  offset?: number;
+  archived?: ArchivedFilter;
+} = {}): Promise<ProductListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  if (params.archived) qs.set('archived', params.archived);
+  const query = qs.toString();
+  return apiFetch<ProductListResponse>(`/api/users/me/products${query ? `?${query}` : ''}`, {
+    auth: true,
+  });
+}
+
+export function fetchMyProduct(productId: number): Promise<Product> {
+  return apiFetch<Product>(`/api/users/me/products/${productId}`, {
+    auth: true,
+  });
+}
+
+export function createProduct(payload: ProductCreatePayload): Promise<Product> {
+  return apiFetch<Product>('/api/products', {
+    method: 'POST',
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProduct(
+  productId: number,
+  payload: ProductUpdatePayload,
+): Promise<Product> {
+  return apiFetch<Product>(`/api/products/${productId}`, {
+    method: 'PATCH',
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function archiveProduct(productId: number): Promise<void> {
+  return apiFetch<void>(`/api/products/${productId}`, {
+    method: 'DELETE',
+    auth: true,
+  });
+}

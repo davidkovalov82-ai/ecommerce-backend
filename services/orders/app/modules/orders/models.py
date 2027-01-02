@@ -312,6 +312,13 @@ class Shipment(Base):
             return self.order.shipping_address
         return None
 
+    @property
+    def buyer_id(self) -> int | None:
+        """Връща ID на купувача (без email или лични данни)."""
+        if self.order:
+            return self.order.user_id
+        return None
+
 
 class PaymentAttempt(Base):
     """SQLAlchemy ORM модел за опити за плащане на поръчка."""

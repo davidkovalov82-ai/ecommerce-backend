@@ -16,7 +16,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function renderProfile(initialUser: UserProfile, patchHandler?: (body: unknown) => Response) {
+function renderProfile(
+  initialUser: UserProfile,
+  patchHandler?: (body: unknown) => Response,
+  mediaHandler?: () => Response,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -34,6 +38,20 @@ function renderProfile(initialUser: UserProfile, patchHandler?: (body: unknown) 
       const parsed = JSON.parse(String(init?.body ?? '{}'));
       if (patchHandler) return patchHandler(parsed);
       return jsonResponse({ ...initialUser, ...parsed }, 200);
+    }
+    if (url === '/api/media' && method === 'POST') {
+      if (mediaHandler) return mediaHandler();
+      return jsonResponse(
+        {
+          id: 'a'.repeat(32),
+          url: `/media/${'a'.repeat(32)}.webp`,
+          content_type: 'image/webp',
+          size: 1234,
+          width: 400,
+          height: 400,
+        },
+        201,
+      );
     }
     return jsonResponse({}, 404);
   });
@@ -68,7 +86,7 @@ describe('ProfilePage', () => {
     resetAuthClientForTests();
   });
 
-  it('shows default plant avatar, hides member-since when created_at is null, and omits upload controls', async () => {
+  it('shows default plant avatar, hides member-since when created_at is null, and exposes upload controls', async () => {
     renderProfile({
       id: 1,
       email: 'legacy@example.com',
@@ -76,6 +94,7 @@ describe('ProfilePage', () => {
       display_name: null,
       about: null,
       avatar: null,
+      avatar_url: null,
       created_at: null,
     });
 
@@ -84,14 +103,84 @@ describe('ProfilePage', () => {
     });
 
     expect(screen.queryByText(/На Полке с/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Загрузить своё' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Сменить')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Загрузить своё' })).toBeInTheDocument();
+    expect(screen.getByText('Сменить')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Убрать фото' })).not.toBeInTheDocument();
     expect(screen.queryByText(/продавцы/)).not.toBeInTheDocument();
     expect(screen.getByText('Его видят на странице ваших товаров')).toBeInTheDocument();
 
     const plantBtn = screen.getByRole('button', { name: 'Картинка: фикус' });
     expect(plantBtn).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('about-counter')).toHaveTextContent('0 из 300');
+  });
+
+  it('uploads custom photo, clears it on preset select or remove button, and handles upload errors', async () => {
+    const user = userEvent.setup();
+    let failUpload = false;
+    const { fetchMock } = renderProfile(
+      {
+        id: 4,
+        email: 'photo@example.com',
+        role: 'customer',
+        display_name: 'Анна',
+        about: null,
+        avatar: 'plant',
+        avatar_url: null,
+        created_at: '2027-01-02T10:00:00Z',
+      },
+      undefined,
+      () =>
+        failUpload
+          ? jsonResponse({ detail: { code: 'MEDIA_UNSUPPORTED_TYPE' } }, 415)
+          : jsonResponse(
+              {
+                id: 'b'.repeat(32),
+                url: `/media/${'b'.repeat(32)}.webp`,
+                content_type: 'image/webp',
+                size: 512,
+                width: 300,
+                height: 300,
+              },
+              201,
+            ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Загрузить своё' })).toBeInTheDocument();
+    });
+
+    const fileInput = screen.getByTestId('profile-avatar-file-input');
+    const goodFile = new File([new Uint8Array([1, 2, 3])], 'avatar.png', {
+      type: 'image/png',
+    });
+    await user.upload(fileInput, goodFile);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Убрать фото' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => {
+      expect(screen.getByText('Профиль сохранён')).toBeInTheDocument();
+    });
+    const patchCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url) === '/api/users/me' && init?.method === 'PATCH',
+    );
+    expect(JSON.parse(String(patchCall?.[1]?.body))).toMatchObject({
+      avatar: 'plant',
+      avatar_url: `/media/${'b'.repeat(32)}.webp`,
+    });
+
+    // Выбор рисунка убирает фото
+    await user.click(screen.getByRole('button', { name: 'Картинка: фотоаппарат' }));
+    expect(screen.queryByRole('button', { name: 'Убрать фото' })).not.toBeInTheDocument();
+
+    // Ошибка загрузки показывается пользователю
+    failUpload = true;
+    fireEvent.change(fileInput, { target: { files: [goodFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('JPEG, PNG или WebP');
+    });
   });
 
   it('updates live preview, counter, renders plain text safely, and saves profile', async () => {
@@ -103,6 +192,7 @@ describe('ProfilePage', () => {
       display_name: 'Анна',
       about: 'Привет',
       avatar: 'plant',
+      avatar_url: null,
       created_at: '2027-01-02T10:00:00Z',
     });
 
@@ -144,6 +234,7 @@ describe('ProfilePage', () => {
       display_name: 'Ольга',
       about: '<b>Тест</b> без HTML!',
       avatar: 'camera',
+      avatar_url: null,
     });
   });
 
@@ -157,6 +248,7 @@ describe('ProfilePage', () => {
         display_name: 'Анна',
         about: 'Старый текст',
         avatar: 'plant',
+        avatar_url: null,
         created_at: '2027-01-02T10:00:00Z',
       },
       () => jsonResponse({ detail: { code: 'SERVER_ERROR' } }, 500),

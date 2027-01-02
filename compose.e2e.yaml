@@ -108,6 +108,19 @@ services:
     volumes: !override
       - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
 
+  seaweedfs:
+    healthcheck:
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  media:
+    ports: !override
+      - "127.0.0.1:28006:8005"
+    volumes: !override
+      - ${USERS_E2E_JWT_PUBLIC_KEY_PATH:?Set USERS_E2E_JWT_PUBLIC_KEY_PATH}:/app/jwt_public.pem:ro
+    healthcheck: *e2e-fast-api-hc
+
   orders:
     ports: !override
       - "127.0.0.1:28005:8000"

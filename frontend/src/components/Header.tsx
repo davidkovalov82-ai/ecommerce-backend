@@ -20,7 +20,7 @@ export function Header({
   onCloseMenu,
   getActiveTrigger,
 }: HeaderProps) {
-  const { user, previewAvatar, isAuthenticated } = useAuth();
+  const { user, previewAvatar, previewAvatarUrl, isAuthenticated } = useAuth();
   const { totalCount, bumpClass } = useCart();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -141,6 +141,9 @@ export function Header({
               {isAuthenticated ? (
                 <AvatarCircle
                   avatar={previewAvatar ?? user?.avatar}
+                  avatarUrl={
+                    previewAvatarUrl !== undefined ? previewAvatarUrl : user?.avatar_url
+                  }
                   size="header"
                 />
               ) : (

@@ -3142,3 +3142,583 @@ select:focus-visible {
 .pw-w-87 { width: 87%; }
 .pw-w-93 { width: 93%; }
 .pw-w-100 { width: 100%; }
+
+/* === Profile custom photo & "Сменить" bar === */
+.polka-ava-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.polka-ava-trigger {
+  position: relative;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 50%;
+  overflow: hidden;
+  cursor: pointer;
+  flex: none;
+  display: block;
+}
+
+.polka-ava-trigger:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.polka-ava-trigger:focus-visible {
+  outline: 3px solid #10241A;
+  outline-offset: 2px;
+}
+
+.polka-ava-change-bar {
+  position: absolute;
+  inset: auto 0 0 0;
+  background: #10241A;
+  color: #FFFFFF;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  padding: 4px 0 8px;
+  transform: translateY(100%);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.polka-ava-trigger:hover .polka-ava-change-bar,
+.polka-ava-trigger:focus-visible .polka-ava-change-bar {
+  transform: none;
+}
+
+/* === Seller cabinet (/seller/products, /seller/products/new, /seller/shipments) === */
+.polka-seller-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 8px 0 24px;
+}
+
+.polka-seller-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 24px;
+}
+
+.polka-seller-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.polka-seller-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.polka-seller-chip {
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: #E3EAE6;
+  color: #10241A;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.16s, transform 0.1s;
+}
+
+.polka-seller-chip:hover {
+  filter: brightness(0.95);
+}
+
+.polka-seller-chip:active {
+  transform: scale(0.97);
+}
+
+.polka-seller-chip-active {
+  background: #10241A;
+  color: #FFFFFF;
+}
+
+.polka-seller-table-wrap {
+  margin-top: 20px;
+  overflow-x: auto;
+}
+
+.polka-seller-table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.polka-seller-table thead th {
+  padding: 0 12px 12px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  color: #55655D;
+  border-bottom: 1px solid #CDD8D2;
+}
+
+.polka-col-product { width: 40%; }
+.polka-col-price { width: 12%; }
+.polka-col-stock { width: 11%; }
+.polka-col-status { width: 14%; }
+.polka-col-actions { width: 23%; }
+
+.polka-seller-table tbody th,
+.polka-seller-table tbody td {
+  padding: 14px 12px;
+  border-bottom: 1px solid #E3EAE6;
+  font-size: 16px;
+  vertical-align: middle;
+}
+
+.polka-seller-table tbody tr:last-child th,
+.polka-seller-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.polka-seller-table tbody tr:hover {
+  background: #F7F9F8;
+}
+
+.polka-seller-prod-cell {
+  text-align: left;
+  font-weight: 600;
+}
+
+.polka-seller-prod-info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.polka-seller-thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  background: #F1F4F2;
+  border-radius: 12px;
+  padding: 7px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.polka-seller-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.polka-seller-prod-title {
+  font-weight: 600;
+  color: #10241A;
+  overflow-wrap: anywhere;
+}
+
+.polka-seller-price-cell {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.polka-seller-stock-ok {
+  color: #10241A;
+}
+
+.polka-seller-stock-low {
+  color: #A8321A;
+  font-weight: 600;
+}
+
+.polka-seller-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Seller product form */
+.polka-seller-form-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 32px 48px;
+}
+
+.polka-seller-form {
+  flex: 999 1 460px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.polka-seller-textarea {
+  height: 130px;
+  padding: 14px 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.polka-seller-row-3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.polka-seller-col-cat {
+  flex: 2 1 200px;
+  min-width: 0;
+}
+
+.polka-seller-col-num {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.polka-seller-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.polka-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  padding: 0 16px;
+  border: 1px solid #CDD8D2;
+  border-radius: 14px;
+  background: #FFFFFF;
+  color: #10241A;
+  font-size: 16px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.polka-switch-row:hover {
+  background: #F1F4F2;
+}
+
+.polka-switch-track {
+  flex: none;
+  width: 52px;
+  height: 30px;
+  border-radius: 15px;
+  background: #8A9A91;
+  position: relative;
+  transition: background 0.2s;
+}
+
+.polka-switch-track-on {
+  background: #0B7A43;
+}
+
+.polka-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  transition: transform 0.2s;
+}
+
+.polka-switch-track-on .polka-switch-thumb {
+  transform: translateX(22px);
+}
+
+.polka-seller-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.polka-seller-preview-card {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 360px;
+  background: #F1F4F2;
+  border-radius: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.polka-seller-preview-title {
+  margin: 0 0 16px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.polka-seller-preview-inner {
+  background: #FFFFFF;
+  border-radius: 18px;
+  padding: 16px;
+  transition: opacity 0.2s;
+}
+
+.polka-seller-preview-hidden {
+  opacity: 0.45;
+}
+
+.polka-seller-preview-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #F1F4F2;
+  border-radius: 14px;
+  padding: 18px;
+  aspect-ratio: 1;
+  overflow: hidden;
+}
+
+.polka-seller-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.polka-seller-preview-price {
+  margin-top: 12px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+.polka-seller-preview-name {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.polka-seller-preview-stock {
+  margin-top: 4px;
+  font-size: 14px;
+  color: #55655D;
+}
+
+/* Seller shipments */
+.polka-seller-shipment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.polka-seller-shipment-card {
+  border: 1px solid #CDD8D2;
+  border-radius: 24px;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 28px;
+}
+
+.polka-seller-shipment-thumb {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  background: #F1F4F2;
+  border-radius: 16px;
+  padding: 10px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.polka-seller-shipment-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.polka-seller-shipment-main {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.polka-seller-shipment-title {
+  margin: 10px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.polka-seller-shipment-meta {
+  margin: 0;
+  font-size: 15px;
+  color: #43544B;
+}
+
+.polka-seller-shipment-buyer {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.polka-seller-shipment-buyer-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.polka-seller-shipment-who {
+  font-size: 15px;
+  font-weight: 600;
+  color: #10241A;
+  overflow-wrap: anywhere;
+}
+
+.polka-seller-shipment-addr {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #43544B;
+  overflow-wrap: anywhere;
+}
+
+.polka-seller-shipment-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.polka-seller-shipment-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.polka-seller-shipment-detail-card {
+  border: 1px solid #CDD8D2;
+  border-radius: 24px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.polka-seller-shipment-items {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.polka-seller-shipment-item-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.polka-seller-shipment-item-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.polka-seller-shipment-total-row {
+  padding-top: 14px;
+  border-top: 1px solid #DCE3DF;
+  display: flex;
+  justify-content: space-between;
+  font-size: 18px;
+}
+
+.polka-seller-shipment-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid #E3EAE6;
+}
+
+@media (max-width: 760px) {
+  .polka-seller-shipment-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .polka-seller-shipment-card {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 18px;
+    gap: 14px;
+  }
+  .polka-seller-shipment-main,
+  .polka-seller-shipment-buyer {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .polka-seller-shipment-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .polka-seller-preview-card {
+    max-width: none;
+  }
+  .polka-seller-table-wrap {
+    overflow-x: visible;
+  }
+  .polka-seller-table,
+  .polka-seller-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .polka-seller-table thead {
+    display: none;
+  }
+  .polka-seller-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    border: 1px solid #CDD8D2;
+    border-radius: 20px;
+    padding: 14px;
+    margin-bottom: 12px;
+    background: #FFFFFF;
+  }
+  .polka-seller-table tbody tr:hover {
+    background: #FFFFFF;
+  }
+  .polka-seller-table tbody th,
+  .polka-seller-table tbody td {
+    border-bottom: 0;
+    padding: 0;
+  }
+  .polka-seller-table tbody th.polka-seller-prod-cell {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .polka-seller-table tbody td:last-child {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .polka-seller-row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+}

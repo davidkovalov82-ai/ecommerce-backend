@@ -158,3 +158,72 @@ export function confirmShipmentDelivery(
     },
   );
 }
+
+export interface SellerShipmentItem {
+  id: number;
+  product_id: number;
+  product_title: string;
+  quantity: number;
+  unit_price_minor: number;
+  subtotal_minor: number;
+}
+
+export interface SellerShipmentSummary {
+  id: number;
+  order_id: number;
+  seller_id: number;
+  buyer_id: number;
+  status: ShipmentStatus;
+  created_at: string;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  items_count: number;
+  items: SellerShipmentItem[];
+}
+
+export interface SellerShipmentDetail {
+  id: number;
+  order_id: number;
+  seller_id: number;
+  buyer_id: number;
+  status: ShipmentStatus;
+  created_at: string;
+  shipped_at: string | null;
+  delivered_at: string | null;
+  shipping_address: ShippingAddress | null;
+  items: SellerShipmentItem[];
+}
+
+export interface SellerShipmentListResponse {
+  items: SellerShipmentSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function fetchSellerShipments(params: {
+  limit?: number;
+  offset?: number;
+} = {}): Promise<SellerShipmentListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  return apiFetch<SellerShipmentListResponse>(
+    `/api/seller/shipments${query ? `?${query}` : ''}`,
+    { auth: true },
+  );
+}
+
+export function fetchSellerShipment(shipmentId: number): Promise<SellerShipmentDetail> {
+  return apiFetch<SellerShipmentDetail>(`/api/seller/shipments/${shipmentId}`, {
+    auth: true,
+  });
+}
+
+export function shipSellerShipment(shipmentId: number): Promise<SellerShipmentDetail> {
+  return apiFetch<SellerShipmentDetail>(`/api/seller/shipments/${shipmentId}/ship`, {
+    method: 'POST',
+    auth: true,
+  });
+}

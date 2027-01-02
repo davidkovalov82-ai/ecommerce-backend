@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { uploadMedia, validateImageFile } from '../api/media';
 import { changePassword, updateProfile, type UserProfile } from '../api/users';
 import { useAuth } from '../auth/AuthContext';
 import { AvatarCircle } from '../components/AvatarCircle';
@@ -53,6 +54,7 @@ function ProfileContent({ user }: { user: UserProfile }) {
   const {
     applyUserUpdate,
     setPreviewAvatar,
+    setPreviewAvatarUrl,
     logout,
     logoutAll,
     clearSession,
@@ -65,8 +67,15 @@ function ProfileContent({ user }: { user: UserProfile }) {
   const [selectedAvatar, setSelectedAvatar] = useState<AvatarPreset>(
     user.avatar ?? DEFAULT_AVATAR,
   );
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatar_url ?? null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const blobUrlRef = useRef<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -78,19 +87,94 @@ function ProfileContent({ user }: { user: UserProfile }) {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState('');
 
-  useEffect(() => () => setPreviewAvatar(null), [setPreviewAvatar]);
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
+      setPreviewAvatar(null);
+      setPreviewAvatarUrl(undefined);
+    };
+  }, [setPreviewAvatar, setPreviewAvatarUrl]);
 
+  const activeAvatarUrl = localPreviewUrl ?? avatarUrl;
   const activeAvatarMeta = getAvatarMeta(selectedAvatar);
   const memberSince = formatMemberSinceFromIso(user.created_at);
 
+  const revokeBlobUrl = () => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+    setLocalPreviewUrl(null);
+  };
+
   const handleSelectAvatar = (preset: AvatarPreset) => {
+    revokeBlobUrl();
     setSelectedAvatar(preset);
+    setAvatarUrl(null);
+    setAvatarError('');
     setPreviewAvatar(preset);
+    setPreviewAvatarUrl(null);
     setProfileError('');
+  };
+
+  const handleRemovePhoto = () => {
+    revokeBlobUrl();
+    setAvatarUrl(null);
+    setAvatarError('');
+    setPreviewAvatar(selectedAvatar);
+    setPreviewAvatarUrl(null);
+  };
+
+  const handleTriggerFilePicker = () => {
+    if (avatarUploading) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const validationError = validateImageFile(file);
+    if (validationError) {
+      setAvatarError(validationError);
+      return;
+    }
+
+    setAvatarError('');
+    setProfileError('');
+    const prevUrl = avatarUrl;
+    const objectUrl =
+      typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
+    if (objectUrl) {
+      revokeBlobUrl();
+      blobUrlRef.current = objectUrl;
+      setLocalPreviewUrl(objectUrl);
+      setPreviewAvatarUrl(objectUrl);
+    }
+
+    setAvatarUploading(true);
+    try {
+      const uploaded = await uploadMedia(file);
+      revokeBlobUrl();
+      setAvatarUrl(uploaded.url);
+      setPreviewAvatarUrl(uploaded.url);
+    } catch (err) {
+      revokeBlobUrl();
+      setAvatarUrl(prevUrl);
+      setPreviewAvatarUrl(prevUrl);
+      setAvatarError(getErrorText(err));
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
   const handleSaveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (avatarUploading || profileSaving) return;
     setProfileError('');
     const cleanedName = displayName.trim();
     if (cleanedName.length > NAME_MAX) {
@@ -108,10 +192,13 @@ function ProfileContent({ user }: { user: UserProfile }) {
         display_name: cleanedName || null,
         about: normalizedAbout.trim() || null,
         avatar: selectedAvatar,
+        avatar_url: avatarUrl,
       });
+      revokeBlobUrl();
       setDisplayName(updated.display_name ?? '');
       setAbout(updated.about ?? '');
       setSelectedAvatar(updated.avatar ?? DEFAULT_AVATAR);
+      setAvatarUrl(updated.avatar_url ?? null);
       applyUserUpdate(updated);
       showToast('Профиль сохранён', undefined, { durationMs: 2400 });
     } catch (err) {
@@ -169,7 +256,20 @@ function ProfileContent({ user }: { user: UserProfile }) {
   return (
     <>
       <section className={`polka-profile-card polka-tone-${activeAvatarMeta.tone}`}>
-        <AvatarCircle avatar={selectedAvatar} size="profile" />
+        <button
+          type="button"
+          className="polka-ava-trigger"
+          aria-label="Сменить фото профиля"
+          disabled={avatarUploading}
+          onClick={handleTriggerFilePicker}
+        >
+          <AvatarCircle
+            avatar={selectedAvatar}
+            avatarUrl={activeAvatarUrl}
+            size="profile"
+          />
+          <em className="polka-ava-change-bar">Сменить</em>
+        </button>
         <div className="polka-profile-card-copy">
           <h1 className="polka-profile-card-name">
             {user.display_name?.trim() || 'Без имени'}
@@ -188,7 +288,7 @@ function ProfileContent({ user }: { user: UserProfile }) {
         >
           <h2 className="polka-profile-h2">О вас</h2>
           <span id="profile-avatar-label" className="polka-profile-label">
-            Рисунок
+            Фото
           </span>
           <div
             className="polka-avatar-picks"
@@ -196,7 +296,7 @@ function ProfileContent({ user }: { user: UserProfile }) {
             aria-labelledby="profile-avatar-label"
           >
             {AVATAR_PRESETS.map((preset) => {
-              const selected = selectedAvatar === preset.id;
+              const selected = !activeAvatarUrl && selectedAvatar === preset.id;
               return (
                 <button
                   key={preset.id}
@@ -210,7 +310,40 @@ function ProfileContent({ user }: { user: UserProfile }) {
                 </button>
               );
             })}
+            <Button
+              type="button"
+              variant="soft"
+              size="md"
+              disabled={avatarUploading}
+              onClick={handleTriggerFilePicker}
+            >
+              {avatarUploading ? 'Загружаем…' : 'Загрузить своё'}
+            </Button>
+            {activeAvatarUrl ? (
+              <Button
+                type="button"
+                variant="danger"
+                size="md"
+                disabled={avatarUploading}
+                onClick={handleRemovePhoto}
+              >
+                Убрать фото
+              </Button>
+            ) : null}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              hidden
+              data-testid="profile-avatar-file-input"
+              onChange={(e) => void handleFileChange(e)}
+            />
           </div>
+          {avatarError ? (
+            <div role="alert" className="polka-profile-error">
+              {avatarError}
+            </div>
+          ) : null}
           {profileError ? (
             <div role="alert" className="polka-profile-error">
               {profileError}
@@ -244,7 +377,7 @@ function ProfileContent({ user }: { user: UserProfile }) {
             </p>
           </div>
           <div>
-            <Button type="submit" size="md" disabled={profileSaving}>
+            <Button type="submit" size="md" disabled={profileSaving || avatarUploading}>
               {profileSaving ? 'Сохраняем…' : 'Сохранить'}
             </Button>
           </div>
@@ -253,7 +386,11 @@ function ProfileContent({ user }: { user: UserProfile }) {
         <div>
           <h2 className="polka-profile-h2">Так вас видят другие</h2>
           <div className="polka-seller-box" data-testid="profile-preview">
-            <AvatarCircle avatar={selectedAvatar} size="seller" />
+            <AvatarCircle
+              avatar={selectedAvatar}
+              avatarUrl={activeAvatarUrl}
+              size="seller"
+            />
             <div className="polka-seller-copy">
               <b className="polka-seller-name">
                 {displayName.trim() || 'Продавец'}

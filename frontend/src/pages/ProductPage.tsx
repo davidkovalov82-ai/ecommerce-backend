@@ -194,7 +194,11 @@ export function ProductPage() {
             <section className="polka-product-seller" aria-label="Продавец">
               <h2 className="polka-product-desc-heading">Продавец</h2>
               <div className="polka-seller-box">
-                <AvatarCircle avatar={seller.avatar} size="seller" />
+                <AvatarCircle
+                  avatar={seller.avatar}
+                  avatarUrl={seller.avatar_url}
+                  size="seller"
+                />
                 <div className="polka-seller-copy">
                   <b className="polka-seller-name">
                     {seller.display_name?.trim() || 'Продавец'}
