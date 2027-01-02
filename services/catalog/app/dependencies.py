@@ -12,8 +12,10 @@ from app.config import settings
 from app.db import SessionLocal
 from app.repository import (
     CategoryRepository,
+    FavoriteRepository,
     ProductRepository,
     ReservationRepository,
+    ReviewRepository,
     SellerStatusRepository,
 )
 from app.service import CatalogService
@@ -68,6 +70,16 @@ def get_reservation_repository(session: DbSession) -> ReservationRepository:
     return ReservationRepository(session)
 
 
+def get_favorite_repository(session: DbSession) -> FavoriteRepository:
+    """Връща FavoriteRepository."""
+    return FavoriteRepository(session)
+
+
+def get_review_repository(session: DbSession) -> ReviewRepository:
+    """Връща ReviewRepository."""
+    return ReviewRepository(session)
+
+
 def get_catalog_service(
     session: DbSession,
     product_repo: Annotated[ProductRepository, Depends(get_product_repository)],
@@ -78,6 +90,8 @@ def get_catalog_service(
     reservation_repo: Annotated[
         ReservationRepository, Depends(get_reservation_repository)
     ],
+    favorite_repo: Annotated[FavoriteRepository, Depends(get_favorite_repository)],
+    review_repo: Annotated[ReviewRepository, Depends(get_review_repository)],
 ) -> CatalogService:
     """Фабрика за CatalogService."""
     return CatalogService(
@@ -86,6 +100,8 @@ def get_catalog_service(
         category_repository=category_repo,
         seller_status_repository=seller_status_repo,
         reservation_repository=reservation_repo,
+        favorite_repository=favorite_repo,
+        review_repository=review_repo,
     )
 
 

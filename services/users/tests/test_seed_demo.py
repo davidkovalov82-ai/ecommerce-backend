@@ -151,6 +151,8 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
             next_user_id += 1
 
     patch_calls: list[tuple[int, dict[str, Any]]] = []
+    favorites: dict[str, set[int]] = {}
+    reviews: dict[tuple[str, int], dict[str, Any]] = {}
 
     def fake_http(
         method: str,
@@ -253,6 +255,47 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
                     return 200, prod
             return 404, {"code": "PRODUCT_NOT_FOUND"}
 
+        if method == "GET" and path == "/api/users/me/favorites/ids":
+            assert token is not None
+            email = token.split("tok:", 1)[1]
+            ids = sorted(favorites.get(email, set()))
+            return 200, {"product_ids": ids, "total": len(ids)}
+
+        if method == "PUT" and path.startswith("/api/users/me/favorites/"):
+            assert token is not None
+            email = token.split("tok:", 1)[1]
+            prod_id = int(path.rsplit("/", 1)[1])
+            favorites.setdefault(email, set()).add(prod_id)
+            return 200, {
+                "product_id": prod_id,
+                "is_favorite": True,
+                "favorites_count": 1,
+            }
+
+        if (
+            method == "GET"
+            and path.startswith("/api/products/")
+            and path.endswith("/reviews/me")
+        ):
+            assert token is not None
+            email = token.split("tok:", 1)[1]
+            prod_id = int(path.split("/")[3])
+            return 200, {"review": reviews.get((email, prod_id))}
+
+        if (
+            method == "POST"
+            and path.startswith("/api/products/")
+            and path.endswith("/reviews")
+        ):
+            assert token is not None and payload is not None
+            email = token.split("tok:", 1)[1]
+            prod_id = int(path.split("/")[3])
+            if (email, prod_id) in reviews:
+                return 409, {"detail": {"code": "REVIEW_ALREADY_EXISTS"}}
+            rec = {"id": len(reviews) + 1, "product_id": prod_id, **payload}
+            reviews[(email, prod_id)] = rec
+            return 201, rec
+
         raise AssertionError(f"Unexpected call: {method} {path}")
 
     env = {
@@ -267,6 +310,15 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert first["users_created"] == 4
     assert first["categories_created"] == 6
     assert first["products_created"] == 24
+    assert first["favorites_created"] == len(seed_demo.DEMO_FAVORITES)
+    assert first["reviews_created"] == len(seed_demo.DEMO_REVIEWS)
+    assert users["buyer1@demo.example.com"]["avatar"] == "camera"
+    assert users["buyer2@demo.example.com"]["avatar"] == "mug"
+    assert len(favorites["buyer1@demo.example.com"]) == 3
+    assert len(favorites["buyer2@demo.example.com"]) == 3
+    # Част от демо-товарите нямат отзиви
+    reviewed_pids = {pid for (_, pid) in reviews}
+    assert 0 < len(reviewed_pids) < len(seed_demo.DEMO_PRODUCTS)
     assert users["seller1@demo.example.com"]["avatar"] == "plant"
     assert users["seller1@demo.example.com"]["about"]
     assert users["seller2@demo.example.com"]["avatar"] == "camera"
@@ -316,12 +368,25 @@ def test_seed_is_idempotent_and_preserves_foreign_data(tmp_path: Path) -> None:
     assert second["categories_created"] == 0
     assert second["products_created"] == 0
     assert second["products_updated"] == 0
+    assert second["favorites_created"] == 0
+    assert second["reviews_created"] == 0
     assert patch_calls == []
     assert profile_patch_calls == []
     assert len(categories) == 7  # 1 foreign + 6 demo
     assert len(products) == 25  # 1 foreign + 24 demo
     assert len(users) == 5
     assert products[0]["price_minor"] == 1234
+
+    # Пользовательские правки отзыва не затираются повторным seed-demo
+    first_rev_key = next(iter(reviews))
+    reviews[first_rev_key]["rating"] = 2
+    reviews[first_rev_key]["comment"] = "Отредактированный вручную отзыв"
+    edited_check = seed_demo.run_seed(
+        env=env, http_fn=fake_http, admin_bootstrap_fn=fake_bootstrap
+    )
+    assert edited_check["reviews_created"] == 0
+    assert reviews[first_rev_key]["rating"] == 2
+    assert reviews[first_rev_key]["comment"] == "Отредактированный вручную отзыв"
 
     # Пользовательские правки профиля продавца не затираются повторным seed-demo
     users["seller1@demo.example.com"]["display_name"] = "Моё имя продавца"

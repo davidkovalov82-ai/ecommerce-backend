@@ -12,6 +12,7 @@ import { Button, ButtonLink } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 import { formatPrice, formatRuDate } from '../utils/format';
 import {
@@ -24,6 +25,7 @@ import {
 const PAGE_SIZE = 10;
 
 export function OrdersPage() {
+  usePageTitle('Заказы');
   const { isAuthenticated, isInitializing } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();

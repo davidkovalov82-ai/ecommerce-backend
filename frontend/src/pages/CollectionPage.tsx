@@ -7,6 +7,7 @@ import { ProductCard } from '../components/ProductCard';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCollectionBySlug, SHELF_COLLECTIONS } from '../config/shelves';
 import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 import { formatPrice, formatStock } from '../utils/format';
 import { NotFoundPage } from './NotFoundPage';
@@ -14,6 +15,7 @@ import { NotFoundPage } from './NotFoundPage';
 export function CollectionPage() {
   const { slug } = useParams<{ slug: string }>();
   const config = getCollectionBySlug(slug);
+  usePageTitle(config?.title ?? 'Подборка');
   const { quantities, isBusy, toggleInCart } = useCart();
 
   // Ищем товары полок по названию через q, а не в первых 100 товарах.

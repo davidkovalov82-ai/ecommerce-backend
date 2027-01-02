@@ -19,6 +19,18 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
+SELLER_VISIBLE_ORDER_STATUSES: tuple[str, ...] = (
+    "paid",
+    "delivered",
+    "refund_pending",
+    "refunded",
+)
+SELLER_CANCELLED_ORDER_STATUSES: tuple[str, ...] = (
+    "refund_pending",
+    "refunded",
+)
+SELLER_ACTIVE_ORDER_STATUSES: tuple[str, ...] = ("paid", "delivered")
+
 
 class Order(Base):
     """SQLAlchemy ORM модел за поръчки."""
@@ -306,9 +318,21 @@ class Shipment(Base):
         return len(self.items)
 
     @property
-    def shipping_address(self) -> dict[str, Any] | None:
-        """Връща адреса за доставка от поръчката."""
+    def order_status(self) -> str:
+        """Връща статуса на свързаната поръчка."""
         if self.order:
+            return self.order.status
+        return "pending_payment"
+
+    @property
+    def order_cancelled(self) -> bool:
+        """Връща True, ако платената поръчка е отменена или възстановена."""
+        return bool(self.order and self.order.status in SELLER_CANCELLED_ORDER_STATUSES)
+
+    @property
+    def shipping_address(self) -> dict[str, Any] | None:
+        """Връща адреса за доставка само за активни платени/доставени поръчки."""
+        if self.order and self.order.status in SELLER_ACTIVE_ORDER_STATUSES:
             return self.order.shipping_address
         return None
 

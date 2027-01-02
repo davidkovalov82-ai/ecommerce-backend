@@ -6,6 +6,7 @@ import { Button, ButtonLink } from '../components/Button';
 import { Input } from '../components/Input';
 import { getErrorText } from '../utils/errors';
 import { isValidEmail } from '../utils/format';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 const FORGOT_ASIDE_ITEMS = [
   { svgPath: '/images/shelf/suitcase.svg', sizeClass: 'lg' as const },
@@ -14,6 +15,7 @@ const FORGOT_ASIDE_ITEMS = [
 ];
 
 export function ForgotPasswordPage() {
+  usePageTitle('Восстановление пароля');
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
   const [formError, setFormError] = useState('');

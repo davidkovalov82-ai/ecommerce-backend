@@ -1,4 +1,7 @@
+import { usePageTitle } from '../hooks/usePageTitle';
+
 export function HelpPage() {
+  usePageTitle('Помощь');
   return (
     <>
       <h1 className="polka-h1">Помощь</h1>

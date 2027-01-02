@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Input, PasswordInput } from '../components/Input';
 import { getErrorText } from '../utils/errors';
 import { isValidEmail, sanitizeReturnTo } from '../utils/format';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 const LOGIN_ASIDE_ITEMS = [
   { svgPath: '/images/shelf/lamp.svg', sizeClass: 'md' as const },
@@ -14,6 +15,7 @@ const LOGIN_ASIDE_ITEMS = [
 ];
 
 export function LoginPage() {
+  usePageTitle('Вход');
   const { login } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();

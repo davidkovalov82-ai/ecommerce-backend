@@ -512,8 +512,41 @@ def verify_rate_limit_and_xff_spoof() -> None:
         assert client.get(f"{GATEWAY_PROD_URL}/products").status_code == 200
         assert client.get(f"{GATEWAY_PROD_URL}/api/products").status_code == 200
 
+        # Отдельный лимит на отправку отзывов (review_write_limit: 10r/m burst=5, Retry-After: 6)
+        # не блокирует GET /products/{id}/reviews и разделяет счётчик между /products и /api/products
+        for i in range(6):
+            r_path = (
+                "/products/1/reviews" if i % 2 == 0 else "/api/products/1/reviews"
+            )
+            r_rev = client.post(
+                f"{GATEWAY_PROD_URL}{r_path}",
+                json={"rating": 5, "comment": "rate limit check"},
+                headers={"X-Forwarded-For": f"10.30.0.{i + 1}"},
+            )
+            assert r_rev.status_code == 401, (
+                f"Expected 401 for review burst {i + 1}/6 on {r_path}, got {r_rev.status_code}: {r_rev.text}"
+            )
+        r_rev_blocked = client.post(
+            f"{GATEWAY_PROD_URL}/api/products/1/reviews",
+            json={"rating": 5, "comment": "rate limit check"},
+            headers={"X-Forwarded-For": "10.30.0.7"},
+        )
+        assert r_rev_blocked.status_code == 429, (
+            f"Expected 429 on 7th review POST via /api, got {r_rev_blocked.status_code}: {r_rev_blocked.text}"
+        )
+        assert r_rev_blocked.json()["detail"]["code"] == "RATE_LIMIT_EXCEEDED"
+        assert r_rev_blocked.headers.get("Retry-After") == "6", (
+            f"Expected Retry-After: 6 on review write limit, got {r_rev_blocked.headers.get('Retry-After')!r}"
+        )
+        assert_security_headers(r_rev_blocked, "rate-limit-429-review-write")
+        # GET /reviews не попадает в review_write_limit (проходит до catalog и возвращает 404 или 200)
+        r_rev_get = client.get(f"{GATEWAY_PROD_URL}/api/products/1/reviews")
+        assert r_rev_get.status_code in (200, 404), (
+            f"Expected GET reviews to bypass review_write_limit, got {r_rev_get.status_code}"
+        )
+
     print(
-        "   OK: Shared auth_limit (10r/m burst=5, Retry-After: 6) and auth_refresh_limit (30r/m burst=10, Retry-After: 2) verified across old and /api routes despite spoofed XFF."
+        "   OK: Shared auth_limit, auth_refresh_limit, and review_write_limit verified across old and /api routes despite spoofed XFF."
     )
 
 

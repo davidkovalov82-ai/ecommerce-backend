@@ -20,6 +20,7 @@ from app.modules.orders.schemas import (
     OrderSummaryResponse,
     SellerShipmentDetailResponse,
     SellerShipmentListResponse,
+    SellerShipmentStatusFilter,
     SellerShipmentSummaryResponse,
     StripeCheckoutSessionResponse,
 )
@@ -267,12 +268,16 @@ def list_seller_shipments(
     order_service: OrderServiceDep,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    shipment_status: Annotated[
+        SellerShipmentStatusFilter | None, Query(alias="status")
+    ] = None,
 ) -> SellerShipmentListResponse:
     """HTTP обработчик за пагиниран списък със собствените пратки на продавача."""
     shipments, total = order_service.list_seller_shipments(
         seller_id=current_user.id,
         limit=limit,
         offset=offset,
+        status_filter=shipment_status,
     )
     return SellerShipmentListResponse(
         items=[SellerShipmentSummaryResponse.model_validate(sh) for sh in shipments],

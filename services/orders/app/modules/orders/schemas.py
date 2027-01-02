@@ -1,5 +1,6 @@
 import datetime
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -187,6 +188,9 @@ class SellerShipmentItemResponse(BaseModel):
     subtotal_minor: int
 
 
+SellerShipmentStatusFilter = Literal["unshipped", "shipped", "delivered", "cancelled"]
+
+
 class SellerShipmentSummaryResponse(BaseModel):
     """Обобщена схема за пратка в списъчния изглед на продавача."""
 
@@ -197,6 +201,8 @@ class SellerShipmentSummaryResponse(BaseModel):
     seller_id: int
     buyer_id: int
     status: str
+    order_status: str
+    order_cancelled: bool = False
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
     delivered_at: datetime.datetime | None = None
@@ -214,6 +220,8 @@ class SellerShipmentDetailResponse(BaseModel):
     seller_id: int
     buyer_id: int
     status: str
+    order_status: str
+    order_cancelled: bool = False
     created_at: datetime.datetime
     shipped_at: datetime.datetime | None = None
     delivered_at: datetime.datetime | None = None

@@ -5,6 +5,7 @@ import { AuthLayout } from '../components/AuthLayout';
 import { Button, ButtonLink } from '../components/Button';
 import { PasswordInput } from '../components/Input';
 import { getErrorText } from '../utils/errors';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 const RESET_ASIDE_ITEMS = [
   { svgPath: '/images/shelf/books.svg', sizeClass: 'md' as const },
@@ -13,6 +14,7 @@ const RESET_ASIDE_ITEMS = [
 ];
 
 export function ResetPasswordPage() {
+  usePageTitle('Новый пароль');
   const { clearSession } = useAuth();
   const [token] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);

@@ -4,6 +4,7 @@ import { fetchCategories, fetchProducts } from '../api/catalog';
 import { ProductCard } from '../components/ProductCard';
 import { ErrorBlock, ProductGridSkeleton } from '../components/StateBlocks';
 import { getCardRevealClass, useCardReveal } from '../hooks/useCardReveal';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 
 const MOBILE_CAT_TILES = [
@@ -14,6 +15,7 @@ const MOBILE_CAT_TILES = [
 ] as const;
 
 export function HomePage() {
+  usePageTitle();
   const newestQuery = useQuery({
     queryKey: ['products', 'home-newest'],
     queryFn: () => fetchProducts({ limit: 10, offset: 0, sort: 'newest' }),

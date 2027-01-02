@@ -21,6 +21,7 @@ import { ProductImage } from '../components/ProductImage';
 import { Select } from '../components/Select';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import {
   buildCheckoutFingerprint,
   CheckoutIdempotencyManager,
@@ -90,6 +91,7 @@ function validateAddress(address: ShippingAddress): AddressFieldErrors {
 }
 
 export function CartPage() {
+  usePageTitle('Корзина');
   const { isAuthenticated, isInitializing } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();

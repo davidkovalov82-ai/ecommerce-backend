@@ -8,11 +8,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Category, Product, StockReservation
+from app.models import Category, Product, ProductReview, StockReservation
 from app.repository import (
     CategoryRepository,
+    FavoriteRepository,
     ProductRepository,
     ReservationRepository,
+    ReviewRepository,
     SellerStatusRepository,
 )
 from app.schemas import (
@@ -75,6 +77,22 @@ class InvalidReservationItems(Exception):
     """Сигнализира невалиден състав за резервация (празен списък или дублиращи се позиции)."""
 
 
+class CannotReviewOwnProduct(Exception):
+    """Сигнализира, че продавачът не може да оценява собствен продукт."""
+
+
+class ReviewAlreadyExists(Exception):
+    """Сигнализира, че потребителят вече е оставил отзив за този продукт."""
+
+
+class ReviewNotFound(Exception):
+    """Сигнализира, че отзивът не съществува."""
+
+
+class ReviewForbidden(Exception):
+    """Сигнализира липса на права за редакция или изтриване на отзив."""
+
+
 def is_unique_category_name_violation(exc: IntegrityError) -> bool:
     """Проверява за нарушение на уникалния индекс uq_categories_name_lower."""
     orig = getattr(exc, "orig", None)
@@ -95,6 +113,8 @@ class CatalogService:
         category_repository: CategoryRepository | None = None,
         seller_status_repository: SellerStatusRepository | None = None,
         reservation_repository: ReservationRepository | None = None,
+        favorite_repository: FavoriteRepository | None = None,
+        review_repository: ReviewRepository | None = None,
     ) -> None:
         self._session = session
         self._product_repository = product_repository or ProductRepository(session)
@@ -105,6 +125,8 @@ class CatalogService:
         self._reservation_repository = reservation_repository or ReservationRepository(
             session
         )
+        self._favorite_repository = favorite_repository or FavoriteRepository(session)
+        self._review_repository = review_repository or ReviewRepository(session)
 
     # --- Категории ---
 
@@ -505,6 +527,198 @@ class CatalogService:
                 r.status = "released"
                 r.updated_at = now
 
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+
+    # --- Избрани продукти ---
+
+    def add_favorite(self, user_id: int, product_id: int) -> tuple[bool, int]:
+        """Идемпотентно добавя активен продукт в любими и обновява favorites_count."""
+        try:
+            product = self._product_repository.get_active_by_id_for_update(product_id)
+            if product is None:
+                raise ProductNotFound(f"Product with id {product_id} not found")
+            inserted = self._favorite_repository.add_idempotent(
+                user_id=user_id,
+                product_id=product_id,
+            )
+            if inserted:
+                product.favorites_count += 1
+            count = product.favorites_count
+            self._session.commit()
+            return True, count
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def remove_favorite(self, user_id: int, product_id: int) -> tuple[bool, int]:
+        """Идемпотентно премахва продукт от любими и обновява favorites_count."""
+        try:
+            product = self._product_repository.get_by_id_for_update(product_id)
+            removed = self._favorite_repository.remove_idempotent(
+                user_id=user_id,
+                product_id=product_id,
+            )
+            if removed and product is not None:
+                product.favorites_count = max(0, product.favorites_count - 1)
+            count = product.favorites_count if product is not None else 0
+            self._session.commit()
+            return False, count
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def list_favorite_ids(self, user_id: int) -> list[int]:
+        """Връща списък от ID на активните любими продукти на потребителя."""
+        return self._favorite_repository.list_active_product_ids(user_id=user_id)
+
+    def list_favorites(
+        self,
+        user_id: int,
+        limit: int,
+        offset: int,
+    ) -> tuple[Sequence[Product], int]:
+        """Връща страница с активни любими продукти и общия им брой."""
+        return self._favorite_repository.list_active_products(
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    # --- Отзиви за продукти ---
+
+    def list_product_reviews(
+        self,
+        product_id: int,
+        limit: int,
+        offset: int,
+    ) -> tuple[Product, Sequence[ProductReview], dict[str, int]]:
+        """Връща активен продукт, страница отзиви (най-новите първо) и разпределение по звезди."""
+        product = self._product_repository.get_active_by_id(product_id)
+        if product is None:
+            raise ProductNotFound(f"Product with id {product_id} not found")
+        reviews = self._review_repository.list_by_product(
+            product_id=product_id,
+            limit=limit,
+            offset=offset,
+        )
+        rating_counts = self._review_repository.get_rating_counts(product_id=product_id)
+        return product, reviews, rating_counts
+
+    def get_my_review(self, product_id: int, user_id: int) -> ProductReview | None:
+        """Връща текущия отзив на потребителя за активен продукт."""
+        product = self._product_repository.get_active_by_id(product_id)
+        if product is None:
+            raise ProductNotFound(f"Product with id {product_id} not found")
+        return self._review_repository.get_by_product_and_user(
+            product_id=product_id,
+            user_id=user_id,
+        )
+
+    def create_review(
+        self,
+        product_id: int,
+        user_id: int,
+        rating: int,
+        comment: str | None,
+    ) -> ProductReview:
+        """Създава отзив за активен продукт и атомарно обновява броячите му."""
+        try:
+            product = self._product_repository.get_active_by_id_for_update(product_id)
+            if product is None:
+                raise ProductNotFound(f"Product with id {product_id} not found")
+            if product.seller_id == user_id:
+                raise CannotReviewOwnProduct("Seller cannot review their own product")
+            existing = self._review_repository.get_by_product_and_user(
+                product_id=product_id,
+                user_id=user_id,
+            )
+            if existing is not None:
+                raise ReviewAlreadyExists(
+                    f"User {user_id} already reviewed product {product_id}"
+                )
+            now = datetime.datetime.now(datetime.UTC)
+            review = ProductReview(
+                product_id=product_id,
+                user_id=user_id,
+                rating=rating,
+                comment=comment,
+                created_at=now,
+                updated_at=now,
+            )
+            self._review_repository.create(review)
+            product.reviews_count += 1
+            product.rating_sum += rating
+            self._session.commit()
+            return review
+        except IntegrityError as exc:
+            self._session.rollback()
+            raise ReviewAlreadyExists(
+                f"User {user_id} already reviewed product {product_id}"
+            ) from exc
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def update_review(
+        self,
+        product_id: int,
+        review_id: int,
+        user_id: int,
+        rating: int,
+        comment: str | None,
+    ) -> ProductReview:
+        """Редактира собствен отзив и атомарно коригира rating_sum на продукта."""
+        try:
+            product = self._product_repository.get_active_by_id_for_update(product_id)
+            if product is None:
+                raise ProductNotFound(f"Product with id {product_id} not found")
+            review = self._review_repository.get_by_id_and_product(
+                review_id=review_id,
+                product_id=product_id,
+            )
+            if review is None:
+                raise ReviewNotFound(f"Review {review_id} not found")
+            if review.user_id != user_id:
+                raise ReviewForbidden("Only the author can edit this review")
+            delta = rating - review.rating
+            review.rating = rating
+            review.comment = comment
+            review.updated_at = datetime.datetime.now(datetime.UTC)
+            product.rating_sum = max(0, product.rating_sum + delta)
+            self._session.commit()
+            return review
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def delete_review(
+        self,
+        product_id: int,
+        review_id: int,
+        actor_user_id: int,
+        actor_role: str,
+    ) -> None:
+        """Изтрива отзив (автор или администратор) и атомарно обновява броячите на продукта."""
+        try:
+            product = self._product_repository.get_by_id_for_update(product_id)
+            if product is None:
+                raise ProductNotFound(f"Product with id {product_id} not found")
+            review = self._review_repository.get_by_id_and_product(
+                review_id=review_id,
+                product_id=product_id,
+            )
+            if review is None:
+                raise ReviewNotFound(f"Review {review_id} not found")
+            if review.user_id != actor_user_id and actor_role != "admin":
+                raise ReviewForbidden(
+                    "Only the author or an admin can delete this review"
+                )
+            product.reviews_count = max(0, product.reviews_count - 1)
+            product.rating_sum = max(0, product.rating_sum - review.rating)
+            self._review_repository.delete(review)
             self._session.commit()
         except Exception:
             self._session.rollback()

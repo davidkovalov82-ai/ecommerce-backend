@@ -77,13 +77,13 @@ services:
       retries: 15
 
   gateway:
+    build:
+      context: ./gateway
+      args:
+        NGINX_CONF: nginx.e2e.conf
     ports: !override
       - "127.0.0.1:28000:80"
       - "127.0.0.1:28300:3000"
-    volumes: !override
-      - ./gateway/nginx.e2e.conf:/etc/nginx/nginx.conf:ro
-      - ./gateway/conf:/etc/nginx/gateway:ro
-      - ./gateway/docker-entrypoint.d/25-cors-map.sh:/docker-entrypoint.d/25-cors-map.sh:ro
     healthcheck:
       interval: 2s
       timeout: 3s

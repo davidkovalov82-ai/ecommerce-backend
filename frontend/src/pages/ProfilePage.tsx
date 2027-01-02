@@ -9,6 +9,7 @@ import { PasswordInput } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import {
   AVATAR_PRESETS,
   DEFAULT_AVATAR,
@@ -22,6 +23,7 @@ const ABOUT_MAX = 300;
 const NAME_MAX = 80;
 
 export function ProfilePage() {
+  usePageTitle('Профиль');
   const { user, isAuthenticated, isInitializing, authCheckError, retryAuthCheck } = useAuth();
 
   if (isInitializing) {
@@ -429,6 +431,15 @@ function ProfileContent({ user }: { user: UserProfile }) {
             </span>
             <img src="/images/shelf/backpack.svg" alt="" className="polka-hop polka-profile-tile-img" />
           </Link>
+          {user.role === 'admin' ? (
+            <Link to="/admin" className="polka-tile polka-profile-tile polka-profile-tile-green">
+              <span className="polka-profile-tile-copy">
+                <span className="polka-h2-sub">Панель управления</span>
+                <span className="polka-profile-tile-sub">Пользователи, категории и возвраты</span>
+              </span>
+              <img src="/images/shelf/books.svg" alt="" className="polka-hop polka-profile-tile-img" />
+            </Link>
+          ) : null}
         </div>
 
         <form className="polka-profile-password-form" onSubmit={(e) => void handleChangePassword(e)}>

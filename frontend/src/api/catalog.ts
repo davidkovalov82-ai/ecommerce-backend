@@ -19,6 +19,9 @@ export interface Product {
   created_at: string;
   is_archived: boolean;
   archived_at: string | null;
+  favorites_count?: number;
+  reviews_count?: number;
+  rating_average?: number | null;
 }
 
 export interface ProductListResponse {
@@ -119,6 +122,142 @@ export function updateProduct(
 
 export function archiveProduct(productId: number): Promise<void> {
   return apiFetch<void>(`/api/products/${productId}`, {
+    method: 'DELETE',
+    auth: true,
+  });
+}
+
+// --- Избранное ---
+
+export interface FavoriteToggleResponse {
+  product_id: number;
+  is_favorite: boolean;
+  favorites_count: number;
+}
+
+export interface FavoriteIdsResponse {
+  product_ids: number[];
+  total: number;
+}
+
+export interface FavoriteListResponse {
+  items: Product[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export function fetchFavoriteIds(): Promise<FavoriteIdsResponse> {
+  return apiFetch<FavoriteIdsResponse>('/api/users/me/favorites/ids', {
+    auth: true,
+  });
+}
+
+export function fetchFavorites(
+  params: { limit?: number; offset?: number } = {},
+): Promise<FavoriteListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  return apiFetch<FavoriteListResponse>(
+    `/api/users/me/favorites${query ? `?${query}` : ''}`,
+    { auth: true },
+  );
+}
+
+export function addFavorite(productId: number): Promise<FavoriteToggleResponse> {
+  return apiFetch<FavoriteToggleResponse>(`/api/users/me/favorites/${productId}`, {
+    method: 'PUT',
+    auth: true,
+  });
+}
+
+export function removeFavorite(productId: number): Promise<FavoriteToggleResponse> {
+  return apiFetch<FavoriteToggleResponse>(`/api/users/me/favorites/${productId}`, {
+    method: 'DELETE',
+    auth: true,
+  });
+}
+
+// --- Отзывы ---
+
+export interface ReviewItem {
+  id: number;
+  product_id: number;
+  author_id: number;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductReviewListResponse {
+  items: ReviewItem[];
+  limit: number;
+  offset: number;
+  total: number;
+  rating_average: number | null;
+  rating_counts: Record<string, number>;
+}
+
+export interface MyReviewResponse {
+  review: ReviewItem | null;
+}
+
+export interface ReviewPayload {
+  rating: number;
+  comment: string | null;
+}
+
+export function fetchProductReviews(
+  productId: number,
+  params: { limit?: number; offset?: number } = {},
+): Promise<ProductReviewListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  return apiFetch<ProductReviewListResponse>(
+    `/api/products/${productId}/reviews${query ? `?${query}` : ''}`,
+    { auth: false },
+  );
+}
+
+export function fetchMyProductReview(productId: number): Promise<MyReviewResponse> {
+  return apiFetch<MyReviewResponse>(`/api/products/${productId}/reviews/me`, {
+    auth: true,
+  });
+}
+
+export function createProductReview(
+  productId: number,
+  payload: ReviewPayload,
+): Promise<ReviewItem> {
+  return apiFetch<ReviewItem>(`/api/products/${productId}/reviews`, {
+    method: 'POST',
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProductReview(
+  productId: number,
+  reviewId: number,
+  payload: ReviewPayload,
+): Promise<ReviewItem> {
+  return apiFetch<ReviewItem>(`/api/products/${productId}/reviews/${reviewId}`, {
+    method: 'PATCH',
+    auth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteProductReview(
+  productId: number,
+  reviewId: number,
+): Promise<void> {
+  return apiFetch<void>(`/api/products/${productId}/reviews/${reviewId}`, {
     method: 'DELETE',
     auth: true,
   });

@@ -24,6 +24,7 @@ from app.modules.catalog.client import (
 )
 from app.modules.catalog.dependencies import resolve_catalog_client
 from app.modules.orders.models import (
+    SELLER_VISIBLE_ORDER_STATUSES,
     Order,
     OrderItem,
     OrderOutboxEvent,
@@ -504,12 +505,14 @@ class OrderService:
         seller_id: int,
         limit: int = 20,
         offset: int = 0,
+        status_filter: str | None = None,
     ) -> tuple[Sequence[Shipment], int]:
         """Сценарий: пагиниран списък със собствени пратки на текущия продавач."""
         return self._order_repository.list_shipments_by_seller(
             seller_id=seller_id,
             limit=limit,
             offset=offset,
+            status_filter=status_filter,
         )
 
     def get_seller_shipment(
@@ -519,7 +522,12 @@ class OrderService:
     ) -> Shipment:
         """Сценарий: извличане на детайли за конкретна собствена пратка на продавача."""
         shipment = self._order_repository.get_shipment_by_id(shipment_id)
-        if shipment is None or shipment.seller_id != seller_id:
+        if (
+            shipment is None
+            or shipment.seller_id != seller_id
+            or shipment.order is None
+            or shipment.order.status not in SELLER_VISIBLE_ORDER_STATUSES
+        ):
             raise ShipmentNotFound(f"Shipment {shipment_id} not found")
         return shipment
 

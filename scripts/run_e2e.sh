@@ -264,11 +264,18 @@ if [ "${SUITE}" = "storefront" ]; then
   echo "==> [2/2] Running Playwright storefront E2E verification..."
   rm -rf "${ROOT_DIR}/frontend/test-results" "${ROOT_DIR}/frontend/playwright-report"
   mkdir -p "${ROOT_DIR}/frontend/test-results" "${ROOT_DIR}/frontend/playwright-report"
+  PW_EXTRA_ARGS=()
+  if [ -n "${CAPTURE_SCREENSHOTS_DIR:-}" ]; then
+    mkdir -p "${CAPTURE_SCREENSHOTS_DIR}"
+    PW_EXTRA_ARGS+=(-v "${CAPTURE_SCREENSHOTS_DIR}:/tmp/polka-screenshots" -e "CAPTURE_SCREENSHOTS_DIR=/tmp/polka-screenshots")
+  fi
   docker run --rm \
     --network "${PROJECT_NAME}_default" \
     -v "${ROOT_DIR}/frontend:/src/frontend:ro" \
+    -v "${STOREFRONT_CREDS_FILE}:/tmp/demo-credentials:ro" \
     -v "${ROOT_DIR}/frontend/test-results:/work/frontend/test-results" \
     -v "${ROOT_DIR}/frontend/playwright-report:/work/frontend/playwright-report" \
+    "${PW_EXTRA_ARGS[@]+"${PW_EXTRA_ARGS[@]}"}" \
     -w /work/frontend \
     -e "STOREFRONT_URL=http://gateway:3000" \
     -e "MAILPIT_URL=http://mailpit:8025" \
@@ -276,6 +283,7 @@ if [ "${SUITE}" = "storefront" ]; then
     -e "STRIPE_WEBHOOK_SECRET=whsec_k4_e2e_secret_stripe_commerce_32_bytes_ok" \
     -e "GATEWAY_PROD_URL=http://${PROD_RL_CONTAINER_NAME}:80" \
     -e "GATEWAY_PROD_STOREFRONT_URL=http://${PROD_RL_CONTAINER_NAME}:3000" \
+    -e "DEMO_CREDENTIALS_PATH=/tmp/demo-credentials" \
     mcr.microsoft.com/playwright:v1.52.0-noble \
     sh -ec 'mkdir -p /work/frontend && cp /src/frontend/package.json /src/frontend/package-lock.json /src/frontend/playwright.config.ts /work/frontend/ && cp -R /src/frontend/e2e /work/frontend/e2e && npm ci --no-audit --no-fund && npx --no-install playwright test'
 

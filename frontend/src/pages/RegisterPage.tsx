@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Input, PasswordInput } from '../components/Input';
 import { getErrorText } from '../utils/errors';
 import { isValidEmail, sanitizeReturnTo } from '../utils/format';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 const REGISTER_ASIDE_ITEMS = [
   { svgPath: '/images/shelf/turntable.svg', sizeClass: 'lg' as const },
@@ -14,6 +15,7 @@ const REGISTER_ASIDE_ITEMS = [
 ];
 
 export function RegisterPage() {
+  usePageTitle('Регистрация');
   const { registerAndLogin } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();

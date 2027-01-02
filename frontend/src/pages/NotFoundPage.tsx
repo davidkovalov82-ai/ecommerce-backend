@@ -1,6 +1,8 @@
 import { ButtonLink } from '../components/Button';
+import { usePageTitle } from '../hooks/usePageTitle';
 
 export function NotFoundPage() {
+  usePageTitle('Страница не найдена');
   return (
     <section className="polka-empty-banner">
       <div className="polka-empty-inner">

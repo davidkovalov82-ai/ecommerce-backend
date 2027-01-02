@@ -278,3 +278,184 @@ def test_admin_refunds_inspect_and_retry_no_double_refund(
     finally:
         app.dependency_overrides.pop(get_users_client, None)
         app.dependency_overrides.pop(get_stripe_client, None)
+
+
+def test_admin_refunds_succeeded_with_historical_discrepancy_excluded_from_attention(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Успешно завършил возврат със старо расхождение не е в 'Требует внимания', но остава в 'include_all' и БД."""
+    from app.models import PaymentDiscrepancy
+
+    monkeypatch.setattr(settings, "jwt_public_key", _PUB_PEM)
+    now = datetime.datetime.now(datetime.UTC)
+
+    attempt = PaymentAttempt(
+        order_id=881,
+        attempt_key="attempt-881",
+        amount_minor=3200,
+        currency="EUR",
+        status="succeeded",
+        created_at=now - datetime.timedelta(minutes=5),
+        updated_at=now,
+    )
+    db_session.add(attempt)
+    db_session.flush()
+    db_session.add(
+        PaymentRefund(
+            order_id=881,
+            payment_attempt_id=attempt.id,
+            idempotency_key="refund-881",
+            amount_minor=3200,
+            currency="EUR",
+            status="succeeded",
+            stripe_payment_intent_id="pi_test_881",
+            stripe_refund_id="re_test_881",
+            retry_count=1,
+            last_error=None,
+            completed_at=now,
+            created_at=now - datetime.timedelta(minutes=4),
+            updated_at=now,
+        )
+    )
+    db_session.add(
+        PaymentDiscrepancy(
+            source="refund",
+            reason="stripe_refund_failed",
+            order_id=881,
+            payment_attempt_id=attempt.id,
+            expected_amount_minor=3200,
+            expected_currency="EUR",
+            details={"old": True},
+            created_at=now - datetime.timedelta(minutes=3),
+        )
+    )
+    db_session.add(
+        PaymentDiscrepancy(
+            source="refund",
+            reason="late_refund_succeeded_after_failure",
+            order_id=881,
+            payment_attempt_id=attempt.id,
+            expected_amount_minor=3200,
+            actual_amount_minor=3200,
+            expected_currency="EUR",
+            actual_currency="EUR",
+            details={},
+            created_at=now,
+        )
+    )
+    db_session.commit()
+
+    mock_users = MagicMock(spec=UsersClient)
+    mock_users.get_user_status.return_value = RemoteUserInfo(
+        id=99,
+        email="admin99@example.com",
+        role="admin",
+        status="active",
+        token_version=0,
+    )
+    app.dependency_overrides[get_users_client] = lambda: mock_users
+    try:
+        client = TestClient(app)
+        hdr = {"Authorization": f"Bearer {_mint_token(99, 'admin', 0)}"}
+
+        attention = client.get("/admin/refunds", headers=hdr)
+        assert attention.status_code == 200, attention.text
+        assert attention.json()["count"] == 0
+        assert attention.json()["items"] == []
+
+        all_resp = client.get("/admin/refunds?include_all=true", headers=hdr)
+        assert all_resp.status_code == 200, all_resp.text
+        assert all_resp.json()["count"] == 1
+        item = all_resp.json()["items"][0]
+        assert item["order_id"] == 881
+        assert item["status"] == "succeeded"
+        assert {d["reason"] for d in item["discrepancies"]} == {
+            "stripe_refund_failed",
+            "late_refund_succeeded_after_failure",
+        }
+        assert (
+            db_session.query(PaymentDiscrepancy)
+            .filter(PaymentDiscrepancy.order_id == 881)
+            .count()
+            == 2
+        )
+    finally:
+        app.dependency_overrides.pop(get_users_client, None)
+
+
+def test_admin_refunds_succeeded_with_unresolved_amount_mismatch_requires_attention(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Нерешено расхождение по сума при succeeded возврат остава в 'Требует внимания'."""
+    from app.models import PaymentDiscrepancy
+
+    monkeypatch.setattr(settings, "jwt_public_key", _PUB_PEM)
+    now = datetime.datetime.now(datetime.UTC)
+
+    attempt = PaymentAttempt(
+        order_id=882,
+        attempt_key="attempt-882",
+        amount_minor=5000,
+        currency="EUR",
+        status="succeeded",
+        created_at=now - datetime.timedelta(minutes=5),
+        updated_at=now,
+    )
+    db_session.add(attempt)
+    db_session.flush()
+    db_session.add(
+        PaymentRefund(
+            order_id=882,
+            payment_attempt_id=attempt.id,
+            idempotency_key="refund-882",
+            amount_minor=5000,
+            currency="EUR",
+            status="succeeded",
+            stripe_payment_intent_id="pi_test_882",
+            stripe_refund_id="re_test_882",
+            retry_count=0,
+            last_error=None,
+            completed_at=now,
+            created_at=now - datetime.timedelta(minutes=4),
+            updated_at=now,
+        )
+    )
+    db_session.add(
+        PaymentDiscrepancy(
+            source="refund",
+            reason="refund_amount_mismatch",
+            order_id=882,
+            payment_attempt_id=attempt.id,
+            expected_amount_minor=5000,
+            actual_amount_minor=2500,
+            expected_currency="EUR",
+            actual_currency="EUR",
+            details={"evaluation_kind": "amount_mismatch"},
+            created_at=now - datetime.timedelta(minutes=1),
+        )
+    )
+    db_session.commit()
+
+    mock_users = MagicMock(spec=UsersClient)
+    mock_users.get_user_status.return_value = RemoteUserInfo(
+        id=99,
+        email="admin99@example.com",
+        role="admin",
+        status="active",
+        token_version=0,
+    )
+    app.dependency_overrides[get_users_client] = lambda: mock_users
+    try:
+        client = TestClient(app)
+        hdr = {"Authorization": f"Bearer {_mint_token(99, 'admin', 0)}"}
+
+        attention = client.get("/admin/refunds", headers=hdr)
+        assert attention.status_code == 200, attention.text
+        assert attention.json()["count"] == 1
+        item = attention.json()["items"][0]
+        assert item["order_id"] == 882
+        assert item["discrepancies"][0]["reason"] == "refund_amount_mismatch"
+    finally:
+        app.dependency_overrides.pop(get_users_client, None)

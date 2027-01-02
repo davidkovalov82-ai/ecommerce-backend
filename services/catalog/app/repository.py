@@ -11,6 +11,8 @@ from app.models import (
     Category,
     OrderStockRelease,
     Product,
+    ProductFavorite,
+    ProductReview,
     SellerInboxEvent,
     SellerStatus,
     StockReservation,
@@ -66,6 +68,35 @@ class ProductRepository:
     def get_by_id(self, product_id: int) -> Product | None:
         """Извлича продукт по неговото ID."""
         return self._session.get(Product, product_id)
+
+    def get_by_id_for_update(self, product_id: int) -> Product | None:
+        """Извлича и заключва продукт по ID за атомарна промяна на броячи."""
+        stmt = (
+            select(Product)
+            .where(Product.id == product_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).one_or_none()
+
+    def get_active_by_id_for_update(self, product_id: int) -> Product | None:
+        """Извлича и заключва активен продукт по ID, отчитайки статуса на продавача."""
+        stmt = (
+            select(Product)
+            .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
+            .where(
+                Product.id == product_id,
+                Product.active.is_(True),
+                Product.archived_at.is_(None),
+                or_(
+                    SellerStatus.seller_id.is_(None),
+                    SellerStatus.status == "active",
+                ),
+            )
+            .with_for_update(of=Product)
+            .execution_options(populate_existing=True)
+        )
+        return self._session.scalars(stmt).one_or_none()
 
     def get_active_by_id(self, product_id: int) -> Product | None:
         """Извлича активен и неархивиран продукт по ID, отчитайки статуса на продавача."""
@@ -306,4 +337,171 @@ class ReservationRepository:
             .on_conflict_do_nothing(index_elements=[OrderStockRelease.order_id])
         )
         self._session.execute(stmt)
+        self._session.flush()
+
+
+class FavoriteRepository:
+    """Хранилище за избранни продукти."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def add_idempotent(
+        self,
+        user_id: int,
+        product_id: int,
+        created_at: datetime.datetime | None = None,
+    ) -> bool:
+        """Добавя продукт в любими идемпотентно; връща True само при нов запис."""
+        now = created_at or datetime.datetime.now(datetime.UTC)
+        stmt = (
+            insert(ProductFavorite)
+            .values(user_id=user_id, product_id=product_id, created_at=now)
+            .on_conflict_do_nothing(
+                index_elements=[ProductFavorite.user_id, ProductFavorite.product_id]
+            )
+            .returning(ProductFavorite.product_id)
+        )
+        inserted = self._session.execute(stmt).scalar_one_or_none()
+        self._session.flush()
+        return inserted is not None
+
+    def remove_idempotent(self, user_id: int, product_id: int) -> bool:
+        """Премахва продукт от любими идемпотентно; връща True само при реално изтриване."""
+        row = self._session.get(ProductFavorite, (user_id, product_id))
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.flush()
+        return True
+
+    def list_active_product_ids(self, user_id: int) -> list[int]:
+        """Връща ID-тата на активните, неархивирани любими продукти на потребителя."""
+        stmt = (
+            select(ProductFavorite.product_id)
+            .join(Product, ProductFavorite.product_id == Product.id)
+            .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
+            .where(
+                ProductFavorite.user_id == user_id,
+                Product.active.is_(True),
+                Product.archived_at.is_(None),
+                or_(
+                    SellerStatus.seller_id.is_(None),
+                    SellerStatus.status == "active",
+                ),
+            )
+            .order_by(
+                ProductFavorite.created_at.desc(),
+                ProductFavorite.product_id.desc(),
+            )
+        )
+        return list(self._session.scalars(stmt).all())
+
+    def list_active_products(
+        self,
+        user_id: int,
+        limit: int,
+        offset: int,
+    ) -> tuple[Sequence[Product], int]:
+        """Връща страница с активни любими продукти и общия им брой."""
+        active_filter = (
+            ProductFavorite.user_id == user_id,
+            Product.active.is_(True),
+            Product.archived_at.is_(None),
+            or_(
+                SellerStatus.seller_id.is_(None),
+                SellerStatus.status == "active",
+            ),
+        )
+        count_stmt = (
+            select(func.count(ProductFavorite.product_id))
+            .join(Product, ProductFavorite.product_id == Product.id)
+            .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
+            .where(*active_filter)
+        )
+        total = int(self._session.scalar(count_stmt) or 0)
+
+        stmt = (
+            select(Product)
+            .join(ProductFavorite, ProductFavorite.product_id == Product.id)
+            .outerjoin(SellerStatus, Product.seller_id == SellerStatus.seller_id)
+            .where(*active_filter)
+            .order_by(
+                ProductFavorite.created_at.desc(),
+                ProductFavorite.product_id.desc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        items = self._session.scalars(stmt).all()
+        return items, total
+
+
+class ReviewRepository:
+    """Хранилище за отзиви за продукти."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def get_by_id_and_product(
+        self,
+        review_id: int,
+        product_id: int,
+    ) -> ProductReview | None:
+        """Извлича отзив по неговото ID и ID на продукта."""
+        stmt = select(ProductReview).where(
+            ProductReview.id == review_id,
+            ProductReview.product_id == product_id,
+        )
+        return self._session.scalars(stmt).one_or_none()
+
+    def get_by_product_and_user(
+        self,
+        product_id: int,
+        user_id: int,
+    ) -> ProductReview | None:
+        """Извлича отзива на конкретен потребител за даден продукт."""
+        stmt = select(ProductReview).where(
+            ProductReview.product_id == product_id,
+            ProductReview.user_id == user_id,
+        )
+        return self._session.scalars(stmt).one_or_none()
+
+    def list_by_product(
+        self,
+        product_id: int,
+        limit: int,
+        offset: int,
+    ) -> Sequence[ProductReview]:
+        """Връща отзивите за продукт (най-новите първо)."""
+        stmt = (
+            select(ProductReview)
+            .where(ProductReview.product_id == product_id)
+            .order_by(ProductReview.created_at.desc(), ProductReview.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return self._session.scalars(stmt).all()
+
+    def get_rating_counts(self, product_id: int) -> dict[str, int]:
+        """Връща броя отзиви за всяка оценка от 1 до 5."""
+        stmt = (
+            select(ProductReview.rating, func.count(ProductReview.id))
+            .where(ProductReview.product_id == product_id)
+            .group_by(ProductReview.rating)
+        )
+        counts = {"5": 0, "4": 0, "3": 0, "2": 0, "1": 0}
+        for rating, cnt in self._session.execute(stmt).all():
+            counts[str(rating)] = int(cnt)
+        return counts
+
+    def create(self, review: ProductReview) -> ProductReview:
+        """Добавя отзив в текущата сесия и прави flush."""
+        self._session.add(review)
+        self._session.flush()
+        return review
+
+    def delete(self, review: ProductReview) -> None:
+        """Изтрива отзив от текущата сесия и прави flush."""
+        self._session.delete(review)
         self._session.flush()

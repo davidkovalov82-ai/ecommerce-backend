@@ -13,6 +13,7 @@ import { Modal } from '../components/Modal';
 import { ProductImage } from '../components/ProductImage';
 import { ErrorBlock } from '../components/StateBlocks';
 import { useToast } from '../components/Toast';
+import { usePageTitle } from '../hooks/usePageTitle';
 import { getErrorText } from '../utils/errors';
 import { formatPrice } from '../utils/format';
 
@@ -24,7 +25,7 @@ const FILTER_TABS: ReadonlyArray<{ id: ProductFilterTab; label: string }> = [
   { id: 'all', label: 'Все' },
   { id: 'active', label: 'В магазине' },
   { id: 'hidden', label: 'Скрытые' },
-  { id: 'archived', label: 'Архив' },
+  { id: 'archived', label: 'Удалённые' },
 ];
 
 function archivedParamForTab(tab: ProductFilterTab): ArchivedFilter {
@@ -33,7 +34,7 @@ function archivedParamForTab(tab: ProductFilterTab): ArchivedFilter {
 
 function getStatusBadge(product: Product): { label: string; className: string } {
   if (product.is_archived) {
-    return { label: 'В архиве', className: 'polka-badge polka-badge-neutral' };
+    return { label: 'Удалён', className: 'polka-badge polka-badge-neutral' };
   }
   if (product.active) {
     return { label: 'В магазине', className: 'polka-badge polka-badge-green' };
@@ -42,6 +43,7 @@ function getStatusBadge(product: Product): { label: string; className: string } 
 }
 
 export function SellerProductsPage() {
+  usePageTitle('Мои товары');
   const { isAuthenticated, isInitializing } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
@@ -99,7 +101,7 @@ export function SellerProductsPage() {
       setArchivingTarget(null);
       await queryClient.invalidateQueries({ queryKey: ['seller-products'] });
       await queryClient.invalidateQueries({ queryKey: ['products'] });
-      showToast(`В архиве: ${target.title}`, undefined, { durationMs: 3200 });
+      showToast('Товар удалён', undefined, { durationMs: 3200 });
     } catch (err) {
       setArchiveError(getErrorText(err));
     } finally {
@@ -245,7 +247,7 @@ export function SellerProductsPage() {
                               setArchivingTarget(product);
                             }}
                           >
-                            В архив
+                            Удалить
                           </Button>
                         </div>
                       ) : null}
@@ -276,14 +278,14 @@ export function SellerProductsPage() {
 
       <Modal
         open={Boolean(archivingTarget)}
-        title="Убрать товар в архив?"
+        title="Удалить товар?"
         description={
           archivingTarget
-            ? `«${archivingTarget.title}» пропадёт из магазина. Вернуть его из архива нельзя, но старые заказы останутся.`
+            ? `«${archivingTarget.title}» пропадёт из магазина, вернуть его нельзя. В старых заказах он останется.`
             : ''
         }
-        cancelLabel="Оставить"
-        confirmLabel="Убрать в архив"
+        cancelLabel="Отмена"
+        confirmLabel="Удалить"
         busy={archiving}
         onCancel={() => {
           if (archiving) return;

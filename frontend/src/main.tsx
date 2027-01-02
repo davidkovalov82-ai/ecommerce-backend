@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { CartProvider } from './components/CartContext';
+import { FavoritesProvider } from './components/FavoritesContext';
 import { ToastProvider } from './components/Toast';
 import './styles/global.css';
 
@@ -29,9 +30,11 @@ createRoot(rootEl).render(
       <BrowserRouter>
         <ToastProvider>
           <AuthProvider>
-            <CartProvider>
-              <App />
-            </CartProvider>
+            <FavoritesProvider>
+              <CartProvider>
+                <App />
+              </CartProvider>
+            </FavoritesProvider>
           </AuthProvider>
         </ToastProvider>
       </BrowserRouter>

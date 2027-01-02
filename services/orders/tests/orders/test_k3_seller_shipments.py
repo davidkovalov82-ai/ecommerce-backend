@@ -2,6 +2,7 @@ import concurrent.futures
 import threading
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -141,6 +142,10 @@ def test_seller_shipments_list_and_pagination(db_session: Session) -> None:
         },
     )
     assert res2.status_code == 201
+    order2 = db_session.get(Order, res2.json()["id"])
+    assert order2 is not None
+    order2.status = "paid"
+    db_session.commit()
 
     # Неавтентикиран достъп връща 401
     unauth_res = client.get("/seller/shipments")
@@ -457,3 +462,213 @@ def test_concurrent_ship_calls_for_different_shipments_same_order(
         anna_data["user"].id,
         boris_data["user"].id,
     }
+
+
+@pytest.mark.parametrize(
+    "order_status",
+    ["pending_payment", "payment_processing", "cancelled", "expired"],
+)
+def test_seller_shipments_hide_unpaid_and_prepayment_cancelled_orders(
+    db_session: Session,
+    order_status: str,
+) -> None:
+    """До оплаты (и при отмене/истечении до оплаты) продавец не видит отправление, адрес и телефон."""
+    anna_data, _, _, order, anna_s, _ = _setup_multi_seller_order(
+        db_session, status=order_status
+    )
+    headers = {"Authorization": f"Bearer {anna_data['token']}"}
+
+    list_res = client.get("/seller/shipments", headers=headers)
+    assert list_res.status_code == 200
+    body = list_res.json()
+    assert body["items"] == []
+    assert body["total"] == 0
+
+    detail_res = client.get(f"/seller/shipments/{anna_s.id}", headers=headers)
+    assert detail_res.status_code == 404
+    assert detail_res.json()["detail"]["code"] == "SHIPMENT_NOT_FOUND"
+    assert DEFAULT_SHIPPING_ADDRESS["phone"] not in detail_res.text
+    assert DEFAULT_SHIPPING_ADDRESS["address_line1"] not in detail_res.text
+
+    ship_res = client.post(f"/seller/shipments/{anna_s.id}/ship", headers=headers)
+    assert ship_res.status_code == 409
+    assert ship_res.json()["detail"]["code"] == "ORDER_NOT_PAID"
+    assert order.status == order_status
+
+
+@pytest.mark.parametrize("order_status", ["paid", "delivered"])
+def test_seller_shipments_show_active_paid_and_delivered_orders(
+    db_session: Session,
+    order_status: str,
+) -> None:
+    """Оплаченные и доставленные заказы видны продавцу вместе с адресом и телефоном."""
+    anna_data, _, _, _, anna_s, _ = _setup_multi_seller_order(
+        db_session, status=order_status
+    )
+    if order_status == "delivered":
+        anna_s.status = "delivered"
+        db_session.commit()
+    headers = {"Authorization": f"Bearer {anna_data['token']}"}
+
+    list_res = client.get("/seller/shipments", headers=headers)
+    assert list_res.status_code == 200
+    body = list_res.json()
+    assert body["total"] == 1
+    assert body["items"][0]["id"] == anna_s.id
+    assert body["items"][0]["order_status"] == order_status
+    assert body["items"][0]["order_cancelled"] is False
+
+    detail_res = client.get(f"/seller/shipments/{anna_s.id}", headers=headers)
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["order_status"] == order_status
+    assert detail["order_cancelled"] is False
+    assert detail["shipping_address"] is not None
+    assert detail["shipping_address"]["phone"] == DEFAULT_SHIPPING_ADDRESS["phone"]
+    assert (
+        detail["shipping_address"]["address_line1"]
+        == DEFAULT_SHIPPING_ADDRESS["address_line1"]
+    )
+
+    expected_filter = "unshipped" if order_status == "paid" else "delivered"
+    filtered_res = client.get(
+        f"/seller/shipments?status={expected_filter}", headers=headers
+    )
+    assert filtered_res.status_code == 200
+    assert filtered_res.json()["total"] == 1
+    assert filtered_res.json()["items"][0]["id"] == anna_s.id
+
+
+@pytest.mark.parametrize("order_status", ["refund_pending", "refunded"])
+def test_seller_shipments_keep_cancelled_paid_orders_without_pii(
+    db_session: Session,
+    order_status: str,
+) -> None:
+    """Оплаченный заказ после отмены/возврата остаётся в истории с order_cancelled=True и без адреса/телефона."""
+    anna_data, _, _, _, anna_s, _ = _setup_multi_seller_order(
+        db_session, status=order_status
+    )
+    headers = {"Authorization": f"Bearer {anna_data['token']}"}
+
+    list_res = client.get("/seller/shipments", headers=headers)
+    assert list_res.status_code == 200
+    body = list_res.json()
+    assert body["total"] == 1
+    assert body["items"][0]["id"] == anna_s.id
+    assert body["items"][0]["order_status"] == order_status
+    assert body["items"][0]["order_cancelled"] is True
+
+    # Не попадает во вкладку «Ждут отправки»
+    unshipped_res = client.get("/seller/shipments?status=unshipped", headers=headers)
+    assert unshipped_res.status_code == 200
+    assert unshipped_res.json()["total"] == 0
+    assert unshipped_res.json()["items"] == []
+
+    # Попадает во вкладку «Отменены»
+    cancelled_res = client.get("/seller/shipments?status=cancelled", headers=headers)
+    assert cancelled_res.status_code == 200
+    assert cancelled_res.json()["total"] == 1
+    assert cancelled_res.json()["items"][0]["id"] == anna_s.id
+
+    detail_res = client.get(f"/seller/shipments/{anna_s.id}", headers=headers)
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["order_status"] == order_status
+    assert detail["order_cancelled"] is True
+    assert detail["shipping_address"] is None
+    assert DEFAULT_SHIPPING_ADDRESS["phone"] not in detail_res.text
+    assert DEFAULT_SHIPPING_ADDRESS["address_line1"] not in detail_res.text
+
+    ship_res = client.post(f"/seller/shipments/{anna_s.id}/ship", headers=headers)
+    assert ship_res.status_code == 409
+    assert ship_res.json()["detail"]["code"] == "ORDER_NOT_PAID"
+
+
+def test_seller_shipments_server_side_status_filter_and_pagination(
+    db_session: Session,
+) -> None:
+    """Серверный фильтр status корректно считает total и работает вместе с limit/offset."""
+    seller, seller_token = _create_user_and_token(
+        db_session, email=f"filter_s_{uuid.uuid4().hex[:6]}@example.com"
+    )
+    buyer, buyer_token = _create_user_and_token(
+        db_session, email=f"filter_b_{uuid.uuid4().hex[:6]}@example.com"
+    )
+    prod = Product(
+        seller_id=seller.id,
+        title="Фильтр-товар",
+        price_minor=1000,
+        currency="EUR",
+        stock=20,
+        active=True,
+    )
+    db_session.add(prod)
+    db_session.commit()
+    db_session.refresh(prod)
+
+    headers_buyer = {"Authorization": f"Bearer {buyer_token}"}
+    headers_seller = {"Authorization": f"Bearer {seller_token}"}
+
+    created_shipments: list[tuple[Order, Shipment]] = []
+    for _ in range(5):
+        _add_to_cart(db_session, buyer.id, prod.id, quantity=1)
+        r = client.post(
+            "/orders",
+            json={"shipping_address": DEFAULT_SHIPPING_ADDRESS},
+            headers={**headers_buyer, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        assert r.status_code == 201
+        o = db_session.get(Order, r.json()["id"])
+        assert o is not None
+        sh = o.shipments[0]
+        created_shipments.append((o, sh))
+
+    # 2 paid/unshipped, 1 paid/shipped, 1 delivered, 1 refunded
+    created_shipments[0][0].status = "paid"
+    created_shipments[1][0].status = "paid"
+    created_shipments[2][0].status = "paid"
+    created_shipments[2][1].status = "shipped"
+    created_shipments[3][0].status = "delivered"
+    created_shipments[3][1].status = "delivered"
+    created_shipments[4][0].status = "refunded"
+    db_session.commit()
+
+    # Добавляем 1 неоплаченный заказ — не должен попадать ни в total, ни в одну вкладку
+    _add_to_cart(db_session, buyer.id, prod.id, quantity=1)
+    r_unpaid = client.post(
+        "/orders",
+        json={"shipping_address": DEFAULT_SHIPPING_ADDRESS},
+        headers={**headers_buyer, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert r_unpaid.status_code == 201
+
+    res_all = client.get("/seller/shipments?limit=2&offset=0", headers=headers_seller)
+    assert res_all.status_code == 200
+    assert res_all.json()["total"] == 5
+    assert len(res_all.json()["items"]) == 2
+
+    res_un_p1 = client.get(
+        "/seller/shipments?status=unshipped&limit=1&offset=0", headers=headers_seller
+    )
+    res_un_p2 = client.get(
+        "/seller/shipments?status=unshipped&limit=1&offset=1", headers=headers_seller
+    )
+    assert res_un_p1.json()["total"] == 2
+    assert res_un_p2.json()["total"] == 2
+    ids_un = {res_un_p1.json()["items"][0]["id"], res_un_p2.json()["items"][0]["id"]}
+    assert ids_un == {created_shipments[0][1].id, created_shipments[1][1].id}
+
+    res_shipped = client.get("/seller/shipments?status=shipped", headers=headers_seller)
+    assert res_shipped.json()["total"] == 1
+    assert res_shipped.json()["items"][0]["id"] == created_shipments[2][1].id
+
+    res_deliv = client.get("/seller/shipments?status=delivered", headers=headers_seller)
+    assert res_deliv.json()["total"] == 1
+    assert res_deliv.json()["items"][0]["id"] == created_shipments[3][1].id
+
+    res_canc = client.get("/seller/shipments?status=cancelled", headers=headers_seller)
+    assert res_canc.json()["total"] == 1
+    assert res_canc.json()["items"][0]["id"] == created_shipments[4][1].id
+
+    res_invalid = client.get("/seller/shipments?status=bogus", headers=headers_seller)
+    assert res_invalid.status_code == 422
