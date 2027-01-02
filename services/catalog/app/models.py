@@ -79,6 +79,9 @@ class Product(Base):
     description: Mapped[str | None] = mapped_column(
         String(2000), nullable=True, default=None
     )
+    image_url: Mapped[str | None] = mapped_column(
+        String(2048), nullable=True, default=None
+    )
     price_minor: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="EUR")
     stock: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

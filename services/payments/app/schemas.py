@@ -3,7 +3,7 @@
 import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
 class CheckoutLineItemPayload(BaseModel):
@@ -75,3 +75,71 @@ class InternalRefundResponse(BaseModel):
     amount_minor: int
     currency: str
     stripe_refund_id: str | None = None
+
+
+class AdminRefundDiscrepancyItem(BaseModel):
+    """Запис за расхождение при възстановяване."""
+
+    id: int
+    reason: str
+    expected_amount_minor: int | None = None
+    actual_amount_minor: int | None = None
+    expected_currency: str | None = None
+    actual_currency: str | None = None
+    details: dict | None = None
+    created_at: str
+
+
+class AdminRefundItem(BaseModel):
+    """Схема за възстановяване, изискващо внимание от администратора."""
+
+    refund_id: int
+    order_id: int
+    payment_attempt_id: int
+    status: str
+    amount_minor: int
+    currency: str
+    retry_count: int
+    age_seconds: int
+    idempotency_key: str
+    stripe_payment_intent_id: str | None = None
+    stripe_refund_id: str | None = None
+    next_retry_at: str | None = None
+    last_error: str | None = None
+    discrepancies: list[AdminRefundDiscrepancyItem]
+
+
+class AdminRefundListResponse(BaseModel):
+    """Списък с възстановявания за администраторския панел."""
+
+    items: list[AdminRefundItem]
+    count: int
+
+
+class AdminRefundRetryRequest(BaseModel):
+    """Заявка за ръчен повтор на възстановяване; actor се извлича само от токена."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def validate_reason(cls, v: object) -> object:
+        if isinstance(v, str):
+            trimmed = v.strip()
+            if not trimmed:
+                raise ValueError("reason must not be empty")
+            return trimmed
+        return v
+
+
+class AdminRefundRetryResponse(BaseModel):
+    """Резултат от ръчен повтор на възстановяване."""
+
+    order_id: int
+    refund_id: int | None = None
+    outcome: str
+    status: str | None = None
+    stripe_refund_id: str | None = None
+    created_new_refund: bool = False

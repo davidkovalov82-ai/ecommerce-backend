@@ -4,13 +4,21 @@ import contextlib
 from typing import Any
 
 import stripe
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.dependencies import DbSession, PaymentServiceDep, require_internal_auth
+from app.dependencies import (
+    AdminUserDep,
+    DbSession,
+    PaymentServiceDep,
+    require_internal_auth,
+)
 from app.schemas import (
+    AdminRefundListResponse,
+    AdminRefundRetryRequest,
+    AdminRefundRetryResponse,
     InternalCancelPaymentRequest,
     InternalCancelPaymentResponse,
     InternalCheckoutSessionRequest,
@@ -28,6 +36,7 @@ from app.service import (
 from app.stripe_client import StripeNotConfigured
 
 health_router = APIRouter(tags=["health"])
+admin_router = APIRouter(prefix="/admin", tags=["admin-payments"])
 internal_router = APIRouter(
     prefix="/internal/payments",
     tags=["internal-payments"],
@@ -63,6 +72,54 @@ def health_ready(session: DbSession) -> dict[str, str]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={"status": "unavailable", "database": "unavailable"},
         ) from exc
+
+
+@admin_router.get(
+    "/refunds",
+    response_model=AdminRefundListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def list_admin_refunds(
+    admin_user: AdminUserDep,
+    payment_service: PaymentServiceDep,
+    order_id: int | None = Query(default=None, ge=1),
+    include_all: bool = Query(default=False),
+) -> AdminRefundListResponse:
+    """Списък с възстановявания, изискващи внимание (само администратори)."""
+    rows = payment_service.admin_inspect_refunds(
+        actor=f"admin:{admin_user.user_id}",
+        order_id=order_id,
+        include_all=include_all,
+    )
+    return AdminRefundListResponse(items=rows, count=len(rows))
+
+
+@admin_router.post(
+    "/refunds/{order_id}/retry",
+    response_model=AdminRefundRetryResponse,
+    status_code=status.HTTP_200_OK,
+)
+def retry_admin_refund(
+    order_id: int,
+    payload: AdminRefundRetryRequest,
+    admin_user: AdminUserDep,
+    payment_service: PaymentServiceDep,
+) -> AdminRefundRetryResponse:
+    """Безопасен ръчен повтор на възстановяване (изпълнителят се взема от токена)."""
+    result = payment_service.admin_retry_refund(
+        order_id=order_id,
+        actor=f"admin:{admin_user.user_id}",
+        reason=payload.reason,
+    )
+    if result["outcome"] == "not_found":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "REFUND_NOT_FOUND",
+                "message": f"Refund for order {order_id} not found",
+            },
+        )
+    return AdminRefundRetryResponse(**result)
 
 
 @internal_router.post(

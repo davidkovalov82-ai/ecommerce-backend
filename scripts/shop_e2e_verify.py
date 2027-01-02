@@ -25,6 +25,7 @@ from e2e_common import (
     ORDERS_DSN,
     PAYMENTS_API_URL,
     USERS_API_URL,
+    USERS_DSN,
     register_and_login,
     sign_stripe_event,
     wait_for_http_ok,
@@ -877,6 +878,83 @@ def verify_catalog_improvements(client: httpx.Client) -> None:
     print("    OK: Catalog description, search, sorting, and archiving passed.")
 
 
+def verify_image_url_and_admin_users(client: httpx.Client) -> None:
+    """F1b: image_url CRUD/validation и GET /api/admin/users (401/403/200 без секретов)."""
+    print("\n==> [SHOP-5] F1b Product image_url and GET /api/admin/users")
+    seller_id, seller_token = register_and_login(
+        f"seller_f1b_{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword12345!",
+        client=client,
+    )
+    seller_headers = {"Authorization": f"Bearer {seller_token}"}
+    valid_url = "https://cdn.example.com/demo/lamp.jpg"
+
+    bad = client.post(
+        f"{GATEWAY_URL}/api/products",
+        headers=seller_headers,
+        json={
+            "title": "Bad Img",
+            "price_minor": 1000,
+            "currency": "EUR",
+            "stock": 1,
+            "image_url": "javascript:alert(1)",
+        },
+    )
+    assert bad.status_code == 422, bad.text
+
+    created = client.post(
+        f"{GATEWAY_URL}/api/products",
+        headers=seller_headers,
+        json={
+            "title": "Lamp F1b",
+            "price_minor": 3500,
+            "currency": "EUR",
+            "stock": 4,
+            "image_url": valid_url,
+        },
+    )
+    assert created.status_code == 201, created.text
+    pid = created.json()["id"]
+    assert created.json()["image_url"] == valid_url
+
+    cleared = client.patch(
+        f"{GATEWAY_URL}/api/products/{pid}",
+        headers=seller_headers,
+        json={"image_url": None},
+    )
+    assert cleared.status_code == 200 and cleared.json()["image_url"] is None
+
+    # GET /api/admin/users: 401 без токена, 403 customer, 200 admin без секретов
+    assert client.get(f"{GATEWAY_URL}/api/admin/users").status_code == 401
+    assert (
+        client.get(f"{GATEWAY_URL}/api/admin/users", headers=seller_headers).status_code
+        == 403
+    )
+
+    adm_email = f"adm_f1b_{uuid.uuid4().hex[:8]}@example.com"
+    adm_pwd = "StrongAdminPassword123!"
+    adm_id, _ = register_and_login(adm_email, password=adm_pwd, client=client)
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        cur.execute("UPDATE users SET role = 'admin' WHERE id = %s", (adm_id,))
+        conn.commit()
+    adm_token = client.post(
+        f"{GATEWAY_URL}/api/auth/login",
+        json={"email": adm_email, "password": adm_pwd},
+    ).json()["access_token"]
+    adm_res = client.get(
+        f"{GATEWAY_URL}/api/admin/users",
+        params={"email": adm_email, "role": "admin"},
+        headers={"Authorization": f"Bearer {adm_token}"},
+    )
+    assert adm_res.status_code == 200, adm_res.text
+    body = adm_res.json()
+    assert body["total"] == 1 and body["items"][0]["id"] == adm_id
+    assert "password_hash" not in body["items"][0]
+    assert "token_version" not in body["items"][0]
+    assert seller_id > 0
+    print("    OK: image_url CRUD/validation and GET /api/admin/users verified.")
+
+
 def run_e2e() -> None:
     wait_for_shop_services()
     with httpx.Client(timeout=15.0) as client:
@@ -884,6 +962,7 @@ def run_e2e() -> None:
         verify_cart_lifecycle(client)
         verify_full_order_checkout_and_isolation(client)
         verify_catalog_improvements(client)
+        verify_image_url_and_admin_users(client)
     print("\n=====================================================================")
     print("==> [SUCCESS] All shop E2E checks (K6.2 + K6.3 + K6.4 + Catalog) passed!")
     print("=====================================================================")

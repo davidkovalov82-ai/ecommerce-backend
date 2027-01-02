@@ -243,6 +243,7 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`POST /auth/password-reset/confirm`** — установка нового пароля по `token` и `new_password` → `204 No Content`. Увеличивает `token_version` и отзывает все сессии.
 - **`POST /users/{user_id}/block`**, **`/unblock`**, **`/close`** — администраторская модерация пользователей (`admin`); отзывает все сессии.
 - **`GET /auth/public-key`** — публичный RSA-ключ и метаданные (`algorithm`, `issuer`, `audience`).
+- **`GET /admin/users`** — постраничный список пользователей (только `admin`, параметры `limit`, `offset`, `email`, `role`, `status`; без `password_hash`, `token_version` и секретов).
 - **`GET /internal/users/{user_id}`** — внутренний контракт проверки актуального статуса/роли/`token_version` (требует `X-Internal-Token`).
 
 Подробности по refresh-токенам, ротации и очистке просроченных сессий (`scripts/cleanup_sessions.py`): [docs/auth.md](docs/auth.md).
@@ -252,8 +253,8 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 - **`GET /health`** — проверка состояния сервиса.
 - **`GET /products`** — список активных неархивированных товаров. Параметры: `q` (регистронезависимый поиск по `title` и `description` с `pg_trgm` GIN-индексами; спецсимволы `%`, `_`, `\` экранируются), `category_id`, `price_min`, `price_max` (включительно; `price_min > price_max` → `422`), `sort` (`newest`, `price_asc`, `price_desc`; стабильная пагинация с tie-breaker по `id`), `limit`, `offset`.
 - **`GET /products/{product_id}`** — детали активного неархивированного товара (`404`, если отсутствует, `active: false` или архивирован).
-- **`POST /products`** — создание товара (любой авторизованный пользователь; `seller_id` выставляется сервером из токена, явная передача `seller_id` в `POST`/`PATCH` отклоняется с `422`). Поля: `title`, `description` (необязательное, до 2000 символов, пустое/пробельное нормализуется в `null`), `price_minor` (целое >= 0), `currency` (`"EUR"`), `stock` (целое >= 0), `active`, `category_id`.
-- **`PATCH /products/{product_id}`** — частичное обновление своего товара (в том числе неактивного; для чужого и несуществующего товара ответ одинаковый — `404`, для архивированного — `409 PRODUCT_ARCHIVED`). `description: null` или `""` очищает описание.
+- **`POST /products`** — создание товара (любой авторизованный пользователь; `seller_id` выставляется сервером из токена, явная передача `seller_id` в `POST`/`PATCH` отклоняется с `422`). Поля: `title`, `description` (необязательное, до 2000 символов, пустое/пробельное нормализуется в `null`), `image_url` (необязательное, до 2048 символов; допускаются только `https://` и относительный путь `/images/...`; запрещены `http`, `javascript`, `data`, `//host`, `..`, `\`, логин/пароль и управляющие символы; сервер ссылки не загружает), `price_minor` (целое >= 0), `currency` (`"EUR"`), `stock` (целое >= 0), `active`, `category_id`.
+- **`PATCH /products/{product_id}`** — частичное обновление своего товара (в том числе неактивного; для чужого и несуществующего товара ответ одинаковый — `404`, для архивированного — `409 PRODUCT_ARCHIVED`). `description: null` или `""` очищает описание; `image_url: null` удаляет картинку.
 - **`DELETE /products/{product_id}`** — идемпотентное архивирование своего товара (`204 No Content`, устанавливает `archived_at` и `active: false`). Архивный товар исчезает из публичного каталога и недоступен для покупки/добавления в корзину; в существующей корзине он отображается как `available: false`, а старые заказы и резервы продолжают работать (включая освобождение остатка при отмене). Чужой или несуществующий товар → `404`.
 - **`GET /users/me/products`** — список товаров текущего продавца (на Gateway выделен приоритетным `^~`). Фильтр `archived`: `false` (по умолчанию), `true` (только архивные), `all` (все).
 - **`GET /categories`** — список категорий.
@@ -295,6 +296,7 @@ make test-notifications-retry # Алиас к make test-k4-e2e
 
 - **`GET /health`** — проверка состояния сервиса.
 - **`POST /webhooks/stripe`** — приём подписанных webhook-событий Stripe (`Stripe-Signature`).
+- **`GET /admin/refunds`**, **`POST /admin/refunds/{order_id}/retry`** — админ-API возвратов (доступны через Gateway и `/api/admin/...`, строгая проверка RS256 JWT + `Users` на `role=admin`, `status=active`, `token_version`). `retry` требует `reason` и берёт `actor` только из токена. Остальные `/internal/payments/*` остаются закрытыми.
 - **`POST /internal/payments/checkout-sessions`**, **`POST /internal/payments/orders/{order_id}/cancel`**, **`POST /internal/payments/orders/{order_id}/refund`** — внутренние вызовы от `Orders` (требуют `X-Internal-Token`). Регистрируемый возврат выполняется асинхронно воркером `payments-outbox` с `idempotency_key` вне DB-транзакции:
   - временные ошибки, таймауты и `config_error` повторяются с растущей паузой (до `1` часа) и случайным разбросом (`jitter`) минимум **3 суток**; счётчик попыток сам не переводит возврат в `failed`;
   - перед поздним повтором (после окна `STRIPE_IDEMPOTENCY_WINDOW_SECONDS`, по умолчанию `23h`) проверяются уже существующие возвраты по `payment_intent`; ответ `charge_already_refunded` сверяется со Stripe без ошибки;
@@ -422,7 +424,16 @@ cd services/payments && uv run python scripts/refund_admin.py --retry --order-id
 - `STRIPE_MODE=live`
 - `STRIPE_SECRET_KEY` с префиксом `sk_live_`
 - `STRIPE_WEBHOOK_SECRET` из Stripe Production Dashboard (`whsec_...`)
-- `STRIPE_SUCCESS_URL` и `STRIPE_CANCEL_URL` строго по `https://`
+- `STRIPE_SUCCESS_URL` и `STRIPE_CANCEL_URL` строго по `https://` (локальные дефолты для фронтенда: `http://localhost:3000/checkout/success?order_id={order_id}` и `http://localhost:3000/checkout/cancel?order_id={order_id}`; **статус заказа меняет только Stripe webhook**, а не открытие страницы успеха).
+
+### Демо-данные (`make seed-demo`)
+
+- Запускается только с явным разрешением и только для `localhost`:
+  ```bash
+  ALLOW_DEMO_SEED=true DEMO_BASE_URL=http://localhost:8000 make seed-demo
+  ```
+- Создаёт через API: 5 категорий, 24 товара (у одного `stock=0`) с описаниями, ценами, остатками и проверенными картинками (источники и лицензии: [docs/demo-images.md](docs/demo-images.md)), 2 продавца, 2 покупателя и 1 `admin` (через `services/users/scripts/ensure_admin.py` с передачей пароля через `stdin`).
+- Случайные пароли сохраняются в `.demo-credentials` (права `0600`, файл в `.gitignore`). Повторный запуск идемпотентен и учитывает `429 Retry-After`.
 - Автоматическая проверка совпадения `event.livemode` (несовпадение → `ignored`, `mode_mismatch`).
 
 ---

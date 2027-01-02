@@ -29,6 +29,7 @@ from e2e_common import (
     SMS_MOCK_URL,
     STRIPE_MOCK_URL,
     STRIPE_WEBHOOK_SECRET,
+    USERS_DSN,
     wait_until,
 )
 from e2e_common import (
@@ -2313,6 +2314,77 @@ def verify_delivery_and_refunds(seller_token: str) -> None:
     )
 
 
+def verify_admin_refunds_api_e2e(seller_token: str) -> None:
+    """F1b: GET /api/admin/refunds и POST /api/admin/refunds/{order_id}/retry через Gateway."""
+    print("-> [K5-10] Admin refunds API via Gateway (401/403/200 and no double refund)")
+    assert (
+        httpx.get(f"{COMMERCE_API_URL}/api/admin/refunds", timeout=5.0).status_code
+        == 401
+    )
+    assert (
+        httpx.get(
+            f"{COMMERCE_API_URL}/api/admin/refunds",
+            headers={"Authorization": f"Bearer {seller_token}"},
+            timeout=5.0,
+        ).status_code
+        == 403
+    )
+
+    adm_email = f"k5_adm_{uuid.uuid4().hex[:8]}@example.com"
+    adm_pwd = "StrongAdminPassword123!"
+    adm_id, _ = register_and_login(adm_email, adm_pwd)
+    with psycopg.connect(USERS_DSN) as conn, conn.cursor() as cur:
+        cur.execute("UPDATE users SET role = 'admin' WHERE id = %s", (adm_id,))
+        conn.commit()
+    adm_token = httpx.post(
+        f"{COMMERCE_API_URL}/api/auth/login",
+        json={"email": adm_email, "password": adm_pwd},
+        timeout=5.0,
+    ).json()["access_token"]
+    adm_hdr = {"Authorization": f"Bearer {adm_token}"}
+
+    listed = httpx.get(
+        f"{COMMERCE_API_URL}/api/admin/refunds",
+        params={"include_all": "true"},
+        headers=adm_hdr,
+        timeout=5.0,
+    )
+    assert listed.status_code == 200, listed.text
+    items = listed.json()["items"]
+    assert len(items) >= 1
+    succeeded_order_id = next(
+        item["order_id"] for item in items if item["status"] == "succeeded"
+    )
+    before_count = len(
+        [
+            r
+            for r in httpx.get(f"{STRIPE_MOCK_URL}/_refunds", timeout=5.0).json()[
+                "refunds"
+            ]
+            if str(r.get("metadata", {}).get("order_id")) == str(succeeded_order_id)
+        ]
+    )
+    retry = httpx.post(
+        f"{COMMERCE_API_URL}/api/admin/refunds/{succeeded_order_id}/retry",
+        headers=adm_hdr,
+        json={"reason": "E2E idempotent check"},
+        timeout=5.0,
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["created_new_refund"] is False
+    after_count = len(
+        [
+            r
+            for r in httpx.get(f"{STRIPE_MOCK_URL}/_refunds", timeout=5.0).json()[
+                "refunds"
+            ]
+            if str(r.get("metadata", {}).get("order_id")) == str(succeeded_order_id)
+        ]
+    )
+    assert after_count == before_count
+    print("    OK: Admin refunds API verified via Gateway without double refund.")
+
+
 def main() -> None:
     wait_until(
         "Orders API ready",
@@ -2370,6 +2442,7 @@ def main() -> None:
     verify_reconciliation_scripts(seller_token)
     verify_payment_dlq_and_consumer_resilience(seller_token)
     verify_delivery_and_refunds(seller_token)
+    verify_admin_refunds_api_e2e(seller_token)
     print("✅ All K5 isolated E2E scenarios passed!")
 
 

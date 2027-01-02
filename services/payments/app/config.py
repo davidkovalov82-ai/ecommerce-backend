@@ -1,6 +1,7 @@
 """Конфигурация на независимия Payments сервис чрез Pydantic Settings (разделена по роли)."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -141,13 +142,50 @@ class ApiSettings(DatabaseSettings):
     stripe_secret_key: str | None = None
     stripe_webhook_secret: str | None = None
     stripe_api_base: str | None = None
-    stripe_success_url: str = "http://localhost:8000/orders/{order_id}?payment=success"
-    stripe_cancel_url: str = "http://localhost:8000/orders/{order_id}?payment=cancelled"
+    stripe_success_url: str = (
+        "http://localhost:3000/checkout/success?order_id={order_id}"
+    )
+    stripe_cancel_url: str = "http://localhost:3000/checkout/cancel?order_id={order_id}"
     stripe_timeout_seconds: float = 10.0
     stripe_idempotency_window_seconds: int = MAX_SAFE_STRIPE_IDEMPOTENCY_WINDOW_SECONDS
     refund_retry_delay_seconds: float = 5.0
     refund_retry_max_delay_seconds: float = DEFAULT_REFUND_RETRY_MAX_DELAY_SECONDS
     refund_retry_window_seconds: int = MIN_REFUND_RETRY_WINDOW_SECONDS
+
+    # Връзка с Users и RS256 JWT за администраторските маршрути (/admin/*)
+    users_base_url: str = "http://localhost:8002"
+    users_internal_auth_token: str = ""
+    users_timeout_seconds: float = 5.0
+    jwt_algorithm: str = "RS256"
+    jwt_issuer: str = "ecommerce-users"
+    jwt_audience: str = "ecommerce"
+    jwt_public_key: str = ""
+    jwt_public_key_path: str = ""
+
+    def get_public_key_pem(self) -> str:
+        """Извлича публичния RSA ключ като PEM низ (от променлива или файл)."""
+        if self.jwt_public_key and self.jwt_public_key.strip():
+            return self.jwt_public_key.replace("\\n", "\n").strip()
+
+        candidate_paths: list[Path] = []
+        if self.jwt_public_key_path:
+            candidate_paths.append(Path(self.jwt_public_key_path))
+        candidate_paths.extend(
+            [
+                Path("jwt_public.pem"),
+                Path("/app/jwt_public.pem"),
+                Path(__file__).resolve().parent.parent / "jwt_public.pem",
+                Path(__file__).resolve().parent.parent.parent
+                / "users"
+                / "jwt_public.pem",
+            ]
+        )
+        for path in candidate_paths:
+            if path.exists() and path.is_file():
+                content = path.read_text(encoding="utf-8").strip()
+                if content:
+                    return content
+        return ""
 
     @field_validator("internal_auth_token")
     @classmethod

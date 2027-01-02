@@ -194,6 +194,7 @@ class CatalogService:
         active: bool = True,
         category_id: int | None = None,
         description: str | None = None,
+        image_url: str | None = None,
     ) -> Product:
         """Създаване на продукт от автентикиран потребител."""
         if category_id is not None:
@@ -206,6 +207,7 @@ class CatalogService:
             category_id=category_id,
             title=title,
             description=description,
+            image_url=image_url,
             price_minor=price_minor,
             currency=currency,
             stock=stock,
