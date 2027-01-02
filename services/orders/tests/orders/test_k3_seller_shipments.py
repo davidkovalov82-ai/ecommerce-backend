@@ -156,6 +156,8 @@ def test_seller_shipments_list_and_pagination(db_session: Session) -> None:
     assert len(anna_items) == 2
     for item in anna_items:
         assert item["seller_id"] == anna_data["user"].id
+        assert item["buyer_id"] == clara_data["user"].id
+        assert "email" not in item
         assert item["status"] in ("unshipped", "shipped")
         assert "items_count" in item
 
@@ -195,6 +197,9 @@ def test_seller_shipment_detail_and_data_isolation(db_session: Session) -> None:
     assert detail["id"] == anna_s.id
     assert detail["order_id"] == order.id
     assert detail["seller_id"] == anna_data["user"].id
+    assert detail["buyer_id"] == clara_data["user"].id
+    assert "email" not in detail
+    assert "customer_email" not in detail
     assert detail["status"] == "unshipped"
     assert detail["shipped_at"] is None
 

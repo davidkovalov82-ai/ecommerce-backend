@@ -1,7 +1,6 @@
 import { Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ScrollManager } from './components/ScrollManager';
-import { ComingSoonPage } from './pages/CartPlaceholderPage';
 import { CartPage } from './pages/CartPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { CheckoutCancelPage } from './pages/CheckoutCancelPage';
@@ -18,6 +17,12 @@ import { ProductPage } from './pages/ProductPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { SellerProductFormPage } from './pages/SellerProductFormPage';
+import { SellerProductsPage } from './pages/SellerProductsPage';
+import {
+  SellerShipmentDetailPage,
+  SellerShipmentsPage,
+} from './pages/SellerShipmentsPage';
 
 export function App() {
   return (
@@ -136,7 +141,23 @@ export function App() {
         path="/seller/products"
         element={
           <Layout>
-            <ComingSoonPage title="Кабинет продавца скоро появится" />
+            <SellerProductsPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/seller/products/new"
+        element={
+          <Layout>
+            <SellerProductFormPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/seller/products/:id/edit"
+        element={
+          <Layout>
+            <SellerProductFormPage />
           </Layout>
         }
       />
@@ -144,7 +165,15 @@ export function App() {
         path="/seller/shipments"
         element={
           <Layout>
-            <ComingSoonPage title="Отправления скоро появятся" />
+            <SellerShipmentsPage />
+          </Layout>
+        }
+      />
+      <Route
+        path="/seller/shipments/:id"
+        element={
+          <Layout>
+            <SellerShipmentDetailPage />
           </Layout>
         }
       />

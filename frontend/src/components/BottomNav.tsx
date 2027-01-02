@@ -11,7 +11,7 @@ export interface BottomNavProps {
 }
 
 export function BottomNav({ menuOpen, onToggleMenu, onCloseMenu }: BottomNavProps) {
-  const { user, previewAvatar, isAuthenticated } = useAuth();
+  const { user, previewAvatar, previewAvatarUrl, isAuthenticated } = useAuth();
   const { totalCount, bumpClass } = useCart();
   const { pathname } = useLocation();
   const catalogBtnRef = useRef<HTMLButtonElement>(null);
@@ -111,6 +111,9 @@ export function BottomNav({ menuOpen, onToggleMenu, onCloseMenu }: BottomNavProp
         {isAuthenticated ? (
           <AvatarCircle
             avatar={previewAvatar ?? user?.avatar}
+            avatarUrl={
+              previewAvatarUrl !== undefined ? previewAvatarUrl : user?.avatar_url
+            }
             size="bottom"
           />
         ) : (

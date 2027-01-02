@@ -163,6 +163,7 @@ def update_me(
             display_name=request.display_name if "display_name" in fields else UNSET,
             about=request.about if "about" in fields else UNSET,
             avatar=request.avatar if "avatar" in fields else UNSET,
+            avatar_url=request.avatar_url if "avatar_url" in fields else UNSET,
         )
         return UserResponse.model_validate(user)
     except UserNotFound:
@@ -199,6 +200,7 @@ def get_public_profile(
         display_name=user.display_name,
         about=user.about,
         avatar=user.avatar,
+        avatar_url=user.avatar_url,
         registered_year=created_at.year if created_at is not None else None,
         registered_month=created_at.month if created_at is not None else None,
     )

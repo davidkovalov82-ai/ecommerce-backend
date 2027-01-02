@@ -314,6 +314,13 @@ class CatalogService:
             archived=archived,
         )
 
+    def get_seller_product_by_id(self, product_id: int, seller_id: int) -> Product:
+        """Връща собствен продукт на продавача (вкл. скрит/архивиран); чужд дава ProductNotFound."""
+        product = self._product_repository.get_by_id(product_id)
+        if product is None or product.seller_id != seller_id:
+            raise ProductNotFound(f"Product with id {product_id} not found")
+        return product
+
     # --- Вътрешен междусервизен договор за Cart и Orders ---
 
     def get_products_internal_batch(

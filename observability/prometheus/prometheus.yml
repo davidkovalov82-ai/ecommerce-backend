@@ -55,6 +55,18 @@ scrape_configs:
       - target_label: component
         replacement: api
 
+  - job_name: media
+    dns_sd_configs:
+      - names: ["media"]
+        type: A
+        port: 8005
+        refresh_interval: 15s
+    relabel_configs:
+      - target_label: service
+        replacement: media
+      - target_label: component
+        replacement: api
+
   - job_name: orders
     dns_sd_configs:
       - names: ["orders"]

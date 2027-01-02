@@ -98,7 +98,7 @@ case "${SUITE}" in
     PROD_RL_CONTAINER_NAME="commerce-gateway-storefront-prod-rl-e2e-check"
     STOREFRONT_CREDS_FILE="$(mktemp "${ROOT_DIR}/.tmp_storefront_creds_XXXXXX")"
     rm -f "${STOREFRONT_CREDS_FILE}"
-    LOG_SERVICES=(gateway frontend users catalog cart orders orders-payment-consumer orders-outbox payments payments-outbox stripe-mock)
+    LOG_SERVICES=(gateway frontend users catalog cart media seaweedfs orders orders-payment-consumer orders-outbox payments payments-outbox stripe-mock)
     ;;
   logging)
     OBS_COMPOSE="${ROOT_DIR}/compose.observability.yaml"

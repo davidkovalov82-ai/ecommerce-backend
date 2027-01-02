@@ -722,4 +722,193 @@ test('gateway port 3000 blocks internal/metrics, enforces CSP, and shares auth r
     }
   }
   expect(hit429).toBe(true);
+
+  // Закрытые пути /media/* не должны отдаваться SPA или раскрывать хранилище.
+  for (const mediaBadPath of ['/media/unknown.webp', '/media/secret.png', '/api/media/secret.png']) {
+    const res = await request.get(`${STOREFRONT_URL}${mediaBadPath}`);
+    expect(res.status(), `Expected 404 for ${mediaBadPath}`).toBe(404);
+  }
 });
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+test('seller uploads photo & creates product, buyer buys, seller ships, buyer confirms, profile photo persists after F5, foreign edit blocked', async ({
+  page,
+  request,
+}) => {
+  await stubExternalImages(page);
+  const errors = trackErrors(page);
+
+  const password = 'PolkaSellerPassword123!';
+  const sellerEmail = `seller-cab-${Date.now()}@example.com`;
+  const buyerEmail = `buyer-cab-${Date.now()}@example.com`;
+  const strangerEmail = `stranger-cab-${Date.now()}@example.com`;
+  const productTitle = `Лампа продавца ${Date.now()}`;
+
+  await registerUserViaApi(request, sellerEmail, password);
+  const buyerToken = await registerUserViaApi(request, buyerEmail, password);
+  const strangerToken = await registerUserViaApi(request, strangerEmail, password);
+
+  // Покупатель задаёт имя в профиле (без email для продавца)
+  const buyerProfRes = await request.patch(`${STOREFRONT_URL}/api/users/me`, {
+    headers: { Authorization: `Bearer ${buyerToken}` },
+    data: { display_name: 'Мария Покупатель' },
+  });
+  expect(buyerProfRes.status()).toBe(200);
+
+  // Продавец входит и загружает своё фото профиля
+  await loginInBrowser(page, sellerEmail, password);
+  await page.goto('/profile');
+  await page.getByTestId('profile-avatar-file-input').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: TINY_PNG,
+  });
+  await expect(page.getByRole('button', { name: 'Убрать фото' })).toBeVisible();
+  await page.getByLabel('Имя').fill('Иван Продавец');
+  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(page.getByText('Профиль сохранён')).toBeVisible();
+
+  await page.reload();
+  const headerPhotoSrc = await page.locator('header .polka-ava-header img').getAttribute('src');
+  expect(headerPhotoSrc).toMatch(/^\/media\/[0-9a-f]{32}\.webp$/);
+
+  // Переход по ссылке «Мои товары» из профиля -> создание товара с загруженным фото
+  await page.getByRole('link', { name: /Мои товары/ }).click();
+  await expect(page).toHaveURL(/\/seller\/products$/);
+  await page.getByRole('link', { name: 'Добавить товар' }).click();
+  await expect(page).toHaveURL(/\/seller\/products\/new$/);
+
+  await page.getByLabel('Название').fill(productTitle);
+  await page.getByLabel('Описание').fill('Ручная работа, тёплый свет.');
+  await page.getByLabel('Цена, €').fill('49,95');
+  await page.getByLabel('Остаток, шт.').fill('3');
+  await page.getByTestId('product-image-file-input').setInputFiles({
+    name: 'lamp.png',
+    mimeType: 'image/png',
+    buffer: TINY_PNG,
+  });
+  await expect(page.getByLabel('Ссылка на картинку')).toHaveValue(
+    /^\/media\/[0-9a-f]{32}\.webp$/,
+  );
+  const uploadedProductUrl = await page.getByLabel('Ссылка на картинку').inputValue();
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await expect(page).toHaveURL(/\/seller\/products$/);
+  await expect(page.getByText(productTitle)).toBeVisible();
+
+  // Находим созданный товар через API продавца
+  const myProdsRes = await request.get(`${STOREFRONT_URL}/api/users/me/products?limit=20`, {
+    headers: {
+      Authorization: `Bearer ${await registerOrLoginToken(request, sellerEmail, password)}`,
+    },
+  });
+  const myProds = (await myProdsRes.json()) as {
+    items: Array<{ id: number; title: string; image_url: string; price_minor: number }>;
+  };
+  const created = myProds.items.find((p) => p.title === productTitle);
+  expect(created).toBeTruthy();
+  expect(created!.image_url).toBe(uploadedProductUrl);
+  expect(created!.price_minor).toBe(4995);
+
+  // Покупатель видит товар с /media/<id>.webp и оплачивает заказ
+  await request.put(`${STOREFRONT_URL}/api/cart/items/${created!.id}`, {
+    headers: { Authorization: `Bearer ${buyerToken}` },
+    data: { quantity: 1 },
+  });
+  const orderRes = await request.post(`${STOREFRONT_URL}/api/orders`, {
+    headers: {
+      Authorization: `Bearer ${buyerToken}`,
+      'Idempotency-Key': crypto.randomUUID(),
+    },
+    data: {
+      shipping_address: {
+        recipient_name: TEST_ADDRESS.recipient,
+        phone: TEST_ADDRESS.phone,
+        country_code: 'BG',
+        city: TEST_ADDRESS.city,
+        postal_code: TEST_ADDRESS.postal,
+        address_line1: TEST_ADDRESS.line1,
+        address_line2: null,
+      },
+    },
+  });
+  expect(orderRes.status()).toBe(201);
+  const order = (await orderRes.json()) as { id: number };
+  const csRes = await request.post(`${STOREFRONT_URL}/api/orders/${order.id}/checkout-session`, {
+    headers: { Authorization: `Bearer ${buyerToken}` },
+  });
+  const cs = (await csRes.json()) as { session_id: string };
+  await completeMockPayment(request, order.id, cs.session_id);
+  await expect
+    .poll(
+      async () => {
+        const r = await request.get(`${STOREFRONT_URL}/api/orders/${order.id}`, {
+          headers: { Authorization: `Bearer ${buyerToken}` },
+        });
+        return ((await r.json()) as { status: string }).status;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe('paid');
+
+  // Продавец открывает «Отправления», видит имя покупателя (без email!) и отмечает отправленным с подтверждением
+  await page.getByRole('link', { name: 'Отправления' }).click();
+  await expect(page).toHaveURL(/\/seller\/shipments$/);
+  const card = page.locator('.polka-seller-shipment-card', { hasText: productTitle });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('Мария Покупатель');
+  await expect(card).not.toContainText(buyerEmail);
+  await card.getByRole('button', { name: 'Отметить отправленным' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отправил' }).click();
+  await expect(card.locator('.polka-badge', { hasText: 'В пути' })).toBeVisible();
+
+  // Чужой продавец не может изменить товар (API + UI)
+  const strangerPatch = await request.patch(`${STOREFRONT_URL}/api/products/${created!.id}`, {
+    headers: { Authorization: `Bearer ${strangerToken}` },
+    data: { title: 'Взлом' },
+  });
+  expect(strangerPatch.status()).toBe(404);
+
+  // Покупатель видит фото товара и подтверждает получение
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await loginInBrowser(page, buyerEmail, password);
+  await page.goto(`/products/${created!.id}`);
+  await expect(page.locator('.polka-product-gallery img')).toHaveAttribute(
+    'src',
+    uploadedProductUrl,
+  );
+  await page.goto(`/orders/${order.id}`);
+  await page.getByRole('button', { name: 'Получил' }).click();
+  await expect(page.locator('.polka-badge', { hasText: 'Доставлен' }).first()).toBeVisible();
+
+  // Чужой пользователь видит «Товар не найден» на /seller/products/:id/edit
+  await page.goto(`/seller/products/${created!.id}/edit`);
+  await expect(page.getByRole('heading', { name: 'Товар не найден' })).toBeVisible();
+
+  // Мобильная проверка 390px для кабинета продавца
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/seller/products');
+  await expect(page.getByRole('heading', { name: 'Продажи' })).toBeVisible();
+  await page.getByRole('link', { name: 'Отправления' }).click();
+  await expect(page).toHaveURL(/\/seller\/shipments$/);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  expect(errors).toEqual([]);
+});
+
+async function registerOrLoginToken(
+  request: APIRequestContext,
+  email: string,
+  password: string,
+): Promise<string> {
+  const loginRes = await request.post(`${STOREFRONT_URL}/api/auth/login`, {
+    data: { email, password },
+  });
+  expect(loginRes.status()).toBe(200);
+  const data = (await loginRes.json()) as { access_token: string };
+  return data.access_token;
+}

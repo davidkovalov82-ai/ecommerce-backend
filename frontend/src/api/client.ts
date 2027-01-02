@@ -164,7 +164,7 @@ export async function apiFetch<T>(
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
   }
-  if (rest.body && !headers.has('Content-Type')) {
+  if (rest.body && !(rest.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (auth && accessToken) {

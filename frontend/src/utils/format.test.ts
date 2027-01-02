@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatCentsToInput,
   formatPrice,
   formatProductDetailStock,
   formatStock,
+  parseEuroToCents,
   sanitizeReturnTo,
 } from './format';
 import { ApiError, extractErrorCode, getUserErrorMessage } from './errors';
@@ -82,5 +84,28 @@ describe('error mapping', () => {
     expect(getUserErrorMessage('SOMETHING_NEW', 429)).toContain('Слишком много запросов');
     expect(getUserErrorMessage('SOMETHING_NEW', 503)).toContain('временно недоступен');
     expect(getUserErrorMessage('SOMETHING_NEW', 400)).not.toContain('SOMETHING_NEW');
+  });
+});
+
+describe('parseEuroToCents', () => {
+  it('converts decimal strings without floating-point errors', () => {
+    expect(parseEuroToCents('159,00')).toBe(15900);
+    expect(parseEuroToCents('159.00')).toBe(15900);
+    expect(parseEuroToCents('19.99')).toBe(1999);
+    expect(parseEuroToCents('1.15')).toBe(115);
+    expect(parseEuroToCents('2.30')).toBe(230);
+    expect(parseEuroToCents('0,5')).toBe(50);
+    expect(parseEuroToCents('0.01')).toBe(1);
+    expect(parseEuroToCents('42')).toBe(4200);
+    expect(parseEuroToCents('0')).toBe(0);
+    expect(formatCentsToInput(15900)).toBe('159,00');
+  });
+
+  it('rejects malformed or overflowing values', () => {
+    expect(parseEuroToCents('')).toBeNull();
+    expect(parseEuroToCents('-5')).toBeNull();
+    expect(parseEuroToCents('12.345')).toBeNull();
+    expect(parseEuroToCents('abc')).toBeNull();
+    expect(parseEuroToCents('99999999999')).toBeNull();
   });
 });

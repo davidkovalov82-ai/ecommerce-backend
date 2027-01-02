@@ -1,6 +1,7 @@
 """Pydantic схеми за API на Users."""
 
 import datetime
+import re
 from typing import Literal
 
 from pydantic import (
@@ -13,6 +14,7 @@ from pydantic import (
 )
 
 AvatarPreset = Literal["plant", "camera", "mug", "headphones", "sneaker"]
+AVATAR_URL_RE = re.compile(r"^/media/[0-9a-f]{32}\.webp$")
 
 
 class UserRegisterRequest(BaseModel):
@@ -105,6 +107,7 @@ class UserResponse(BaseModel):
     display_name: str | None = None
     about: str | None = None
     avatar: AvatarPreset | None = None
+    avatar_url: str | None = None
     created_at: datetime.datetime | None = None
 
 
@@ -115,6 +118,7 @@ class PublicUserProfileResponse(BaseModel):
     display_name: str | None = None
     about: str | None = None
     avatar: AvatarPreset | None = None
+    avatar_url: str | None = None
     registered_year: int | None = None
     registered_month: int | None = None
 
@@ -127,6 +131,20 @@ class UserUpdateRequest(BaseModel):
     display_name: str | None = None
     about: str | None = None
     avatar: AvatarPreset | None = None
+    avatar_url: str | None = None
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, v: str | None) -> str | None:
+        """Приема само null или строго /media/<32hex>.webp."""
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return None
+        if not AVATAR_URL_RE.fullmatch(cleaned):
+            raise ValueError("avatar_url must match /media/<id>.webp")
+        return cleaned
 
     @field_validator("display_name")
     @classmethod

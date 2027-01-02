@@ -256,6 +256,7 @@ def test_public_profile_without_auth_and_no_private_fields(
         "display_name": "Мастерская",
         "about": "<b>Текст</b> без HTML",
         "avatar": "headphones",
+        "avatar_url": None,
         "registered_year": 2026,
         "registered_month": 4,
     }
@@ -278,6 +279,7 @@ def test_public_profile_without_auth_and_no_private_fields(
         "display_name": None,
         "about": None,
         "avatar": None,
+        "avatar_url": None,
         "registered_year": None,
         "registered_month": None,
     }
@@ -302,3 +304,46 @@ def test_public_profile_uniform_404_for_blocked_closed_and_missing(
     assert r_closed.status_code == 404
     assert r_missing.status_code == 404
     assert r_blocked.json() == r_closed.json() == r_missing.json()
+
+
+def test_patch_me_avatar_url_set_validate_and_clear(
+    client: TestClient, db_session: Session
+) -> None:
+    """avatar_url приема само /media/<32hex>.webp, връща се в /users/me и публичния профил, null го чисти."""
+    user, token = create_user_and_token(
+        db_session,
+        email="photo-user@example.com",
+        display_name="Оля",
+        avatar="plant",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    valid_url = f"/media/{'f' * 32}.webp"
+
+    res = client.patch("/users/me", json={"avatar_url": valid_url}, headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["avatar_url"] == valid_url
+    assert res.json()["avatar"] == "plant"
+
+    me = client.get("/users/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["avatar_url"] == valid_url
+
+    pub = client.get(f"/users/{user.id}/profile")
+    assert pub.status_code == 200
+    assert pub.json()["avatar_url"] == valid_url
+
+    for bad in [
+        "https://evil.example/a.webp",
+        "/images/shelf/plant.svg",
+        "/media/short.webp",
+        f"/media/{'f' * 32}.png",
+        f"/media/{'F' * 32}.webp",
+        f"/media/{'f' * 32}.webp?x=1",
+        "/media/../secret.webp",
+    ]:
+        bad_res = client.patch("/users/me", json={"avatar_url": bad}, headers=headers)
+        assert bad_res.status_code == 422, f"Expected 422 for {bad!r}"
+
+    cleared = client.patch("/users/me", json={"avatar_url": None}, headers=headers)
+    assert cleared.status_code == 200
+    assert cleared.json()["avatar_url"] is None

@@ -72,12 +72,14 @@ def test_migration_upgrade_and_downgrade_on_empty_db() -> None:
         assert "display_name" in columns
         assert "about" in columns
         assert "avatar" in columns
+        assert "avatar_url" in columns
         assert "created_at" in columns
         assert columns["created_at"]["nullable"] is True
         assert "token_version" in columns
 
         user_checks = {ck["name"] for ck in inspector.get_check_constraints("users")}
         assert "ck_users_avatar" in user_checks
+        assert "ck_users_avatar_url" in user_checks
 
         session_cols = {c["name"]: c for c in inspector.get_columns("auth_sessions")}
         assert {

@@ -30,6 +30,10 @@ class User(Base):
             "avatar IS NULL OR avatar IN ('plant', 'camera', 'mug', 'headphones', 'sneaker')",
             name="ck_users_avatar",
         ),
+        CheckConstraint(
+            "avatar_url IS NULL OR avatar_url ~ '^/media/[0-9a-f]{32}\\.webp$'",
+            name="ck_users_avatar_url",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -44,6 +48,9 @@ class User(Base):
     )
     about: Mapped[str | None] = mapped_column(String(300), nullable=True, default=None)
     avatar: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    avatar_url: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, default=None
+    )
     created_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
